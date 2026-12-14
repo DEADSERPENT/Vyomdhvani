@@ -1,0 +1,16 @@
+[package]
+name = "audio-graph"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+audio-types.workspace = true
+audio-dsp.workspace = true
+audio-upmix.workspace = true
+audio-spatial.workspace = true
+audio-hrtf.workspace = true
+
+[dev-dependencies]
+audio-diagnostics.workspace = true

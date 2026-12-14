@@ -1,0 +1,61 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vyomdhvani",
+  "version": "0.1.0",
+  "identifier": "dev.vyomdhvani.studio",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../frontend run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm --prefix ../frontend run build",
+    "frontendDist": "../../frontend/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Vyomdhvani",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 600,
+        "backgroundColor": "#11100e",
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Deadserpent Studios",
+    "copyright": "Copyright (c) 2026 Deadserpent Studios. All rights reserved.",
+    "category": "Music",
+    "shortDescription": "Spatial audio studio for sound designers and engineers",
+    "longDescription": "Vyomdhvani is a local-first spatial audio studio by Deadserpent Studios: measured playback, 8D orbit, 5.1/7.1 upmix, parametric EQ and validated offline export.",
+    "resources": {
+      "../../vendor/steam-audio/lib/windows-x64/phonon.dll": "phonon.dll",
+      "../../vendor/steam-audio/THIRDPARTY.md": "licenses/Steam-Audio-THIRDPARTY.md",
+      "../../NOTICE.md": "NOTICE.md",
+      "../../vendor/hrtf/mit_kemar_normal_pinna.sofa": "hrtf/mit_kemar_normal_pinna.sofa",
+      "../../vendor/hrtf/subject_003.sofa": "hrtf/subject_003.sofa",
+      "../../vendor/hrtf/README.md": "licenses/HRTF-DATA.md",
+      "../../docs/third-party-notices.md": "licenses/third-party-notices.md"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "template": "installer/installer.nsi",
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

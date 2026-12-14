@@ -1,0 +1,15 @@
+[package]
+name = "audio-decode"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+audio-types.workspace = true
+symphonia.workspace = true
+symphonia-opus.workspace = true
+
+[dev-dependencies]
+audio-encode.workspace = true
+audio-export.workspace = true

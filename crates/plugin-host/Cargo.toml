@@ -1,0 +1,11 @@
+[package]
+name = "plugin-host"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+audio-types.workspace = true
+audio-dsp.workspace = true
+audio-core.workspace = true

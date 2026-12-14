@@ -1,0 +1,71 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/audio-types",
+  "crates/audio-decode",
+  "crates/audio-spatial",
+  "crates/audio-sofa",
+  "crates/audio-export",
+  "crates/audio-diagnostics",
+  "crates/audio-analysis",
+  "crates/audio-dsp",
+  "crates/audio-upmix",
+  "crates/audio-hrtf",
+  "crates/audio-resample",
+  "crates/audio-graph",
+  "crates/audio-engine",
+  "crates/audio-output-wasapi",
+  "crates/plugin-host",
+  "crates/ambisonics",
+  "crates/spatial-engine",
+  "crates/audio-effects",
+  "crates/audio-dynamics",
+  "crates/audio-io",
+  "crates/audio-buffer",
+  "crates/audio-core",
+  "crates/audio-encode",
+  "tools/audio-lab",
+  "app/src-tauri",
+]
+
+[workspace.package]
+authors = ["Deadserpent Studios"]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+symphonia = { version = "0.6.1", default-features = false, features = [
+  "aac", "adpcm", "alac", "flac", "mp1", "mp2", "mp3", "pcm", "vorbis",
+  "aiff", "caf", "isomp4", "mkv", "ogg", "wav", "all-meta"
+] }
+symphonia-opus = "0.1.3"
+audio-types = { path = "crates/audio-types" }
+audio-decode = { path = "crates/audio-decode" }
+audio-spatial = { path = "crates/audio-spatial" }
+audio-sofa = { path = "crates/audio-sofa" }
+audio-export = { path = "crates/audio-export" }
+audio-diagnostics = { path = "crates/audio-diagnostics" }
+audio-analysis = { path = "crates/audio-analysis" }
+audio-dsp = { path = "crates/audio-dsp" }
+audio-upmix = { path = "crates/audio-upmix" }
+audio-hrtf = { path = "crates/audio-hrtf" }
+audio-resample = { path = "crates/audio-resample" }
+audio-graph = { path = "crates/audio-graph" }
+audio-engine = { path = "crates/audio-engine" }
+rubato = "5.1.1"
+audioadapter-buffers = "5.2.0"
+rtrb = "0.4.1"
+flacenc = { version = "0.5.1", default-features = false }
+audio-output-wasapi = { path = "crates/audio-output-wasapi" }
+plugin-host = { path = "crates/plugin-host" }
+ambisonics = { path = "crates/ambisonics" }
+spatial-engine = { path = "crates/spatial-engine" }
+audio-effects = { path = "crates/audio-effects" }
+audio-dynamics = { path = "crates/audio-dynamics" }
+audio-io = { path = "crates/audio-io" }
+audio-buffer = { path = "crates/audio-buffer" }
+audio-core = { path = "crates/audio-core" }
+audio-encode = { path = "crates/audio-encode" }
+windows = "0.101.0"
+windows-core = "0.101.0"

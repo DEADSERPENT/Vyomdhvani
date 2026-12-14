@@ -1,0 +1,508 @@
+//! Playback engine: decoder worker -> bounded SPSC ring -> render core (graph) -> sink.
+//!
+//! `Engine` is the controller (non-real-time). It owns the pipeline, builds graphs off-thread and
+//! talks to the render core through lock-free queues and atomics only.
+
+mod core;
+mod worker;
+
+use crate::core::{Cmd, RenderCore, Shared, PAUSED, PLAYING, STOPPED};
+use audio_decode::{SourceInfo, StreamDecoder};
+use audio_dsp::Meters;
+use audio_graph::{prepare_chain_padded, Chain, Graph, GraphConfig, Mode, HRTF_BLOCK_LATENCY};
+use audio_resample::StreamResampler;
+use audio_types::ChannelLayout;
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+pub use audio_graph::{current_hrtf, hrtf_availability, select_default_hrtf, select_sofa, HrtfChoice, BinauralOrbitParams, EqSettings, GraphParams, HrtfAvailability, Mode as SpatialMode};
+
+const MAX_BLOCK: usize = 2048;
+const RING_MS: u32 = 500;
+const PREFILL_MS: u32 = 120;
+
+#[derive(Clone, Debug)]
+pub enum SinkKind {
+    /// A WASAPI endpoint (`None` = default device). Windows only.
+    Device(Option<String>),
+    /// No device: the caller drives `Engine::render_manual` (tests, offline probes).
+    Manual { sample_rate: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayState {
+    Stopped,
+    Paused,
+    Playing,
+}
+
+#[derive(Clone, Debug)]
+pub struct TrackInfo {
+    pub path: PathBuf,
+    pub source: SourceInfo,
+    pub output_rate: u32,
+    pub output_layout: ChannelLayout,
+    pub duration_secs: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Status {
+    pub state: PlayState,
+    pub position_secs: f64,
+    pub duration_secs: Option<f64>,
+    pub buffered_ms: f64,
+    pub underruns: u32,
+    pub finished: bool,
+    pub device_lost: bool,
+    pub peaks: Vec<f32>,
+    /// Source peak before processing (linear) since the last status read.
+    pub input_peak: f32,
+    /// Output samples at or beyond full scale since the track was loaded.
+    pub clipped_samples: u32,
+    pub gain_reduction_db: f32,
+    pub error: Option<String>,
+    pub latency_frames: usize,
+    pub stream: Option<String>,
+    /// Orbit phase in radians from the active processor, if any.
+    pub orbit_phase: Option<f32>,
+}
+
+struct Pipeline {
+    info: TrackInfo,
+    shared: Arc<Shared>,
+    worker: Option<JoinHandle<()>>,
+    cmd_tx: Producer<Cmd>,
+    garbage_rx: Consumer<Chain>,
+    meters: Arc<Meters>,
+    latency_frames: usize,
+    pad_latency: usize,
+    manual_core: Option<RenderCore>,
+    #[cfg(windows)]
+    stream: Option<audio_output_wasapi::StreamHandle>,
+}
+
+impl Pipeline {
+    fn shutdown(&mut self) {
+        self.shared.shutdown.store(true, Ordering::Release);
+        self.shared.state.store(STOPPED, Ordering::Release);
+        #[cfg(windows)]
+        if let Some(mut s) = self.stream.take() {
+            s.stop();
+        }
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+    }
+}
+
+impl Drop for Pipeline {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+pub struct Engine {
+    sink: SinkKind,
+    pipeline: Option<Pipeline>,
+    output: ChannelLayout,
+    mode: Mode,
+    params: GraphParams,
+    volume: f32,
+    low_latency: bool,
+    /// Speaker layout used by the stereo upmix (5.1 or 7.1).
+    surround: ChannelLayout,
+}
+
+fn needed_output(mode: Mode, src_channels: usize, current: ChannelLayout, surround: ChannelLayout) -> ChannelLayout {
+    match mode {
+        Mode::Orbit(_) | Mode::BinauralOrbit(_) | Mode::VirtualSurround(_) | Mode::VirtualSurround71(_) => ChannelLayout::Stereo,
+        Mode::Upmix(_) => surround,
+        Mode::Objects(p) => p.target,
+        Mode::Bypass => {
+            if src_channels <= 2 { ChannelLayout::Stereo } else { current }
+        }
+    }
+}
+
+impl Engine {
+    pub fn new(sink: SinkKind) -> Self {
+        Self { sink, pipeline: None, output: ChannelLayout::Stereo, mode: Mode::Bypass, params: GraphParams::default(), volume: 0.5, low_latency: false, surround: ChannelLayout::Surround51 }
+    }
+
+    pub fn track(&self) -> Option<&TrackInfo> {
+        self.pipeline.as_ref().map(|p| &p.info)
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Load a track (paused at the start) using the current mode and output.
+    pub fn load(&mut self, path: &Path) -> Result<TrackInfo, String> {
+        self.build(path, 0.0)
+    }
+
+    fn build(&mut self, path: &Path, start_secs: f64) -> Result<TrackInfo, String> {
+        // Tear down the old pipeline first so the endpoint is free to reopen.
+        self.pipeline = None;
+
+        let dec = StreamDecoder::open(path).map_err(|e| e.to_string())?;
+        let source = dec.info().clone();
+        let in_ch = source.channels;
+
+        let target = needed_output(self.mode, in_ch, if in_ch > 2 { source.layout.unwrap_or(self.output) } else { self.output }, self.surround);
+        let target = if matches!(self.mode, Mode::Bypass) && in_ch > 2 { self.output_for_multichannel(target, &source) } else { target };
+
+        // Output rate: the endpoint's mix rate for a device, or the requested rate for Manual.
+        let out_rate = match &self.sink {
+            SinkKind::Manual { sample_rate } => *sample_rate,
+            #[cfg(windows)]
+            SinkKind::Device(sel) => audio_output_wasapi::probe_device(sel.as_deref()).map_err(|e| e.to_string())?.mix.sample_rate,
+            #[cfg(not(windows))]
+            SinkKind::Device(_) => return Err("device output is Windows-only".into()),
+        };
+
+        // Plugin delay compensation: with the HRTF available every mode is padded to the HRTF
+        // block latency, so live mode switches never comb-filter during the crossfade.
+        let pad = if audio_graph::hrtf_availability().available { HRTF_BLOCK_LATENCY } else { 0 };
+        let cfg = GraphConfig { mode: self.mode, params: self.params, bass_crossover_hz: 80.0, pad_latency: pad };
+        let graph = Graph::new(out_rate, in_ch, target, cfg, MAX_BLOCK)?;
+        let latency_frames = graph.latency_frames();
+        let meters = graph.meters();
+
+        let rs = StreamResampler::new(source.sample_rate, out_rate, in_ch)?;
+        let ring_samples = (out_rate as usize * RING_MS as usize / 1000) * in_ch;
+        let (prod, cons) = RingBuffer::<f32>::new(ring_samples);
+        let (cmd_tx, cmd_rx) = RingBuffer::<Cmd>::new(32);
+        let (garbage_tx, garbage_rx) = RingBuffer::<Chain>::new(8);
+
+        let shared = Shared::new();
+        shared.volume_bits.store(self.volume.to_bits(), Ordering::Relaxed);
+        shared.request_seek(start_secs);
+        // The initial request is "epoch 1": the render core starts at epoch 0 and adopts it once
+        // the decoder acknowledges, exactly like a seek.
+        let core = RenderCore::new(shared.clone(), cons, cmd_rx, garbage_tx, graph, in_ch, out_rate, MAX_BLOCK, PREFILL_MS);
+
+        let worker_shared = shared.clone();
+        let worker = std::thread::Builder::new()
+            .name("decoder".into())
+            .spawn(move || worker::run(dec, rs, prod, worker_shared, in_ch, out_rate))
+            .map_err(|e| e.to_string())?;
+
+        let info = TrackInfo {
+            path: path.to_path_buf(),
+            duration_secs: source.duration_secs(),
+            source,
+            output_rate: out_rate,
+            output_layout: target,
+        };
+
+        let mut pipeline = Pipeline {
+            info: info.clone(),
+            shared,
+            worker: Some(worker),
+            cmd_tx,
+            garbage_rx,
+            meters,
+            latency_frames,
+            pad_latency: pad,
+            manual_core: None,
+            #[cfg(windows)]
+            stream: None,
+        };
+
+        match &self.sink {
+            SinkKind::Manual { .. } => pipeline.manual_core = Some(core),
+            #[cfg(windows)]
+            SinkKind::Device(sel) => {
+                let mut core = core;
+                let opts = audio_output_wasapi::StreamOptions { device: sel.clone(), layout: target, sample_rate: out_rate, allow_engine_convert: false, low_latency: self.low_latency };
+                let stream = audio_output_wasapi::open_stream(opts, Box::new(move |out: &mut [f32]| core.render(out))).map_err(|e| e.to_string())?;
+                pipeline.stream = Some(stream);
+            }
+            #[cfg(not(windows))]
+            SinkKind::Device(_) => unreachable!(),
+        }
+
+        self.output = target;
+        self.pipeline = Some(pipeline);
+        Ok(info)
+    }
+
+    fn output_for_multichannel(&self, target: ChannelLayout, source: &SourceInfo) -> ChannelLayout {
+        // A multichannel source passes through to its own layout only when the user chose a
+        // surround output; otherwise it is folded down to stereo.
+        match (self.output, source.layout) {
+            (o, Some(l)) if o != ChannelLayout::Stereo && o == l => l,
+            _ => {
+                let _ = target;
+                ChannelLayout::Stereo
+            }
+        }
+    }
+
+    fn pl(&self) -> Result<&Pipeline, String> {
+        self.pipeline.as_ref().ok_or_else(|| "no track loaded".to_string())
+    }
+
+    pub fn play(&mut self) -> Result<(), String> {
+        let p = self.pl()?;
+        if p.shared.finished.load(Ordering::Acquire) {
+            p.shared.request_seek(0.0);
+        }
+        p.shared.state.store(PLAYING, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn pause(&mut self) -> Result<(), String> {
+        self.pl()?.shared.state.store(PAUSED, Ordering::Release);
+        Ok(())
+    }
+
+    /// Stop: pause and return to the start.
+    pub fn stop(&mut self) -> Result<(), String> {
+        let p = self.pl()?;
+        p.shared.state.store(PAUSED, Ordering::Release);
+        p.shared.request_seek(0.0);
+        Ok(())
+    }
+
+    pub fn seek(&mut self, secs: f64) -> Result<(), String> {
+        let p = self.pl()?;
+        let max = p.info.duration_secs.unwrap_or(f64::MAX);
+        p.shared.request_seek(secs.clamp(0.0, max));
+        Ok(())
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        if let Some(p) = &self.pipeline {
+            p.shared.volume_bits.store(self.volume.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Update real-time parameters (gain, EQ, limiter, bass management).
+    pub fn set_params(&mut self, params: GraphParams) -> Result<(), String> {
+        self.params = params;
+        if let Some(p) = &mut self.pipeline {
+            p.cmd_tx.push(Cmd::SetParams(params)).map_err(|_| "command queue full".to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Change the spatial mode. Same-layout changes crossfade live; a layout change rebuilds the
+    /// output stream and resumes from the current position.
+    pub fn set_mode(&mut self, mode: Mode) -> Result<(), String> {
+        let Some(p) = self.pipeline.as_mut() else {
+            self.mode = mode;
+            return Ok(());
+        };
+        let src_ch = p.info.source.channels;
+        let want = needed_output(mode, src_ch, self.output, self.surround);
+        if want == p.info.output_layout {
+            // Same-kind parameter tweak: no crossfade needed.
+            if std::mem::discriminant(&mode) == std::mem::discriminant(&self.mode) {
+                p.cmd_tx.push(Cmd::UpdateMode(mode)).map_err(|_| "command queue full".to_string())?;
+            } else {
+                let chain = prepare_chain_padded(p.info.output_rate, src_ch, want, mode, MAX_BLOCK, p.pad_latency)?;
+                p.cmd_tx.push(Cmd::Install(chain)).map_err(|_| "command queue full".to_string())?;
+            }
+            self.mode = mode;
+            return Ok(());
+        }
+        // Layout change: validate first, then rebuild at the same position and play state.
+        prepare_chain_padded(p.info.output_rate, src_ch, want, mode, MAX_BLOCK, p.pad_latency)?;
+        let path = p.info.path.clone();
+        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
+        self.mode = mode;
+        self.output = want;
+        self.build(&path, pos)?;
+        if was_playing {
+            self.play()?;
+        }
+        Ok(())
+    }
+
+    /// Re-create the HRTF renderer after the HRTF selection changed (a SOFA file was chosen or the
+    /// default restored). The new chain crossfades in live; modes without an HRTF are untouched.
+    pub fn refresh_hrtf(&mut self) -> Result<(), String> {
+        let uses_hrtf = match self.mode {
+            Mode::BinauralOrbit(_) | Mode::VirtualSurround(_) | Mode::VirtualSurround71(_) => true,
+            Mode::Objects(p) => p.target == ChannelLayout::Stereo,
+            _ => false,
+        };
+        if !uses_hrtf {
+            return Ok(());
+        }
+        let Some(p) = self.pipeline.as_mut() else { return Ok(()) };
+        let chain = prepare_chain_padded(p.info.output_rate, p.info.source.channels, p.info.output_layout, self.mode, MAX_BLOCK, p.pad_latency)?;
+        p.cmd_tx.push(Cmd::Install(chain)).map_err(|_| "command queue full".to_string())
+    }
+
+    /// Choose the speaker layout of the stereo upmix (5.1 or 7.1). If the upmix is active and a track
+    /// is loaded, the output is rebuilt at the same position.
+    pub fn set_surround_layout(&mut self, layout: ChannelLayout) -> Result<(), String> {
+        if !matches!(layout, ChannelLayout::Surround51 | ChannelLayout::Surround71) {
+            return Err(format!("the upmix supports 5.1 and 7.1, not {layout}"));
+        }
+        if self.surround == layout {
+            return Ok(());
+        }
+        self.surround = layout;
+        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
+        if !matches!(self.mode, Mode::Upmix(_)) || p.info.output_layout == layout {
+            return Ok(());
+        }
+        let path = p.info.path.clone();
+        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
+        self.output = layout;
+        self.build(&path, pos)?;
+        if was_playing {
+            self.play()?;
+        }
+        Ok(())
+    }
+
+    /// Choose the output layout (e.g. 5.1 for a surround endpoint). A loaded track is rebuilt at
+    /// the same position if the layout changes.
+    pub fn set_output(&mut self, layout: ChannelLayout) -> Result<(), String> {
+        self.output = layout;
+        if matches!(layout, ChannelLayout::Surround51 | ChannelLayout::Surround71) {
+            self.surround = layout;
+        }
+        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
+        if p.info.output_layout == layout {
+            return Ok(());
+        }
+        // Validate before tearing anything down.
+        let want = needed_output(self.mode, p.info.source.channels, layout, self.surround);
+        prepare_chain_padded(p.info.output_rate, p.info.source.channels, want, self.mode, MAX_BLOCK, p.pad_latency)?;
+        let path = p.info.path.clone();
+        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
+        self.build(&path, pos)?;
+        if was_playing {
+            self.play()?;
+        }
+        Ok(())
+    }
+
+    /// Switch the output sink (e.g. pick another endpoint). A loaded track resumes at the same
+    /// position and play state on the new sink; if it cannot be opened the old sink is restored.
+    pub fn set_sink(&mut self, sink: SinkKind) -> Result<(), String> {
+        let previous = std::mem::replace(&mut self.sink, sink);
+        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
+        let path = p.info.path.clone();
+        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
+        if let Err(e) = self.build(&path, pos) {
+            self.sink = previous;
+            let _ = self.build(&path, pos);
+            return Err(e);
+        }
+        if was_playing {
+            self.play()?;
+        }
+        Ok(())
+    }
+
+    /// Request the driver's smallest shared-mode period (when it offers one). Rebuilds the output.
+    pub fn set_low_latency(&mut self, on: bool) -> Result<(), String> {
+        if self.low_latency == on {
+            return Ok(());
+        }
+        self.low_latency = on;
+        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
+        let path = p.info.path.clone();
+        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
+        self.build(&path, pos)?;
+        if was_playing {
+            self.play()?;
+        }
+        Ok(())
+    }
+
+    pub fn sink(&self) -> &SinkKind {
+        &self.sink
+    }
+
+    /// Reopen the output after a device loss, resuming from the current position.
+    pub fn recover(&mut self, device: Option<String>) -> Result<(), String> {
+        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
+        let path = p.info.path.clone();
+        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
+        if matches!(self.sink, SinkKind::Device(_)) {
+            self.sink = SinkKind::Device(device);
+        }
+        self.build(&path, pos)?;
+        if was_playing {
+            self.play()?;
+        }
+        Ok(())
+    }
+
+    /// Band spectra in dBFS of the source and of the output (see `audio_dsp::spectrum`), and the output rate.
+    pub fn spectra(&self) -> Option<(Vec<f32>, Vec<f32>, u32)> {
+        self.pipeline.as_ref().map(|p| p.meters.spectra())
+    }
+
+    /// The most recent output samples of the left and right channels, for the stereo scope.
+    pub fn scope(&self) -> Option<(Vec<f32>, Vec<f32>)> {
+        self.pipeline.as_ref().map(|p| p.meters.scope())
+    }
+
+    pub fn status(&mut self) -> Option<Status> {
+        let p = self.pipeline.as_mut()?;
+        while p.garbage_rx.pop().is_ok() {} // retired chains are dropped here, off the render thread
+        let rate = p.info.output_rate as f64;
+        let state = match p.shared.state.load(Ordering::Relaxed) {
+            PLAYING => PlayState::Playing,
+            PAUSED => PlayState::Paused,
+            _ => PlayState::Stopped,
+        };
+        #[cfg(windows)]
+        let (device_lost, stream_desc, stream_err) = match &p.stream {
+            Some(s) => (s.device_lost(), Some(format!("{} | {}{}", s.info.device_name, s.info.stream_format, if s.info.engine_converts { " (engine converts)" } else { "" }) + &if s.info.low_latency_active { format!(" · low-latency {:.1} ms", s.info.period_ms) } else { format!(" · {:.1} ms period", s.info.period_ms) }), s.error()),
+            None => (false, None, None),
+        };
+        #[cfg(not(windows))]
+        let (device_lost, stream_desc, stream_err): (bool, Option<String>, Option<String>) = (false, None, None);
+        let err = p.shared.error.lock().ok().and_then(|e| e.clone()).or(stream_err);
+        Some(Status {
+            state,
+            position_secs: p.shared.position_frames.load(Ordering::Relaxed) as f64 / rate,
+            duration_secs: p.info.duration_secs,
+            buffered_ms: p.shared.buffered_samples.load(Ordering::Relaxed) as f64 / p.info.source.channels as f64 / rate * 1000.0,
+            underruns: p.shared.underruns.load(Ordering::Relaxed),
+            finished: p.shared.finished.load(Ordering::Acquire),
+            device_lost,
+            peaks: p.meters.take_peaks(),
+            input_peak: p.meters.take_input_peak(),
+            clipped_samples: p.meters.clipped_samples(),
+            gain_reduction_db: p.meters.take_gain_reduction_db(),
+            error: err,
+            latency_frames: p.latency_frames,
+            stream: stream_desc,
+            orbit_phase: p.meters.phase(),
+        })
+    }
+
+    /// Drive the render core by hand (Manual sink only). `out` must be `frames * out_channels`.
+    pub fn render_manual(&mut self, out: &mut [f32]) -> Result<(), String> {
+        let p = self.pipeline.as_mut().ok_or("no track loaded")?;
+        let core = p.manual_core.as_mut().ok_or("render_manual needs a Manual sink")?;
+        core.render(out);
+        Ok(())
+    }
+
+    pub fn output_channels(&self) -> usize {
+        self.output.channel_count()
+    }
+}

@@ -1,0 +1,30 @@
+[package]
+name = "vyomdhvani-app"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Vyomdhvani - spatial audio studio"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+audio-types.workspace = true
+audio-decode.workspace = true
+audio-dsp.workspace = true
+audio-graph.workspace = true
+audio-spatial.workspace = true
+audio-upmix.workspace = true
+audio-resample.workspace = true
+audio-export.workspace = true
+audio-diagnostics.workspace = true
+audio-analysis.workspace = true
+audio-engine.workspace = true
+audio-io.workspace = true
+audio-sofa.workspace = true
+audio-output-wasapi.workspace = true

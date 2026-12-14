@@ -1,0 +1,11 @@
+{
+  "order": [0, 1, 2, 3, 4, 5, 6, 7],
+  "filters": { "hpEnabled": false, "hpHz": 80.0, "lpEnabled": false, "lpHz": 16000.0 },
+  "comp": { "enabled": false, "thresholdDb": -18.0, "ratio": 3.0, "attackMs": 10.0, "releaseMs": 120.0, "kneeDb": 6.0, "makeupDb": 0.0 },
+  "sat": { "enabled": false, "driveDb": 6.0, "mix": 1.0 },
+  "width": { "enabled": false, "width": 1.0, "midDb": 0.0, "sideDb": 0.0 },
+  "crossfeed": { "enabled": false, "levelDb": -6.0, "cutoffHz": 700.0 },
+  "modulation": { "enabled": false, "kind": "chorus", "rateHz": 0.8, "depth": 0.5, "feedback": 0.2, "mix": 0.5 },
+  "delay": { "enabled": false, "timeMs": 350.0, "feedback": 0.35, "mix": 0.25, "pingPong": false },
+  "reverb": { "enabled": false, "decaySecs": 1.8, "damping": 0.5, "predelayMs": 20.0, "early": 0.5, "mix": 0.2 }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "audio-hrtf"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Steam Audio (phonon.dll) HRTF binaural and virtual-surround rendering behind a safe, runtime-loaded wrapper"
+
+[target.'cfg(windows)'.dependencies]
+audio-sofa.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

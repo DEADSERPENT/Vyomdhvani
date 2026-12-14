@@ -1,0 +1,13 @@
+[package]
+name = "audio-analysis"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+audio-types.workspace = true
+audio-diagnostics = { path = "../audio-diagnostics" }
+
+[dev-dependencies]
+audio-decode.workspace = true

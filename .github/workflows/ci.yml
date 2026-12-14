@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  rust:
+    name: Rust (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      # The Tauri host needs a frontend build to embed.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+
+      - name: Format
+        run: cargo fmt --all -- --check
+        continue-on-error: true # enforced once the codebase has been formatted once
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+        continue-on-error: true
+      - name: Build
+        run: cargo build --workspace --locked
+      # Tests that need the licensed Steam Audio binary or the private test music skip themselves
+      # when those are absent (see VYOM_REQUIRE_SDK / VYOM_REQUIRE_TEST_AUDIO). CI has neither.
+      - name: Test
+        run: cargo test --workspace --locked
+
+  supply-chain:
+    name: Dependencies and licenses
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: frontend
+      - name: Licence gate (fails on unknown or disallowed licences)
+        run: python tools/gen_licenses.py
+      - name: Notices file is up to date
+        run: git diff --exit-code docs/third-party-notices.md
+        shell: bash
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: npm audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=high

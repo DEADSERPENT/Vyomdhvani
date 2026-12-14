@@ -1,0 +1,13 @@
+/target
+*.raw
+node_modules/
+frontend/dist/
+app/src-tauri/gen/
+app/src-tauri/icon-source.png
+.vite/
+# Licensed third-party binary: provided separately, never committed
+vendor/steam-audio/lib/
+vendor/steam-audio/symbols/
+
+# Local test audio (copyrighted, never committed)
+Test Audio/

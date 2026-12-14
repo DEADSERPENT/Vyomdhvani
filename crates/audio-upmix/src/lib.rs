@@ -1,0 +1,448 @@
+//! Stereo-to-5.1/7.1 upmix and a separate bass-management stage (blueprint 7.4, 7.5).
+//!
+//! This is an upmix: it distributes the existing stereo content. It does not recover discrete
+//! surround channels. All coefficients here are tuning starting points, not industry constants.
+
+use audio_dsp::Lr4;
+use audio_types::{ChannelLayout, SpeakerPosition};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LfeMode {
+    /// Silent LFE (default). Bass management is a separate stage.
+    Off,
+    /// Low-passed mid signal fed to LFE. Explicit user choice only.
+    Synthetic { crossover_hz: f32, level_db: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UpmixParams {
+    /// Fraction of the correlated centre content moved to FC, 0..1.
+    pub centre_level: f32,
+    /// Ambient surround level, 0..1.
+    pub surround_level: f32,
+    /// 0 = surrounds carry the raw difference signal, 1 = fully all-pass decorrelated.
+    pub decorrelation: f32,
+    pub lfe: LfeMode,
+}
+
+impl UpmixParams {
+    /// Low decorrelation, modest surround.
+    pub fn clean() -> Self {
+        Self { centre_level: 0.6, surround_level: 0.45, decorrelation: 0.35, lfe: LfeMode::Off }
+    }
+    /// More ambience.
+    pub fn ambient() -> Self {
+        Self { centre_level: 0.6, surround_level: 0.8, decorrelation: 0.8, lfe: LfeMode::Off }
+    }
+    fn clamped(self) -> Self {
+        Self {
+            centre_level: self.centre_level.clamp(0.0, 1.0),
+            surround_level: self.surround_level.clamp(0.0, 1.0),
+            decorrelation: self.decorrelation.clamp(0.0, 1.0),
+            lfe: self.lfe,
+        }
+    }
+}
+
+impl Default for UpmixParams {
+    fn default() -> Self {
+        Self::clean()
+    }
+}
+
+/// Schroeder all-pass stage: y[n] = -g x[n] + x[n-D] + g y[n-D]. Stable for |g| < 1.
+struct Allpass {
+    g: f32,
+    xbuf: Vec<f32>,
+    ybuf: Vec<f32>,
+    idx: usize,
+}
+
+impl Allpass {
+    fn new(delay: usize, g: f32) -> Self {
+        let d = delay.max(1);
+        Self { g, xbuf: vec![0.0; d], ybuf: vec![0.0; d], idx: 0 }
+    }
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        let y = -self.g * x + self.xbuf[self.idx] + self.g * self.ybuf[self.idx];
+        self.xbuf[self.idx] = x;
+        self.ybuf[self.idx] = y;
+        self.idx = (self.idx + 1) % self.xbuf.len();
+        y
+    }
+}
+
+/// Cascade of all-pass stages with bounded total delay.
+struct Decorrelator {
+    stages: Vec<Allpass>,
+}
+
+impl Decorrelator {
+    fn new(rate: u32, delays_ms: &[f32]) -> Self {
+        Self { stages: delays_ms.iter().map(|ms| Allpass::new((ms * 0.001 * rate as f32) as usize, 0.5)).collect() }
+    }
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        self.stages.iter_mut().fold(x, |v, s| s.tick(v))
+    }
+}
+
+struct OnePoleLp {
+    a: f32,
+    z: f32,
+}
+
+impl OnePoleLp {
+    fn new(rate: u32, hz: f32) -> Self {
+        Self { a: 1.0 - (-2.0 * std::f32::consts::PI * hz / rate as f32).exp(), z: 0.0 }
+    }
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        self.z += self.a * (x - self.z);
+        self.z
+    }
+}
+
+/// One surround feed: decorrelator + tone-softening low-pass.
+struct SurroundPath {
+    dec: Decorrelator,
+    lp: OnePoleLp,
+}
+
+impl SurroundPath {
+    fn new(rate: u32, delays: &[f32]) -> Self {
+        Self { dec: Decorrelator::new(rate, delays), lp: OnePoleLp::new(rate, 7000.0) }
+    }
+    #[inline]
+    fn tick(&mut self, s: f32, decor: f32) -> f32 {
+        let wet = self.dec.tick(s);
+        self.lp.tick(s * (1.0 - decor) + wet * decor)
+    }
+}
+
+pub struct Upmixer {
+    target: ChannelLayout,
+    params: UpmixParams,
+    // Short-term statistics (power and cross-power) for coherence and balance.
+    stat_a: f32,
+    pll: f32,
+    prr: f32,
+    plr: f32,
+    w_centre: f32,
+    w_amb: f32,
+    w_a: f32,
+    side_l: SurroundPath,
+    side_r: SurroundPath,
+    rear_l: SurroundPath,
+    rear_r: SurroundPath,
+    lfe_xo: Lr4,
+    phase_warning: bool,
+}
+
+const SIDE_L_MS: [f32; 4] = [2.9, 4.3, 7.9, 11.3];
+const SIDE_R_MS: [f32; 4] = [3.4, 5.0, 8.7, 12.7];
+const REAR_L_MS: [f32; 4] = [4.1, 6.1, 9.7, 13.9];
+const REAR_R_MS: [f32; 4] = [4.7, 6.9, 10.9, 15.1];
+
+impl Upmixer {
+    pub fn new(sample_rate: u32, target: ChannelLayout, params: UpmixParams) -> Result<Self, String> {
+        if !matches!(target, ChannelLayout::Surround51 | ChannelLayout::Surround51Side | ChannelLayout::Surround71) {
+            return Err(format!("upmix target must be 5.1 or 7.1, got {target}"));
+        }
+        let xo = match params.lfe {
+            LfeMode::Synthetic { crossover_hz, .. } => crossover_hz as f64,
+            LfeMode::Off => 120.0,
+        };
+        Ok(Self {
+            target,
+            params: params.clamped(),
+            stat_a: 1.0 - (-1.0 / (0.05 * sample_rate as f32)).exp(),
+            pll: 0.0,
+            prr: 0.0,
+            plr: 0.0,
+            w_centre: 0.0,
+            w_amb: 0.0,
+            w_a: 1.0 - (-1.0 / (0.03 * sample_rate as f32)).exp(),
+            side_l: SurroundPath::new(sample_rate, &SIDE_L_MS),
+            side_r: SurroundPath::new(sample_rate, &SIDE_R_MS),
+            rear_l: SurroundPath::new(sample_rate, &REAR_L_MS),
+            rear_r: SurroundPath::new(sample_rate, &REAR_R_MS),
+            lfe_xo: Lr4::new(sample_rate, xo),
+            phase_warning: false,
+        })
+    }
+
+    pub fn out_layout(&self) -> ChannelLayout {
+        self.target
+    }
+
+    pub fn set_params(&mut self, p: UpmixParams) {
+        self.params = p.clamped();
+    }
+
+    /// True while the input looks phase-inverted (L ~ -R); surrounds are muted in that case.
+    pub fn phase_warning(&self) -> bool {
+        self.phase_warning
+    }
+
+    /// `input` is interleaved stereo; `output` is interleaved in `out_layout()` order and must
+    /// hold `frames * out_channels` samples.
+    pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
+        let positions = self.target.positions();
+        let och = positions.len();
+        let p = self.params;
+        let lfe_gain = match p.lfe {
+            LfeMode::Synthetic { level_db, .. } => audio_dsp::db_to_lin(level_db as f64) as f32,
+            LfeMode::Off => 0.0,
+        };
+
+        for (fin, fout) in input.chunks_exact(2).zip(output.chunks_exact_mut(och)) {
+            let (l, r) = (fin[0], fin[1]);
+
+            self.pll += self.stat_a * (l * l - self.pll);
+            self.prr += self.stat_a * (r * r - self.prr);
+            self.plr += self.stat_a * (l * r - self.plr);
+            let denom = (self.pll * self.prr).sqrt();
+            let (rho, balance) = if denom > 1e-10 {
+                let (a, b) = (self.pll.sqrt(), self.prr.sqrt());
+                (self.plr / denom, a.min(b) / a.max(b))
+            } else {
+                (0.0, 0.0)
+            };
+
+            // Centre weight: only correlated, balanced (centre-panned) material.
+            let target_c = rho.clamp(0.0, 1.0).powi(2) * balance;
+            // Ambience weight: balanced content, muted as the signal turns anti-phase.
+            let guard = ((rho + 1.0) / 0.7).clamp(0.0, 1.0);
+            let target_a = balance * guard;
+            self.w_centre += self.w_a * (target_c - self.w_centre);
+            self.w_amb += self.w_a * (target_a - self.w_amb);
+            self.phase_warning = rho < -0.5 && denom > 1e-6;
+
+            let m = 0.5 * (l + r);
+            let s = 0.5 * (l - r);
+
+            // Move a fraction `e` of the mid out of the fronts; FC gain keeps power for mono.
+            let e = (self.w_centre * p.centre_level).min(1.0);
+            let fc = (2.0 * e * (2.0 - e)).sqrt() * m;
+            let fl = l - e * m;
+            let fr = r - e * m;
+
+            let amb = s * self.w_amb * p.surround_level;
+            let sl = self.side_l.tick(amb, p.decorrelation);
+            let sr = self.side_r.tick(-amb, p.decorrelation);
+
+            let lfe = if lfe_gain > 0.0 { self.lfe_xo.low(m as f64) as f32 * lfe_gain } else { 0.0 };
+
+            for (o, pos) in fout.iter_mut().zip(positions) {
+                *o = match pos {
+                    SpeakerPosition::FrontLeft => fl,
+                    SpeakerPosition::FrontRight => fr,
+                    SpeakerPosition::FrontCenter => fc,
+                    SpeakerPosition::Lfe => lfe,
+                    // In 5.1 the rear/side pair is the single surround pair.
+                    SpeakerPosition::BackLeft | SpeakerPosition::SideLeft if och == 6 => sl * 1.0,
+                    SpeakerPosition::BackRight | SpeakerPosition::SideRight if och == 6 => sr * 1.0,
+                    // 7.1: sides and rears take separate decorrelated paths.
+                    SpeakerPosition::SideLeft => sl * 0.8,
+                    SpeakerPosition::SideRight => sr * 0.8,
+                    SpeakerPosition::BackLeft => self.rear_l.tick(amb, (p.decorrelation + 0.15).min(1.0)) * 0.6,
+                    SpeakerPosition::BackRight => self.rear_r.tick(-amb, (p.decorrelation + 0.15).min(1.0)) * 0.6,
+                };
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- bass management
+
+/// Bass management: high-passes the main channels at the crossover and routes the removed low
+/// frequencies to the LFE channel. Distinct from authoring LFE content (blueprint 7.4).
+pub struct BassManager {
+    channels: usize,
+    lfe_index: usize,
+    hp: Vec<Lr4>,
+    lp: Vec<Lr4>,
+    lfe_gain: f32,
+    enabled: bool,
+}
+
+impl BassManager {
+    pub fn new(sample_rate: u32, layout: ChannelLayout, crossover_hz: f64, lfe_gain_db: f64) -> Result<Self, String> {
+        let lfe_index = layout
+            .positions()
+            .iter()
+            .position(|p| *p == SpeakerPosition::Lfe)
+            .ok_or_else(|| format!("{layout} has no LFE channel for bass management"))?;
+        let n = layout.channel_count();
+        Ok(Self {
+            channels: n,
+            lfe_index,
+            hp: (0..n).map(|_| Lr4::new(sample_rate, crossover_hz)).collect(),
+            lp: (0..n).map(|_| Lr4::new(sample_rate, crossover_hz)).collect(),
+            lfe_gain: audio_dsp::db_to_lin(lfe_gain_db) as f32,
+            enabled: true,
+        })
+    }
+
+    pub fn set_enabled(&mut self, on: bool) {
+        self.enabled = on;
+    }
+
+    pub fn process(&mut self, interleaved: &mut [f32]) {
+        if !self.enabled {
+            return;
+        }
+        for frame in interleaved.chunks_exact_mut(self.channels) {
+            let mut low_sum = 0.0f64;
+            for c in 0..self.channels {
+                if c == self.lfe_index {
+                    continue;
+                }
+                let x = frame[c] as f64;
+                low_sum += self.lp[c].low(x);
+                frame[c] = self.hp[c].high(x) as f32;
+            }
+            frame[self.lfe_index] += low_sum as f32 * self.lfe_gain;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use audio_diagnostics as diag;
+    use audio_types::AudioBuffer;
+
+    fn run(layout: ChannelLayout, params: UpmixParams, input: &AudioBuffer) -> AudioBuffer {
+        let mut up = Upmixer::new(input.spec.sample_rate, layout, params).unwrap();
+        let mut out = AudioBuffer::new(audio_types::AudioSpec::new(input.spec.sample_rate, layout));
+        out.samples = vec![0.0; input.frames() * layout.channel_count()];
+        up.process(&input.samples, &mut out.samples);
+        out
+    }
+
+    fn tail_rms_db(b: &AudioBuffer, ch: usize) -> f64 {
+        let n = b.spec.channels;
+        let start = b.frames() / 2;
+        let (mut sq, mut cnt) = (0.0f64, 0);
+        for f in b.samples.chunks_exact(n).skip(start) {
+            sq += (f[ch] as f64).powi(2);
+            cnt += 1;
+        }
+        diag::dbfs((sq / cnt as f64).sqrt())
+    }
+
+    #[test]
+    fn mono_stays_front_with_silent_lfe_and_rears() {
+        let out = run(ChannelLayout::Surround51, UpmixParams::default(), &diag::sine(48000, 1.0, 1000.0, 0.5, 2));
+        assert!(tail_rms_db(&out, 5) < -90.0 && tail_rms_db(&out, 4) < -90.0, "rear leaked");
+        assert_eq!(diag::measure(&out).channels[3].peak, 0.0, "LFE must be silent by default");
+        assert!(tail_rms_db(&out, 2) > -12.0, "centre should carry the mono image");
+        assert!((tail_rms_db(&out, 0) - tail_rms_db(&out, 1)).abs() < 0.01, "image off-centre");
+        assert_eq!(diag::measure(&out).non_finite, 0);
+    }
+
+    #[test]
+    fn mono_power_is_preserved_across_front_channels() {
+        let input = diag::sine(48000, 1.0, 1000.0, 0.5, 2);
+        let out = run(ChannelLayout::Surround51, UpmixParams::default(), &input);
+        let p_in = 2.0 * 10f64.powf(tail_rms_db(&input, 0) / 10.0);
+        let p_out: f64 = (0..6).map(|c| 10f64.powf(tail_rms_db(&out, c) / 10.0)).sum();
+        assert!((10.0 * (p_out / p_in).log10()).abs() < 0.5, "power change {} dB", 10.0 * (p_out / p_in).log10());
+    }
+
+    #[test]
+    fn hard_panned_sources_do_not_collapse() {
+        for (lh, rh) in [(1000.0, 0.0), (0.0, 1000.0)] {
+            let input = diag::stereo_tones(48000, 1.0, lh, rh, 0.5);
+            let out = run(ChannelLayout::Surround51, UpmixParams::default(), &input);
+            let (hot, cold) = if lh > 0.0 { (0, 1) } else { (1, 0) };
+            assert!(tail_rms_db(&out, cold) < -90.0, "opposite front channel not silent");
+            assert!(tail_rms_db(&out, 2) < -90.0, "hard-panned source leaked to centre");
+            assert!(tail_rms_db(&out, 4) < -60.0 && tail_rms_db(&out, 5) < -60.0, "hard-panned source leaked to surrounds");
+            assert!((tail_rms_db(&out, hot) - tail_rms_db(&input, hot)).abs() < 0.01, "front level changed");
+        }
+    }
+
+    #[test]
+    fn phase_inverted_input_mutes_surrounds_and_warns() {
+        let input = diag::phase_inverted(48000, 1.0, 440.0, 0.5);
+        let mut up = Upmixer::new(48000, ChannelLayout::Surround51, UpmixParams::ambient()).unwrap();
+        let mut out = vec![0.0; input.frames() * 6];
+        up.process(&input.samples, &mut out);
+        assert!(up.phase_warning());
+        let b = AudioBuffer { spec: audio_types::AudioSpec::new(48000, ChannelLayout::Surround51), samples: out };
+        assert!(tail_rms_db(&b, 4) < -60.0 && tail_rms_db(&b, 5) < -60.0);
+        assert!(tail_rms_db(&b, 2) < -90.0, "no centre from anti-phase content");
+    }
+
+    #[test]
+    fn wide_stereo_noise_stays_within_power_budget_and_decorrelates() {
+        let l = diag::white_noise(48000, 2.0, 0.3, 1);
+        let mut r = diag::white_noise(48000, 2.0, 0.3, 1);
+        r.samples.reverse();
+        let input = AudioBuffer {
+            spec: audio_types::AudioSpec::new(48000, ChannelLayout::Stereo),
+            samples: l.samples.iter().zip(&r.samples).flat_map(|(a, b)| [*a, *b]).collect(),
+        };
+        let out = run(ChannelLayout::Surround51, UpmixParams::ambient(), &input);
+        let p_in = 10f64.powf(tail_rms_db(&input, 0) / 10.0) + 10f64.powf(tail_rms_db(&input, 1) / 10.0);
+        let p_out: f64 = (0..6).map(|c| 10f64.powf(tail_rms_db(&out, c) / 10.0)).sum();
+        assert!(10.0 * (p_out / p_in).log10() < 3.0, "upmix is much louder than the stereo input");
+        assert!(tail_rms_db(&out, 4) > -40.0, "ambient surrounds should be active on wide material");
+        assert!(diag::correlation(&out, 4, 5).abs() < 0.5, "surrounds are not decorrelated");
+    }
+
+    #[test]
+    fn synthetic_lfe_only_when_selected() {
+        let input = diag::sine(48000, 1.0, 60.0, 0.5, 2);
+        let on = UpmixParams { lfe: LfeMode::Synthetic { crossover_hz: 120.0, level_db: 0.0 }, ..Default::default() };
+        assert!(tail_rms_db(&run(ChannelLayout::Surround51, on, &input), 3) > -12.0);
+        assert_eq!(diag::measure(&run(ChannelLayout::Surround51, UpmixParams::default(), &input)).channels[3].peak, 0.0);
+    }
+
+    #[test]
+    fn surround71_has_eight_channels_with_separate_side_and_rear_paths() {
+        let l = diag::white_noise(48000, 2.0, 0.3, 1);
+        let mut r = diag::white_noise(48000, 2.0, 0.3, 1);
+        r.samples.rotate_left(777);
+        let input = AudioBuffer {
+            spec: audio_types::AudioSpec::new(48000, ChannelLayout::Stereo),
+            samples: l.samples.iter().zip(&r.samples).flat_map(|(a, b)| [*a, *b]).collect(),
+        };
+        let out = run(ChannelLayout::Surround71, UpmixParams::ambient(), &input);
+        assert_eq!(out.spec.channels, 8);
+        // Order FL FR FC LFE BL BR SL SR: BL (4) vs SL (6) must not be copies.
+        assert!(diag::correlation(&out, 4, 6).abs() < 0.9, "rear and side left are near-identical");
+        assert!(diag::correlation(&out, 5, 7).abs() < 0.9, "rear and side right are near-identical");
+    }
+
+    #[test]
+    fn rejects_non_surround_targets() {
+        assert!(Upmixer::new(48000, ChannelLayout::Stereo, UpmixParams::default()).is_err());
+    }
+
+    #[test]
+    fn bass_management_routes_lows_to_lfe_and_keeps_total_level() {
+        let mut bm = BassManager::new(48000, ChannelLayout::Surround51, 100.0, 0.0).unwrap();
+        let n = 48000;
+        let mut buf: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let s = (2.0 * std::f64::consts::PI * 50.0 * i as f64 / 48000.0).sin() as f32 * 0.5;
+                [0.0, 0.0, s, 0.0, 0.0, 0.0] // 50 Hz in the centre only
+            })
+            .collect();
+        bm.process(&mut buf);
+        let b = AudioBuffer { spec: audio_types::AudioSpec::new(48000, ChannelLayout::Surround51), samples: buf };
+        let expected = diag::dbfs(0.5 / 2f64.sqrt());
+        assert!((tail_rms_db(&b, 3) - expected).abs() < 1.0, "LFE should carry the 50 Hz content");
+        assert!(tail_rms_db(&b, 2) < expected - 15.0, "centre should be high-passed");
+    }
+
+    #[test]
+    fn bass_management_requires_lfe() {
+        assert!(BassManager::new(48000, ChannelLayout::Stereo, 100.0, 0.0).is_err());
+    }
+}

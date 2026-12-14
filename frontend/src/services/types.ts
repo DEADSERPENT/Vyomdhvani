@@ -1,0 +1,302 @@
+import type { ObjectPos, ObjectsTarget } from "../lib/objects";
+// Mirrors app/src-tauri/src/dto.rs (camelCase JSON). Keep the two in step.
+
+export type PlayState = "stopped" | "paused" | "playing";
+export type LayoutName = "stereo" | "5.1" | "7.1";
+
+export interface Status {
+  state: PlayState;
+  positionSecs: number;
+  durationSecs: number | null;
+  bufferedMs: number;
+  underruns: number;
+  finished: boolean;
+  deviceLost: boolean;
+  peaksDb: number[];
+  /** Source peak before any processing, dBFS. */
+  inputPeakDb: number;
+  /** Output samples at or beyond full scale since the track was loaded. */
+  clippedSamples: number;
+  gainReductionDb: number;
+  error: string | null;
+  latencyFrames: number;
+  stream: string | null;
+  /** Real orbit phase in radians (0 = front, clockwise) from the active processor, if any. */
+  orbitPhase: number | null;
+}
+
+export interface Track {
+  path: string;
+  name: string;
+  codec: string;
+  sampleRate: number;
+  channels: number;
+  layout: string | null;
+  bits: number | null;
+  durationSecs: number | null;
+  outputRate: number;
+  outputLayout: string;
+}
+
+export type Mode =
+  | { kind: "bypass" }
+  | { kind: "orbit"; periodSecs: number; mix: number; depth: number }
+  | { kind: "upmix"; centreLevel: number; surroundLevel: number; decorrelation: number; lfe: boolean; layout: SurroundLayout }
+  | { kind: "binauralOrbit"; periodSecs: number; mix: number; elevationDeg: number }
+  | { kind: "virtualSurround"; centreLevel: number; surroundLevel: number; decorrelation: number; layout: SurroundLayout }
+  /** Every channel of the file is a source with its own position (see lib/objects.ts). */
+  | { kind: "objects"; target: ObjectsTarget; listenerYaw: number; objects: ObjectPos[] };
+
+export type ModeKind = Mode["kind"];
+
+export type ModKindName = "chorus" | "flanger" | "phaser";
+
+/** Effects rack. Mirrors FxSettings in crates/audio-dsp/src/fx.rs. */
+export interface Fx {
+  /** Processing order: 0 filters, 1 compressor, 2 saturation, 3 width, 4 crossfeed, 5 modulation, 6 delay, 7 reverb. */
+  order: number[];
+  filters: { hpEnabled: boolean; hpHz: number; lpEnabled: boolean; lpHz: number };
+  comp: { enabled: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupDb: number };
+  sat: { enabled: boolean; driveDb: number; mix: number };
+  width: { enabled: boolean; width: number; midDb: number; sideDb: number };
+  crossfeed: { enabled: boolean; levelDb: number; cutoffHz: number };
+  modulation: { enabled: boolean; kind: ModKindName; rateHz: number; depth: number; feedback: number; mix: number };
+  delay: { enabled: boolean; timeMs: number; feedback: number; mix: number; pingPong: boolean };
+  reverb: { enabled: boolean; decaySecs: number; damping: number; predelayMs: number; early: number; mix: number };
+}
+
+/** A room character from the engine; `measuredRt60Secs` is measured from the rendered impulse response. */
+export interface Venue {
+  name: string;
+  description: string;
+  measuredRt60Secs: number;
+  eq: number[];
+  fx: Fx;
+  bestOn: string;
+}
+
+export type BandKind = "peaking" | "lowShelf" | "highShelf";
+
+export interface Band {
+  kind: BandKind;
+  freq: number;
+  gainDb: number;
+  q: number;
+  /** False bypasses the band without losing its settings. */
+  enabled?: boolean;
+}
+
+/** Live spectrum from the engine: the source before processing and the final output, in dBFS per band. */
+export interface Spectrum {
+  sampleRate: number;
+  freqs: number[];
+  pre: number[];
+  post: number[];
+}
+
+export interface Params {
+  gainDb: number;
+  limiterEnabled: boolean;
+  limiterCeilingDb: number;
+  bassManagement: boolean;
+  eq: Band[];
+  fx: Fx;
+  /** Index of the EQ band being soloed (the output is filtered to what that band acts on), or null. */
+  eqSolo?: number | null;
+  /** Lower the output by the loudness the EQ adds, so changes can be judged at the same level. */
+  eqAutoGain?: boolean;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface FormatProbe {
+  layout: string;
+  sampleType: string;
+  sampleRate: number;
+  support: "yes" | "no" | "closest";
+  closest: string | null;
+}
+
+export interface Probe {
+  name: string;
+  id: string;
+  mix: string;
+  mixRate: number;
+  mixChannels: number;
+  devicePeriodDefaultMs: number;
+  devicePeriodMinMs: number;
+  enginePeriod: { defaultFrames: number; minFrames: number; maxFrames: number; stepFrames: number } | null;
+  formats: FormatProbe[];
+}
+
+export interface ChannelMetrics {
+  name: string;
+  rmsDb: number;
+  peakDb: number;
+  truePeakDb: number;
+  dc: number;
+}
+
+/** Mastering checks beyond loudness, from the engine. */
+export interface Checks {
+  crestFactorDb: number[];
+  dcOffset: number[];
+  silence: { startSecs: number; endSecs: number }[];
+  leadingSilenceSecs: number;
+  trailingSilenceSecs: number;
+  balanceDb: number | null;
+  clippedSamples: number;
+}
+
+/** The output's left and right samples for the vectorscope (oldest first), with correlation and balance from the same window. */
+export interface Scope {
+  left: number[];
+  right: number[];
+  /** +1 mono, 0 unrelated, -1 out of phase. */
+  correlation: number;
+  /** Left minus right RMS, dB. */
+  balanceDb: number;
+}
+
+/** A redacted report for bug reports. Paths and file names are already removed. */
+export interface DiagnosticsReport {
+  appVersion: string;
+  os: string;
+  arch: string;
+  cpuThreads: number;
+  devices: string[];
+  engine: { state: string; underruns: number; bufferedMs: number; latencyFrames: number; stream: string | null; error: string | null } | null;
+  logLines: string[];
+}
+
+export interface Analysis {
+  checks: Checks;
+  /** Momentary loudness every 100 ms (LUFS, floored at -70), thinned to at most 600 points. */
+  loudnessSeries: number[];
+  frames: number;
+  durationSecs: number;
+  nonFinite: number;
+  lrCorrelation: number | null;
+  channels: ChannelMetrics[];
+  loudness: Loudness;
+}
+
+/** BS.1770-4 / EBU R128. Null when the programme is too quiet or too short to measure. */
+export interface Loudness {
+  integratedLufs: number | null;
+  rangeLu: number | null;
+  momentaryMaxLufs: number | null;
+  shortTermMaxLufs: number | null;
+  truePeakDbtp: number;
+}
+
+export interface ExportResult {
+  input: string;
+  output: string;
+  ok: boolean;
+  error: string | null;
+  channels: number;
+  sampleRate: number;
+  bits: number;
+  isFloat: boolean;
+  channelMask: number;
+  frames: number;
+  durationSecs: number;
+  truePeakDb: number;
+  samplePeakDb: number;
+  integratedLufs: number | null;
+  loudnessRangeLu: number | null;
+}
+
+export interface ExportProgress {
+  state: "running" | "done" | "cancelled";
+  jobIndex: number;
+  jobCount: number;
+  file: string;
+  /** Overall progress 0..1. */
+  fraction: number;
+  results: ExportResult[];
+}
+
+export interface ChannelTestEvent {
+  running: boolean;
+  channelIndex: number | null;
+  channelName: string | null;
+  error: string | null;
+}
+
+export type ExportFormat = "pcm16" | "pcm24" | "pcm32" | "float32" | "flac16" | "flac24";
+
+export interface HrtfStatus {
+  available: boolean;
+  version: string;
+  path: string | null;
+  error: string | null;
+}
+
+/** A measured HRTF set that ships with the app. */
+export interface HrtfLibraryEntry {
+  id: string;
+  name: string;
+  description: string;
+  licence: string;
+}
+
+/** A SOFA HRTF set. `positions` are [azimuth, elevation] degrees, azimuth clockwise from the front. */
+export interface Sofa {
+  path: string | null;
+  convention: string;
+  title: string;
+  database: string;
+  organization: string;
+  license: string;
+  dateCreated: string;
+  sampleRateHz: number;
+  measurements: number;
+  samples: number;
+  durationMs: number;
+  radiusMinM: number;
+  radiusMaxM: number;
+  elevationMinDeg: number;
+  elevationMaxDeg: number;
+  maxGapDeg: number;
+  warnings: string[];
+  positions: [number, number][];
+}
+
+export interface DevicesChanged {
+  kind: "added" | "removed" | "state" | "default";
+  id: string | null;
+  active: boolean | null;
+}
+
+export interface PresetSummary {
+  name: string;
+  modeKind: ModeKind;
+}
+
+export interface PresetFile {
+  version: number;
+  name: string;
+  mode: Mode;
+  params: Params;
+}
+
+export interface SystemVolume {
+  /** Windows master volume, 0..1. */
+  volume: number;
+  muted: boolean;
+}
+
+export type SurroundLayout = "5.1" | "7.1";
+
+export interface OutputSwitched {
+  reason: "connected" | "default" | "disconnected";
+  /** The endpoint now in use; null means the Windows default. */
+  deviceId: string | null;
+  name: string;
+}

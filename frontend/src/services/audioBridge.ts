@@ -1,0 +1,186 @@
+// The only module that talks to the native side. Everything crossing this boundary is control
+// state, meter readings or summaries: audio samples never pass through IPC.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  Analysis, Band, ChannelTestEvent, DiagnosticsReport, Scope, Device, DevicesChanged, ExportFormat, ExportProgress, HrtfStatus, Mode, OutputSwitched, Params, PresetFile, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Spectrum, Status, SystemVolume, Track, Venue,
+} from "./types";
+import type { LibraryItem, LibraryScan } from "../lib/library";
+import type { AbMatch, SessionLoad, StemImport, StemSet } from "../lib/session";
+
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (isTauri) return invoke<T>(cmd, args);
+  const { mockInvoke } = await import("./mock");
+  return mockInvoke(cmd, args) as Promise<T>;
+}
+
+type Unlisten = () => void;
+
+async function on<T>(event: string, cb: (payload: T) => void): Promise<Unlisten> {
+  if (isTauri) return listen<T>(event, (e) => cb(e.payload));
+  const { mockListen } = await import("./mock");
+  return mockListen(event, cb as (p: unknown) => void);
+}
+
+const AUDIO_EXTENSIONS = ["wav", "aiff", "aif", "aifc", "caf", "flac", "mp3", "mp2", "mp1", "m4a", "mp4", "aac", "alac", "ogg", "oga", "opus", "webm", "mka", "mkv"];
+
+export const bridge = {
+  // ---- devices
+  listDevices: () => call<Device[]>("list_devices"),
+  probeDevice: (selector: string | null) => call<Probe>("probe_device", { selector }),
+  setDevice: (selector: string | null) => call<void>("set_device", { selector }),
+  hrtfStatus: () => call<HrtfStatus>("hrtf_status"),
+  hrtfCurrent: () => call<Sofa | null>("hrtf_current"),
+  hrtfLibrary: () => call<HrtfLibraryEntry[]>("hrtf_library"),
+  hrtfSelectBuiltin: (id: string) => call<Sofa>("hrtf_select_builtin", { id }),
+  hrtfInspect: (path: string) => call<Sofa>("hrtf_inspect", { path }),
+  hrtfSelectSofa: (path: string) => call<Sofa>("hrtf_select_sofa", { path }),
+  hrtfUseDefault: () => call<void>("hrtf_use_default"),
+  takeLaunchFile: () => call<{ path: string; autoplay: boolean } | null>("take_launch_file"),
+  setLowLatency: (enabled: boolean) => call<void>("set_low_latency", { enabled }),
+  setAutoSwitch: (enabled: boolean) => call<void>("set_auto_switch", { enabled }),
+
+  // ---- presets
+  listPresets: () => call<PresetSummary[]>("list_presets"),
+  listVenues: () => call<Venue[]>("list_venues"),
+  savePreset: (name: string, mode: Mode, params: Params, overwrite: boolean) => call<void>("save_preset", { name, mode, params, overwrite }),
+  loadPreset: (name: string) => call<PresetFile>("load_preset", { name }),
+  deletePreset: (name: string) => call<void>("delete_preset", { name }),
+
+  // ---- transport
+  loadTrack: (path: string) => call<Track>("load_track", { path }),
+  play: () => call<void>("play"),
+  pause: () => call<void>("pause"),
+  stop: () => call<void>("stop"),
+  seek: (secs: number) => call<void>("seek", { secs }),
+  // The app has no volume of its own: this is the Windows volume of the selected output.
+  getSystemVolume: () => call<SystemVolume | null>("get_system_volume"),
+  setSystemVolume: (volume: number) => call<void>("set_system_volume", { volume }),
+  setSystemMute: (muted: boolean) => call<void>("set_system_mute", { muted }),
+
+  // ---- processing
+  setMode: (mode: Mode) => call<Track | null>("set_mode", { mode }),
+  setOutput: (layout: string) => call<Track | null>("set_output", { layout }),
+  setParams: (params: Params) => call<void>("set_params", { params }),
+  eqResponse: (bands: Band[], points: number, sampleRate: number) =>
+    call<number[]>("eq_response", { bands, points, sampleRate }),
+
+  // ---- analysis / export
+  waveform: (path: string, bins: number) => call<number[]>("waveform", { path, bins }),
+  analyzeFile: (path: string) => call<Analysis>("analyze_file", { path }),
+  exportBatch: (a: {
+    inputs: string[]; outputDir: string | null; outputFile: string | null; mode: Mode; params: Params;
+    format: ExportFormat; rate: number | null; overwrite: boolean;
+    /** Speaker-layout JSON (see lib/layout.ts); when set it replaces the spatial mode for this export. */
+    layout?: string | null; layoutBassManagement?: boolean;
+  }) => call<void>("export_batch", { layout: null, layoutBassManagement: false, ...a }),
+  layoutSave: (path: string, text: string) => call<void>("layout_save", { path, text }),
+  layoutLoad: (path: string) => call<string>("layout_load", { path }),
+  spectrum: () => call<Spectrum | null>("spectrum"),
+  scope: () => call<Scope | null>("scope"),
+  libraryScan: (folder: string) => call<LibraryScan>("library_scan", { folder }),
+  libraryInspect: (paths: string[]) => call<LibraryItem[]>("library_inspect", { paths }),
+  diagnosticsReport: () => call<DiagnosticsReport>("diagnostics_report"),
+  openLogFolder: () => call<void>("open_log_folder"),
+  eqAutoGain: (bands: Band[]) => call<number>("eq_auto_gain", { bands }),
+  abMatch: (input: string, mode: Mode, params: Params) => call<AbMatch>("ab_match", { input, mode, params }),
+  importStems: (paths: string[]) => call<StemImport>("import_stems", { paths }),
+  sessionSave: (path: string, text: string) => call<void>("session_save", { path, text }),
+  sessionLoad: (path: string) => call<SessionLoad>("session_load", { path }),
+  exportStems: (a: {
+    input: string; outputDir: string; mode: Mode; params: Params; bits: "pcm16" | "pcm24" | "pcm32" | "float32";
+    rate: number | null; overwrite: boolean; layout?: string | null; layoutBassManagement?: boolean;
+  }) => call<StemSet>("export_stems", { layout: null, layoutBassManagement: false, ...a }),
+  cancelExport: () => call<void>("cancel_export"),
+
+  // ---- channel test
+  startChannelTest: (layout: string, device: string | null, channel: number | null = null) => call<void>("start_channel_test", { layout, device, channel }),
+  stopChannelTest: () => call<void>("stop_channel_test"),
+
+  // ---- events
+  onStatus: (cb: (s: Status | null) => void) => on<Status | null>("engine-status", cb),
+  onChannelTest: (cb: (e: ChannelTestEvent) => void) => on<ChannelTestEvent>("channel-test", cb),
+  onExportProgress: (cb: (p: ExportProgress) => void) => on<ExportProgress>("export-progress", cb),
+  onOutputSwitched: (cb: (e: OutputSwitched) => void) => on<OutputSwitched>("output-switched", cb),
+  onSystemVolume: (cb: (v: SystemVolume) => void) => on<SystemVolume>("system-volume", cb),
+  onDevicesChanged: (cb: (e: DevicesChanged) => void) => on<DevicesChanged>("devices-changed", cb),
+  onDeviceFollowFailed: (cb: (message: string) => void) => on<string>("device-follow-failed", cb),
+
+  // ---- files
+  async pickAudioFile(): Promise<string | null> {
+    if (!isTauri) return "C:\\Demo\\Pink Study.wav";
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: false, directory: false, filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }, { name: "All files", extensions: ["*"] }] });
+    return typeof r === "string" ? r : null;
+  },
+  async pickSofaFile(): Promise<string | null> {
+    if (!isTauri) return "C:\Demo\demo_head.sofa";
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: false, directory: false, filters: [{ name: "SOFA HRTF", extensions: ["sofa"] }] });
+    return typeof r === "string" ? r : null;
+  },
+  async pickAudioFiles(): Promise<string[]> {
+    if (!isTauri) return ["C:\\Demo\\Second Take.wav", "C:\\Demo\\Third Take.flac"];
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: true, directory: false, filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }, { name: "All files", extensions: ["*"] }] });
+    return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
+  },
+  async pickFolder(): Promise<string | null> {
+    if (!isTauri) return "C:\\Exports";
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ directory: true, multiple: false });
+    return typeof r === "string" ? r : null;
+  },
+  async pickLayoutOpen(): Promise<string | null> {
+    if (!isTauri) return "C:\Demo\studio.layout.json";
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: false, directory: false, filters: [{ name: "Speaker layout", extensions: ["json"] }] });
+    return typeof r === "string" ? r : null;
+  },
+  async pickLayoutSave(defaultName: string): Promise<string | null> {
+    if (!isTauri) return `C:\Demo\${defaultName}`;
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    return save({ defaultPath: defaultName, filters: [{ name: "Speaker layout", extensions: ["json"] }] });
+  },
+  /** A stems.json manifest, or the mono stem files themselves in channel order. */
+  async pickStems(): Promise<string[]> {
+    if (!isTauri) return ["C:\\Exports\\Pink Study_stems\\stems.json"];
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: true, directory: false, filters: [{ name: "Stems (manifest or WAV files)", extensions: ["json", "wav"] }] });
+    return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
+  },
+  async pickSessionOpen(): Promise<string | null> {
+    if (!isTauri) return "C:\\Demo\\Session.vydsession";
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: false, directory: false, filters: [{ name: "Vyomdhvani session", extensions: ["vydsession"] }] });
+    return typeof r === "string" ? r : null;
+  },
+  async pickSessionSave(defaultName: string): Promise<string | null> {
+    if (!isTauri) return `C:\\Demo\\${defaultName}`;
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    return save({ defaultPath: defaultName, filters: [{ name: "Vyomdhvani session", extensions: ["vydsession"] }] });
+  },
+  async pickSavePath(defaultName: string): Promise<string | null> {
+    if (!isTauri) return `C:\\Exports\\${defaultName}`;
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const ext = defaultName.split(".").pop() ?? "wav";
+    return save({ defaultPath: defaultName, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+  },
+  /** Files dropped onto the window (native paths). */
+  async onFileDrop(cb: (paths: string[]) => void, onHover?: (over: boolean) => void): Promise<Unlisten> {
+    if (!isTauri) return () => {};
+    const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+    return getCurrentWebview().onDragDropEvent((e) => {
+      const t = e.payload.type;
+      if (t === "enter" || t === "over") onHover?.(true);
+      else if (t === "leave") onHover?.(false);
+      else if (t === "drop") {
+        onHover?.(false);
+        cb(e.payload.paths.filter((p) => AUDIO_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? "")));
+      }
+    });
+  },
+};

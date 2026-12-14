@@ -1,0 +1,23 @@
+[package]
+name = "audio-engine"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+audio-types.workspace = true
+audio-decode.workspace = true
+audio-graph.workspace = true
+audio-dsp.workspace = true
+audio-resample.workspace = true
+rtrb.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+audio-output-wasapi.workspace = true
+
+[dev-dependencies]
+audio-export.workspace = true
+audio-diagnostics.workspace = true
+audio-spatial.workspace = true
+audio-upmix.workspace = true

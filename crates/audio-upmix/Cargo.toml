@@ -1,0 +1,13 @@
+[package]
+name = "audio-upmix"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+audio-types.workspace = true
+audio-dsp.workspace = true
+
+[dev-dependencies]
+audio-diagnostics.workspace = true

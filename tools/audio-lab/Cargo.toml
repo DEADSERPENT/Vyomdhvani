@@ -1,0 +1,23 @@
+[package]
+name = "audio-lab"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+audio-types.workspace = true
+audio-decode.workspace = true
+audio-spatial.workspace = true
+audio-export.workspace = true
+audio-diagnostics.workspace = true
+audio-analysis.workspace = true
+audio-graph.workspace = true
+audio-upmix.workspace = true
+audio-resample.workspace = true
+audio-engine.workspace = true
+audio-sofa.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+audio-output-wasapi.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
