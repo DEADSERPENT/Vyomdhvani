@@ -384,7 +384,7 @@ mod tests {
         }
 
         #[test]
-        fn crest_factor_of_a_sine_is_3_dB_and_of_a_square_is_0_dB() {
+        fn crest_factor_of_a_sine_is_3_db_and_of_a_square_is_0_db() {
             let c = measure_checks(&stereo(sine(0.5), |i| if (i / 24) % 2 == 0 { 0.5 } else { -0.5 }, 1.0));
             assert!((c.crest_factor_db[0] - 3.0103).abs() < 0.02, "{:?}", c.crest_factor_db);
             assert!(c.crest_factor_db[1].abs() < 0.02, "{:?}", c.crest_factor_db);

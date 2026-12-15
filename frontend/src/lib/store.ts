@@ -47,6 +47,14 @@ export const DEFAULT_MODES = {
   objects: { kind: "objects", target: "headphones", listenerYaw: 0, objects: defaultObjects(2) } as Mode,
 };
 
+/**
+ * The custom speaker array in effect. Objects mode renders only to the standard 5.1 / 7.1 layouts or headphones, so while it
+ * is on no custom array applies: otherwise export (which lets an array replace the mode) would not match playback.
+ */
+export function activeCustomLayout<L>(s: { layoutActive: boolean; layout: L | null; mode: Mode }): L | null {
+  return s.layoutActive && s.layout && s.mode.kind !== "objects" ? s.layout : null;
+}
+
 export interface ExportJob {
   state: "idle" | "running" | "done" | "cancelled" | "error";
   fraction: number;
@@ -447,7 +455,7 @@ export const actions = {
   /** Everything needed to reopen this piece of work, as the document the engine validates and stores. */
   sessionSnapshot(name?: string): SessionDoc {
     const s = store.get();
-    const custom = s.layoutActive && s.layout ? s.layout : null;
+    const custom = activeCustomLayout(s);
     return {
       format: SESSION_FORMAT, version: SESSION_VERSION,
       name: name ?? defaultSessionName(s.track?.name),
@@ -613,7 +621,7 @@ export const actions = {
     const s = store.get();
     const inputs = s.exportInputs;
     if (!inputs.length) return notify("Add at least one file to export", "error");
-    const custom = s.layoutActive && s.layout ? s.layout : null;
+    const custom = activeCustomLayout(s);
     if (custom) {
       const report = checkLayout(custom);
       if (report.errors.length) return notify(report.errors[0], "error");
@@ -1120,7 +1128,7 @@ export const actions = {
     const inputs = s.exportInputs;
     if (!inputs.length) return notify("Add at least one file to export", "error");
     const ext = opts.format.startsWith("flac") ? "flac" : "wav";
-    const custom = s.layoutActive && s.layout ? s.layout : null;
+    const custom = activeCustomLayout(s);
     if (custom) {
       const report = checkLayout(custom);
       if (report.errors.length) return notify(report.errors[0], "error");

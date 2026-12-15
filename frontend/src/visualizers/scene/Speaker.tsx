@@ -62,7 +62,7 @@ function SpeakerCard({ info, index, virtual, outputCh, onClose }: { info: Speake
 /** This speaker's real output level, in dB, from the engine's per-channel peaks. */
 function LevelTag({ index, fallback }: { index: number; fallback: string }) {
   const db = useStore((st) => (st.status?.state === "playing" ? (st.status.peaksDb[index] ?? -120) : -120));
-  return <>{db > -100 ? `${db.toFixed(0)} dB` : fallback}</>;
+  return <>{db > -100 ? `${db.toFixed(0)} dB` : fallback}</>; // short while idle: the full role is in the card you open by clicking
 }
 
 const signedDeg = (v: number) => `${v > 0 ? "+" : v < 0 ? "\u2212" : ""}${Math.abs(v).toFixed(0)}\u00B0`;
@@ -234,11 +234,11 @@ export function Speaker({
         {showWaves && <Wavefronts getLevel={() => shape.current} color={accent} />}
 
         {(showLabels || hover || selected) && (
-          <Html portal={portal} position={[0, lfe ? -h / 2 - 0.1 : h / 2 + 0.22, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
+          <Html portal={portal} position={lfe ? [w / 2 + 0.62, 0, 0] : [0, h / 2 + 0.22, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
             <div className={`scene-label whitespace-nowrap border bg-ink/90 px-1.5 py-[2px] text-center leading-[1.3] ${selected ? "border-signal" : "border-rule-strong"}`}>
               <div className={`label-b num ${selected ? "!text-signal" : ""}`}>{custom ? `${name} \u00B7 Ch ${custom.output + 1}` : name}</div>
               <div className="scene-sub num text-[10.5px] text-bone-dim">
-                {custom ? `${signedDeg(custom.azimuthDeg)} \u00B7 ${custom.distanceM.toFixed(1)} m` : virtual ? info.role : <LevelTag index={index} fallback={info.role} />}
+                {custom ? `${signedDeg(custom.azimuthDeg)} \u00B7 ${custom.distanceM.toFixed(1)} m` : virtual ? "virtual" : <LevelTag index={index} fallback="—" />}
               </div>
             </div>
           </Html>

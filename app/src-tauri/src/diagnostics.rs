@@ -47,7 +47,9 @@ impl DiagnosticsReport {
         self
     }
 
-    /// The plain-text form that is copied.
+    /// The plain-text form, used to check redaction in tests. The text that is copied is built in the frontend
+    /// (`frontend/src/lib/diagnostics.ts`) from the same fields.
+    #[cfg(test)]
     pub fn to_text(&self) -> String {
         let mut t = String::new();
         t.push_str(&format!("Vyomdhvani {}\nWindows: {}\nArchitecture: {}, {} threads\n", self.app_version, self.os, self.arch, self.cpu_threads));

@@ -14,6 +14,7 @@ const fmtDb = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
 export function ObjectsEditor() {
   const mode = useStore((s) => s.mode);
   const hrtfOk = useStore((s) => s.hrtf?.available === true);
+  const arrayIgnored = useStore((s) => s.layoutActive && s.layout !== null);
   const [selected, setSelected] = useState(0);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<number | null>(null);
@@ -64,6 +65,12 @@ export function ObjectsEditor() {
         />
       </div>
 
+      {arrayIgnored && (
+        <p className="m-0 text-[11.5px] leading-[1.6] text-amber" role="status">
+          Your custom speaker array is not used in Objects mode. Objects render to headphones or to standard 5.1 / 7.1. The array comes back when you leave this mode.
+        </p>
+      )}
+
       <svg
         ref={svg} viewBox={`${-VIEW} ${-VIEW} ${2 * VIEW} ${2 * VIEW}`} className="mx-auto aspect-square w-full max-w-[300px] touch-none select-none"
         role="group" aria-label="Source placement, top view. Front is at the top. Each dot is a source."
@@ -71,7 +78,7 @@ export function ObjectsEditor() {
         onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)} onPointerLeave={() => (drag.current = null)}
       >
         {[1, 0.667, 0.333].map((r) => <circle key={r} r={r} className="fill-none stroke-rule-strong" strokeWidth={0.012} strokeDasharray={r === 1 ? undefined : "0.03 0.04"} />)}
-        <path d="M0 -1 V1 M-1 0 H1" className="stroke-rule" strokeWidth={0.01} />
+        <path d="M0 -1 V1 M-1 0 H1" className="fill-none stroke-rule" strokeWidth={0.01} />
         <text y={-1.1} textAnchor="middle" className="fill-mute" fontSize={0.09} letterSpacing={0.02}>FRONT</text>
         <text y={1.18} textAnchor="middle" className="fill-mute" fontSize={0.09} letterSpacing={0.02}>BACK</text>
         <text x={-1.18} y={0.03} textAnchor="middle" className="fill-mute" fontSize={0.09}>L</text>
@@ -79,7 +86,7 @@ export function ObjectsEditor() {
         <circle r={0.06} className="fill-bone-dim" />
         <title>Rim is the horizon, the centre is straight up</title>
         {mode.listenerYaw !== 0 && (
-          <path d="M0 0 L0 -0.22" className="stroke-bone-dim" strokeWidth={0.03} transform={`rotate(${mode.listenerYaw})`} aria-hidden="true" />
+          <path d="M0 0 L0 -0.22" className="fill-none stroke-bone-dim" strokeWidth={0.03} transform={`rotate(${mode.listenerYaw})`} aria-hidden="true" />
         )}
         {objects.map((o, i) => {
           if (o.lfe) return null;

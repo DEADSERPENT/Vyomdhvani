@@ -38,20 +38,20 @@ export function TransferPlot({
         {yTicks.map((t) => (
           <g key={`y${t.v}`}>
             <line x1={L} x2={W - R} y1={py(t.v)} y2={py(t.v)} stroke="var(--color-rule, #2c2924)" strokeDasharray={t.v === 0 ? undefined : "2 3"} />
-            <text x={L - 4} y={py(t.v) + 3} textAnchor="end" fontSize="8" fill="var(--color-mute, #8c8576)" fontFamily="monospace">{t.label}</text>
+            <text x={L - 4} y={py(t.v) + 3} textAnchor="end" fontSize="8" fill="var(--color-mute, #8c8576)" fontFamily="var(--font-mono)">{t.label}</text>
           </g>
         ))}
         {xTicks.map((t) => (
           <g key={`x${t.v}`}>
             <line y1={T} y2={H - B} x1={px(t.v)} x2={px(t.v)} stroke="var(--color-rule, #2c2924)" strokeDasharray="2 3" />
-            <text x={px(t.v)} y={H - 6} textAnchor="middle" fontSize="8" fill="var(--color-mute, #8c8576)" fontFamily="monospace">{t.label}</text>
+            <text x={px(t.v)} y={H - 6} textAnchor="middle" fontSize="8" fill="var(--color-mute, #8c8576)" fontFamily="var(--font-mono)">{t.label}</text>
           </g>
         ))}
         {unity && <line x1={px(x0)} y1={py(y0)} x2={px(x1)} y2={py(y1)} stroke="var(--color-mute, #8c8576)" strokeOpacity="0.55" strokeDasharray="3 3" />}
         {marks.map((m) => (
           <g key={m.label}>
             <line x1={px(m.x)} x2={px(m.x)} y1={T} y2={H - B} stroke="var(--color-signal, #ff5a36)" strokeOpacity="0.6" />
-            <text x={px(m.x) + 3} y={T + 9} fontSize="8" fill="var(--color-signal, #ff5a36)" fontFamily="monospace">{m.label}</text>
+            <text x={px(m.x) + 3} y={T + 9} fontSize="8" fill="var(--color-signal, #ff5a36)" fontFamily="var(--font-mono)">{m.label}</text>
           </g>
         ))}
         <path d={pts} fill="none" stroke="var(--color-oxide, #6fcdbf)" strokeWidth="1.6" strokeLinejoin="round" />

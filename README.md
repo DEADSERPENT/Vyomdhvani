@@ -34,7 +34,8 @@ Requirements: Windows 11 x64, Rust (stable), Node 24, the MSVC build tools, WebV
 ```
 cd frontend && npm ci && cd ..
 cd app && npm ci && npx tauri dev          # run
-cd app && npx tauri build                  # installer
+cd app && npm run build                    # installer, bundles phonon.dll (fails if it is missing)
+cd app && npm run build:no-hrtf            # installer without HRTF; needs no licensed binary
 ```
 
 HRTF modes need `phonon.dll` from the Steam Audio 4.8.1 SDK in `vendor/steam-audio/lib/windows-x64/` (or next to the executable). Without

@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { channelNames } from "../lib/format";
 import { customSpeakerInfo } from "../lib/sceneGeometry";
 import { actions } from "../lib/store";
-import { useStore } from "../lib/store";
+import { activeCustomLayout, useStore } from "../lib/store";
 import { Listener } from "./scene/Listener";
 import { OrbitSource } from "./scene/Orbit";
 import { Speaker } from "./scene/Speaker";
@@ -20,13 +20,13 @@ import { Stage } from "./scene/Stage";
 type View = "perspective" | "top" | "front" | "side" | "head";
 
 const VIEWS: Record<View, [number, number, number]> = {
-  perspective: [0, 4.3, 7.0],
+  perspective: [0, 6.4, 6.6],
   top: [0, 10.5, 0.01],
   front: [0, 1.9, 8],
   side: [8, 2.3, 0],
   head: [1.35, 1.6, -1.15],
 };
-const TARGET = new THREE.Vector3(0, 0.95, 0);
+const TARGET = new THREE.Vector3(0, 0.2, -0.3);
 /** Where the camera looks for each view; the head close-up looks at the head, the rest at the room. */
 const LOOK: Record<View, THREE.Vector3> = {
   perspective: TARGET, top: TARGET, front: TARGET, side: TARGET, head: new THREE.Vector3(0, 1.5, 0),
@@ -113,7 +113,7 @@ export default function SpeakerScene3D() {
   const layout = mode.kind === "virtualSurround" ? mode.layout : outLayout;
   // Objects to headphones has no loudspeakers to draw: the sources are the scene.
   const names = objectsHp ? [] : channelNames(layout);
-  const custom = useStore((s) => (s.layoutActive ? s.layout : null));
+  const custom = useStore((s) => activeCustomLayout(s));
   const customSelected = useStore((s) => s.layoutSelected);
   const customInfos = custom?.speakers.map((sp) => customSpeakerInfo(sp));
   // How far the camera stands back so the whole array is in frame: the farthest or highest speaker sets it.

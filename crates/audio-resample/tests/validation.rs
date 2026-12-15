@@ -78,10 +78,22 @@ fn dc_passes_unchanged_and_without_ripple() {
     }
 }
 
+/// Ten minutes of audio takes minutes to convert in a debug build, so the full test is run explicitly in release:
+/// `cargo test --release -p audio-resample --test validation -- --ignored`. A 40 second version runs everywhere.
 #[test]
+#[ignore = "ten minutes of audio: run in release with --ignored"]
 fn a_ten_minute_conversion_keeps_its_length_and_stays_phase_continuous() {
-    // Any clock drift or dropped or repeated frame would bend a pure tone's phase over ten minutes.
-    let (i, o, secs) = (44100u32, 48000u32, 600usize);
+    long_conversion(600);
+}
+
+#[test]
+fn a_forty_second_conversion_keeps_its_length_and_stays_phase_continuous() {
+    long_conversion(40);
+}
+
+fn long_conversion(secs: usize) {
+    // Any clock drift or dropped or repeated frame would bend a pure tone's phase over the length of the file.
+    let (i, o) = (44100u32, 48000u32);
     let n = i as usize * secs;
     let x = buffer(i, 1, n, |k, _| (0.5 * (2.0 * PI * 1000.0 * k as f64 / i as f64).sin()) as f32);
     let y = resample_buffer(&x, o).unwrap();
@@ -99,7 +111,7 @@ fn a_ten_minute_conversion_keeps_its_length_and_stays_phase_continuous() {
     }
     let n_fit = (fit_to - fit_from) as f64;
     let (c, s) = (2.0 * c / n_fit, 2.0 * s / n_fit);
-    let block = 60 * o as usize;
+    let block = (secs / 10).clamp(2, 60) * o as usize;
     let mut worst = f64::MIN;
     let mut first = None;
     let mut last = 0.0;
@@ -120,7 +132,7 @@ fn a_ten_minute_conversion_keeps_its_length_and_stays_phase_continuous() {
         worst = worst.max(rel);
     }
     println!("residual of the extrapolated fit: first minute {:.1} dB, last minute {:.1} dB, worst {:.1} dB", first.unwrap_or(0.0), last, worst);
-    assert!(worst < -100.0, "ten minutes of 1 kHz: worst residual {worst:.1} dB, so the clock drifted or frames were lost");
+    assert!(worst < -100.0, "{secs} s of 1 kHz: worst residual {worst:.1} dB, so the clock drifted or frames were lost");
     assert!(last < first.unwrap_or(0.0) + 6.0, "the error grows along the file: {:.1} dB at the start, {last:.1} dB at the end", first.unwrap_or(0.0));
     assert!((c.hypot(s) - 0.5).abs() < 1e-4, "amplitude {}", c.hypot(s));
 }

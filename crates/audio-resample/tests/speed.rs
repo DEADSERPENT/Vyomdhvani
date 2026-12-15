@@ -20,6 +20,10 @@ fn noise(rate: u32, channels: usize, secs: usize) -> AudioBuffer {
 
 #[test]
 fn the_converter_runs_much_faster_than_real_time_for_stereo_and_surround() {
+    if cfg!(debug_assertions) {
+        eprintln!("SKIPPED: speed is only meaningful in a release build");
+        return;
+    }
     let mut report = Vec::new();
     for (rate_in, rate_out, ch) in [(44100u32, 48000u32, 2usize), (44100, 48000, 8), (96000, 48000, 2), (48000, 192000, 2)] {
         let secs = 20;

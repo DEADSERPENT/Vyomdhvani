@@ -446,7 +446,7 @@ mod tests {
     }
 
     fn ramp(frames: usize, offset: f32) -> Vec<f32> {
-        (0..frames).map(|i| ((i as f32 * 0.003 + offset).sin() * 0.4)).collect()
+        (0..frames).map(|i| (i as f32 * 0.003 + offset).sin() * 0.4).collect()
     }
 
     #[test]

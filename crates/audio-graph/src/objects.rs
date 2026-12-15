@@ -434,6 +434,12 @@ mod tests {
 
     #[test]
     fn headphones_hear_a_source_on_the_side_it_is_placed() {
+        if !audio_hrtf::availability().available {
+            // same convention as the other tests that need the licensed Steam Audio binary
+            assert!(std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"), "Steam Audio SDK required but missing");
+            eprintln!("SKIPPED: Steam Audio SDK not available");
+            return;
+        }
         // pink noise is mostly low frequency, where the head hardly shadows the far ear; 4 kHz shows the level difference
         let input = sine(48000, 1.5, 4000.0, 0.4, 1, 0);
         for (az, louder) in [(90.0f32, 1usize), (-90.0, 0), (45.0, 1), (-45.0, 0)] {

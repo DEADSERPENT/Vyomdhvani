@@ -42,7 +42,6 @@
     "shortDescription": "Spatial audio studio for sound designers and engineers",
     "longDescription": "Vyomdhvani is a local-first spatial audio studio by Deadserpent Studios: measured playback, 8D orbit, 5.1/7.1 upmix, parametric EQ and validated offline export.",
     "resources": {
-      "../../vendor/steam-audio/lib/windows-x64/phonon.dll": "phonon.dll",
       "../../vendor/steam-audio/THIRDPARTY.md": "licenses/Steam-Audio-THIRDPARTY.md",
       "../../NOTICE.md": "NOTICE.md",
       "../../vendor/hrtf/mit_kemar_normal_pinna.sofa": "hrtf/mit_kemar_normal_pinna.sofa",

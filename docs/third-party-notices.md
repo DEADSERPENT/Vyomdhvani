@@ -15,7 +15,7 @@ accompanies the download before distributing a build.
 MPL-2.0 components (Symphonia) are used unmodified; their notices are reproduced below. If any MPL-2.0
 source file is ever modified, that file must be made available under MPL-2.0.
 
-## Rust crates (451)
+## Rust crates (456)
 
 | Crate | Version | License |
 |---|---|---|
@@ -326,14 +326,19 @@ source file is ever modified, that file must be made available under MPL-2.0.
 | symphonia-bundle-flac | 0.6.1 | MPL-2.0 |
 | symphonia-bundle-mp3 | 0.6.1 | MPL-2.0 |
 | symphonia-codec-aac | 0.6.1 | MPL-2.0 |
+| symphonia-codec-adpcm | 0.6.1 | MPL-2.0 |
+| symphonia-codec-alac | 0.6.1 | MPL-2.0 |
 | symphonia-codec-pcm | 0.6.1 | MPL-2.0 |
 | symphonia-codec-vorbis | 0.6.1 | MPL-2.0 |
 | symphonia-common | 0.6.1 | MPL-2.0 |
 | symphonia-core | 0.6.1 | MPL-2.0 |
+| symphonia-format-caf | 0.6.1 | MPL-2.0 |
 | symphonia-format-isomp4 | 0.6.1 | MPL-2.0 |
+| symphonia-format-mkv | 0.6.1 | MPL-2.0 |
 | symphonia-format-ogg | 0.6.1 | MPL-2.0 |
 | symphonia-format-riff | 0.6.1 | MPL-2.0 |
 | symphonia-metadata | 0.6.1 | MPL-2.0 |
+| symphonia-opus | 0.1.3 | MPL-2.0 |
 | syn | 2.0.119 | MIT OR Apache-2.0 |
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | sync_wrapper | 1.0.3 | Apache-2.0 |
