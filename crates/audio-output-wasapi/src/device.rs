@@ -219,9 +219,17 @@ mod tests {
         assert!(!err.contains("0000") && !err.contains('{'), "no raw ID in the message: {err}");
     }
 
+    /// Hosted CI machines have no audio hardware, so there is nothing to resolve. On a real machine
+    /// this must pass; set `VYOM_REQUIRE_AUDIO_DEVICE=1` to make a missing endpoint a failure.
     #[test]
     fn the_default_endpoint_resolves() {
         let _com = ComGuard::new().unwrap();
+        let has_endpoint = list_devices().map(|d| !d.is_empty()).unwrap_or(false);
+        if !has_endpoint {
+            assert!(std::env::var("VYOM_REQUIRE_AUDIO_DEVICE").map_or(true, |v| v != "1"), "VYOM_REQUIRE_AUDIO_DEVICE=1 but this machine has no active render endpoint");
+            eprintln!("skipped: no active audio render endpoint on this machine");
+            return;
+        }
         assert!(open_device(None).is_ok() && open_device(Some("default")).is_ok());
     }
 }

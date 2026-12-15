@@ -38,8 +38,9 @@ jobs:
         continue-on-error: true
       - name: Build
         run: cargo build --workspace --locked
-      # Tests that need the licensed Steam Audio binary or the private test music skip themselves
-      # when those are absent (see VYOM_REQUIRE_SDK / VYOM_REQUIRE_TEST_AUDIO). CI has neither.
+      # Tests that need the licensed Steam Audio binary, the private test music or a real audio output
+      # skip themselves when those are absent (see VYOM_REQUIRE_SDK / VYOM_REQUIRE_TEST_AUDIO /
+      # VYOM_REQUIRE_AUDIO_DEVICE). Hosted runners have none of them.
       - name: Test
         run: cargo test --workspace --locked
 
@@ -59,12 +60,21 @@ jobs:
       - name: Notices file is up to date
         run: git diff --exit-code docs/third-party-notices.md
         shell: bash
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  # cargo-deny's action is container-based, and container actions only run on Linux runners. The
+  # whole dependency graph (including the Windows-only crates) is still checked: deny.toml lists the
+  # targets to evaluate.
+  cargo-deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
 
   frontend:
     name: Frontend
