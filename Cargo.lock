@@ -113,8 +113,13 @@ checksum = "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107"
 name = "audio-core"
 version = "0.1.0"
 dependencies = [
+ "audio-decode",
+ "audio-diagnostics",
+ "audio-dsp",
+ "audio-graph",
  "audio-types",
  "rtrb",
+ "windows 0.101.0",
 ]
 
 [[package]]
@@ -164,6 +169,7 @@ dependencies = [
 name = "audio-engine"
 version = "0.1.0"
 dependencies = [
+ "audio-core",
  "audio-decode",
  "audio-diagnostics",
  "audio-dsp",
@@ -192,6 +198,7 @@ dependencies = [
 name = "audio-graph"
 version = "0.1.0"
 dependencies = [
+ "audio-core",
  "audio-diagnostics",
  "audio-dsp",
  "audio-hrtf",
@@ -4274,6 +4281,19 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+]
+
+[[package]]
+name = "vyomdhvani-setup"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "winreg",
 ]
 
 [[package]]

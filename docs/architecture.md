@@ -11,7 +11,7 @@ React + TypeScript UI (frontend/)        Canvas 2D (meters, waveform, EQ)  ·  T
 Tauri 2 host (app/src-tauri/)            commands, DTOs, presets, logging, device watcher, export jobs
         |
 audio-engine                             controller + decoder worker + lock-free transport + render core
-audio-graph                              the one DSP graph used by live playback AND offline export
+audio-graph                              the one DSP graph (on the graph engine) used by live playback AND offline export
 audio-dsp · audio-upmix · audio-spatial  EQ, true-peak limiter, LR4 crossover, 5.1/7.1 upmix, bass management, orbit
 audio-hrtf                               Steam Audio 4.8.1 (runtime-loaded): HRTF orbit, virtual speakers
 audio-resample · audio-decode · audio-export   sinc SRC, Symphonia decode/seek, WAV + FLAC writers
@@ -45,6 +45,24 @@ management → gain → **true-peak limiter** → meters. Live playback and offl
 `process`. Output is independent of block size (tested bit-for-bit), and a live render matches an
 offline render to 1e-6.
 
+## The graph engine
+
+`audio-core` holds the graph engine: a validated directed graph with typed ports, parallel branches, buses, sends and returns,
+latency alignment, solo and mute, sample-accurate automation, compiled off the render thread and swapped in without blocking, with
+retired graphs freed on a control thread, and a diagnostics worker. **The application's signal path runs on it**: `audio_graph::Graph`
+is an executor graph (input, EQ, effects rack, spatial mode, output stage), and the serial engine it replaced is kept as
+`audio_graph::reference::Graph`, which the tests require it to match sample for sample. Ownership protocol, semantics, status and
+measured evidence: `docs/graph-engine.md`. Plan and audit: `docs/graph-engine-plan.md`.
+
+The diagnostics worker **is** live: the render core reports block timing, underruns and retire backlog to it, the engine reports
+device events, and the app's diagnostics report carries its summary.
+
+## Setup
+
+`setup/` is Vyomdhvani Setup: a Tauri 2 / WebView2 application that carries the app as a checksummed payload and installs, updates,
+repairs, modifies, verifies and removes it, with its own vector artwork and a splash. The workstation has its own splash too. See
+`docs/setup.md`.
+
 ## Output negotiation
 
 Shared mode only. The endpoint's mix format and `IsFormatSupported` are runtime inputs. Streams use
@@ -73,5 +91,7 @@ the endpoint rate before the ring, so the render thread only sees endpoint-rate 
 | `decoder` | file I/O, decode, resample (one per loaded track) |
 | `wasapi-render` | the real-time path |
 | `wasapi-notify` | endpoint change notifications (COM) |
+| `diagnostics` | drains each thread's event ring, aggregates, writes reports (never touched by the render thread) |
+| `graph-compiler` | validates, builds and publishes graphs for the graph engine; frees retired graphs |
 | `status-poller` | ~30 Hz telemetry: state, meters, orbit phase |
 | export worker | offline render + write + validate (cancellable) |

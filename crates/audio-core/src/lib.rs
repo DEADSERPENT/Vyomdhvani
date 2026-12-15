@@ -8,6 +8,18 @@
 //! run on a control thread; the render thread only ever receives the finished schedule, and hands retired
 //! objects back through a `Reclaimer` so nothing is dropped on it.
 
+//!
+//! The rest of the crate runs graphs: `exec` is the render-side executor (preallocated buffers, summing, sends,
+//! latency alignment, automation), `builtin` the node kinds, `runtime` the off-thread compiler, the lock-free
+//! publication of prepared graphs and the deferred reclamation of retired ones, and `telemetry` the diagnostics
+//! worker. See `docs/graph-engine.md` for the ownership protocol.
+
+pub mod automation;
+pub mod builtin;
+pub mod exec;
+pub mod runtime;
+pub mod telemetry;
+
 use audio_types::ChannelLayout;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -128,25 +140,52 @@ impl PortFormat {
         }
     }
 
-    /// Can a signal of format `from` feed a port of format `to` without a conversion node?
+    /// Can a signal of format `from` feed a port of format `to` without a conversion node? Nothing is converted
+    /// silently: two standard layouts must be identical, and a custom channel count only meets the same count.
+    /// `Any` is for nodes that are channel-agnostic by construction (a gain stage, a meter); the executor resolves
+    /// it to a concrete count and rejects the graph if the counts along an edge disagree.
     pub fn feeds(from: PortFormat, to: PortFormat) -> bool {
         match (from, to) {
             (Self::Any, _) | (_, Self::Any) => true,
             (Self::Layout(a), Self::Layout(b)) => a == b,
-            (a, b) => a.channel_count() == b.channel_count() && matches!((a, b), (Self::Channels(_), _) | (_, Self::Channels(_))),
+            (Self::Channels(a), Self::Channels(b)) => a == b,
+            _ => false,
         }
     }
+
+    /// Plain words for error messages.
+    pub fn describe(self) -> String {
+        match self {
+            Self::Any => "any-channel".to_string(),
+            Self::Layout(l) => l.to_string(),
+            Self::Channels(n) => format!("{n}-channel"),
+        }
+    }
+}
+
+/// What a port carries. Audio and control signals never mix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PortKind {
+    /// Sample-rate audio, interleaved, the graph's block size.
+    Audio,
+    /// Parameter and automation control. Control ports connect only to control ports and are never summed into audio.
+    Control,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PortSpec {
     pub name: String,
     pub format: PortFormat,
+    pub kind: PortKind,
 }
 
 impl PortSpec {
     pub fn new(name: &str, format: PortFormat) -> Self {
-        Self { name: name.to_string(), format }
+        Self { name: name.to_string(), format, kind: PortKind::Audio }
+    }
+
+    pub fn control(name: &str) -> Self {
+        Self { name: name.to_string(), format: PortFormat::Any, kind: PortKind::Control }
     }
 }
 
@@ -163,6 +202,21 @@ pub struct NodeDesc {
     pub bypass: bool,
     pub mute: bool,
     pub solo: bool,
+    /// The node's fader, applied to its output after the processor (dB). A pre-fader send taps the signal before it.
+    pub gain_db: f32,
+    /// The only sample rate the node can run at; `None` means any. Checked against the graph's rate at compile time.
+    pub sample_rate: Option<SampleRate>,
+    /// Construction arguments for the processor (a delay's length, a limiter's ceiling). Meaning is per `kind`.
+    pub args: Vec<f32>,
+}
+
+/// Where a send takes its signal from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tap {
+    /// After the source node's fader, mute and solo: the send follows what the listener hears from that node.
+    PostFader,
+    /// Before the fader: the send level is independent of the source's fader and mute.
+    PreFader,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -171,7 +225,11 @@ pub struct Edge {
     pub to: PortId,
     /// A feedback edge closes a loop: it is delayed by one block, so cycles through it are allowed.
     pub feedback: bool,
+    /// Level of this connection. On a send this is the send level.
     pub gain_db: f32,
+    pub tap: Tap,
+    /// A muted connection carries nothing (a muted send).
+    pub mute: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,25 +238,35 @@ pub enum GraphError {
     UnknownNode(NodeId),
     UnknownPort(PortId),
     WrongDirection,
-    IncompatibleFormats { from: PortId, to: PortId },
+    /// `detail` names both ends and both formats in plain words.
+    IncompatibleFormats { from: PortId, to: PortId, detail: String },
+    KindMismatch { from: PortId, to: PortId, detail: String },
     Cycle(Vec<NodeId>),
     SelfConnection(NodeId),
     TooManyNodes,
     DuplicateEdge(PortId, PortId),
+    /// A node that can only run at another sample rate.
+    SampleRate { node: NodeId, kind: String, wants: SampleRate, graph: SampleRate },
+    /// A required input has nothing connected to it.
+    Unconnected { node: NodeId, kind: String, port: String },
+    /// Preparing the graph for the render thread failed (channel counts, latency, processors, automation targets).
+    Prepare(String),
 }
 
 impl fmt::Display for GraphError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::BadConfig(s) => f.write_str(s),
+            Self::BadConfig(s) | Self::Prepare(s) => f.write_str(s),
             Self::UnknownNode(n) => write!(f, "node {} does not exist", n.0),
             Self::UnknownPort(p) => write!(f, "node {} has no {:?} port {}", p.node.0, p.dir, p.index),
             Self::WrongDirection => f.write_str("a connection must go from an output port to an input port"),
-            Self::IncompatibleFormats { from, to } => write!(f, "the channel layouts of node {} and node {} do not match", from.node.0, to.node.0),
+            Self::IncompatibleFormats { detail, .. } | Self::KindMismatch { detail, .. } => f.write_str(detail),
             Self::Cycle(n) => write!(f, "the graph loops through nodes {:?} without a feedback edge", n.iter().map(|x| x.0).collect::<Vec<_>>()),
             Self::SelfConnection(n) => write!(f, "node {} is connected to itself", n.0),
             Self::TooManyNodes => f.write_str("a graph is limited to 4096 nodes"),
             Self::DuplicateEdge(a, b) => write!(f, "node {} is already connected to node {} on those ports", a.node.0, b.node.0),
+            Self::SampleRate { node, kind, wants, graph } => write!(f, "'{kind}' (node {}) runs only at {wants} Hz but the graph runs at {graph} Hz", node.0),
+            Self::Unconnected { node, kind, port } => write!(f, "input '{port}' of '{kind}' (node {}) has nothing connected", node.0),
         }
     }
 }
@@ -226,7 +294,10 @@ impl GraphBuilder {
         }
         let id = NodeId(self.next);
         self.next += 1;
-        self.nodes.insert(id, NodeDesc { id, kind: kind.to_string(), inputs, outputs, latency, bypass: false, mute: false, solo: false });
+        self.nodes.insert(
+            id,
+            NodeDesc { id, kind: kind.to_string(), inputs, outputs, latency, bypass: false, mute: false, solo: false, gain_db: 0.0, sample_rate: None, args: Vec::new() },
+        );
         Ok(id)
     }
 
@@ -234,10 +305,23 @@ impl GraphBuilder {
         self.nodes.get_mut(&id).ok_or(GraphError::UnknownNode(id))
     }
 
-    fn port_format(&self, p: PortId) -> Result<PortFormat, GraphError> {
+    pub fn node(&self, id: NodeId) -> Option<&NodeDesc> {
+        self.nodes.get(&id)
+    }
+
+    /// Mutable access to a connection (its level, mute or tap) by its position in connection order.
+    pub fn edge_mut(&mut self, index: usize) -> Option<&mut Edge> {
+        self.edges.get_mut(index)
+    }
+
+    pub fn edge_count(&self) -> usize {
+        self.edges.len()
+    }
+
+    fn port_spec(&self, p: PortId) -> Result<(&NodeDesc, &PortSpec), GraphError> {
         let n = self.nodes.get(&p.node).ok_or(GraphError::UnknownNode(p.node))?;
         let list = if p.dir == PortDir::In { &n.inputs } else { &n.outputs };
-        list.get(p.index as usize).map(|s| s.format).ok_or(GraphError::UnknownPort(p))
+        list.get(p.index as usize).map(|s| (n, s)).ok_or(GraphError::UnknownPort(p))
     }
 
     /// Connect an output port to an input port. Several edges into one input are summed (a bus); one output may
@@ -252,21 +336,64 @@ impl GraphBuilder {
     }
 
     pub fn connect_with(&mut self, from: PortId, to: PortId, feedback: bool, gain_db: f32) -> Result<(), GraphError> {
+        self.connect_edge(from, to, feedback, gain_db, Tap::PostFader)
+    }
+
+    /// A send: a controllable copy of the source's signal into another path (usually a bus or an effect return).
+    /// `tap` says whether the copy is taken before or after the source's fader. A send is an ordinary summing input
+    /// on the destination, so a return is simply the output of the node that processed it, connected onward.
+    pub fn connect_send(&mut self, from: PortId, to: PortId, tap: Tap, gain_db: f32) -> Result<(), GraphError> {
+        self.connect_edge(from, to, false, gain_db, tap)
+    }
+
+    fn connect_edge(&mut self, from: PortId, to: PortId, feedback: bool, gain_db: f32, tap: Tap) -> Result<(), GraphError> {
         if from.dir != PortDir::Out || to.dir != PortDir::In {
             return Err(GraphError::WrongDirection);
         }
         if from.node == to.node {
             return Err(GraphError::SelfConnection(from.node));
         }
-        let (ff, tf) = (self.port_format(from)?, self.port_format(to)?);
-        if !PortFormat::feeds(ff, tf) {
-            return Err(GraphError::IncompatibleFormats { from, to });
+        let ((fnode, fspec), (tnode, tspec)) = (self.port_spec(from)?, self.port_spec(to)?);
+        let describe = |n: &NodeDesc, s: &PortSpec, dir: &str| format!("{dir} '{}' of '{}' (node {})", s.name, n.kind, n.id.0);
+        if fspec.kind != tspec.kind {
+            let detail = format!("{} carries {:?} but {} takes {:?}", describe(fnode, fspec, "output"), fspec.kind, describe(tnode, tspec, "input"), tspec.kind);
+            return Err(GraphError::KindMismatch { from, to, detail });
+        }
+        if !PortFormat::feeds(fspec.format, tspec.format) {
+            let detail = format!(
+                "{} is {} but {} is {}; insert a channel-conversion node, formats are never converted silently",
+                describe(fnode, fspec, "output"),
+                fspec.format.describe(),
+                describe(tnode, tspec, "input"),
+                tspec.format.describe()
+            );
+            return Err(GraphError::IncompatibleFormats { from, to, detail });
         }
         if self.edges.iter().any(|e| e.from == from && e.to == to) {
             return Err(GraphError::DuplicateEdge(from, to));
         }
-        self.edges.push(Edge { from, to, feedback, gain_db: if gain_db.is_finite() { gain_db.clamp(-120.0, 24.0) } else { 0.0 } });
+        self.edges.push(Edge { from, to, feedback, gain_db: if gain_db.is_finite() { gain_db.clamp(-120.0, 24.0) } else { 0.0 }, tap, mute: false });
         Ok(())
+    }
+
+    /// Would adding the (non-feedback) connection `from -> to` close a loop? Lets an editor refuse before connecting.
+    pub fn would_loop(&self, from: NodeId, to: NodeId) -> bool {
+        if from == to {
+            return true;
+        }
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![to];
+        while let Some(n) = stack.pop() {
+            if n == from {
+                return true;
+            }
+            for e in self.edges.iter().filter(|e| !e.feedback && e.from.node == n) {
+                if seen.insert(e.to.node) {
+                    stack.push(e.to.node);
+                }
+            }
+        }
+        false
     }
 
     pub fn remove_node(&mut self, id: NodeId) -> Result<(), GraphError> {
@@ -321,6 +448,24 @@ impl GraphSnapshot {
         Ok(out)
     }
 
+    /// Audio input ports with no connection. Most are fine (an unconnected input is silence); the executor refuses
+    /// the ones that cannot be: an output node, or a port whose channel count can only come from its source.
+    pub fn unconnected_inputs(&self) -> Vec<PortId> {
+        let mut out = Vec::new();
+        for n in &self.nodes {
+            for (i, spec) in n.inputs.iter().enumerate() {
+                if spec.kind != PortKind::Audio {
+                    continue;
+                }
+                let p = PortId::input(n.id, i as u8);
+                if !self.edges.iter().any(|e| e.to == p) {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
     fn upstream(&self, start: NodeId) -> BTreeSet<NodeId> {
         let mut seen = BTreeSet::new();
         let mut stack = vec![start];
@@ -352,26 +497,38 @@ impl GraphSnapshot {
     /// still reach the output while the branches beside the soloed one go quiet.
     pub fn audible(&self) -> BTreeSet<NodeId> {
         let soloed: Vec<NodeId> = self.nodes.iter().filter(|n| n.solo).map(|n| n.id).collect();
-        let mut keep: BTreeSet<NodeId> = if soloed.is_empty() {
-            self.nodes.iter().map(|n| n.id).collect()
-        } else {
-            let mut k = BTreeSet::new();
-            for s in &soloed {
-                k.insert(*s);
-                k.extend(self.upstream(*s));
-                k.extend(self.downstream(*s));
-            }
-            k
-        };
+        let mut keep: BTreeSet<NodeId> = if soloed.is_empty() { self.nodes.iter().map(|n| n.id).collect() } else { self.solo_keep(&soloed) };
         for n in self.nodes.iter().filter(|n| n.mute) {
             keep.remove(&n.id);
         }
         keep
     }
 
+    /// The soloed nodes plus everything upstream and downstream of them, following sends and buses like any other
+    /// connection: soloing a track keeps the bus and effect return it feeds, and what feeds the track.
+    fn solo_keep(&self, soloed: &[NodeId]) -> BTreeSet<NodeId> {
+        let mut k = BTreeSet::new();
+        for s in soloed {
+            k.insert(*s);
+            k.extend(self.upstream(*s));
+            k.extend(self.downstream(*s));
+        }
+        k
+    }
+
     /// Order the nodes, propagate latency and work out the delay each connection needs so parallel branches line up.
     pub fn compile(&self, config: &ProcessConfig) -> Result<Schedule, GraphError> {
         config.validate()?;
+        for n in &self.nodes {
+            if let Some(r) = n.sample_rate {
+                if r != config.sample_rate {
+                    return Err(GraphError::SampleRate { node: n.id, kind: n.kind.clone(), wants: r, graph: config.sample_rate });
+                }
+            }
+            if !n.gain_db.is_finite() {
+                return Err(GraphError::BadConfig(format!("'{}' (node {}) has a non-finite gain", n.kind, n.id.0)));
+            }
+        }
         let order = self.order()?;
         let mut arrival: BTreeMap<NodeId, u32> = BTreeMap::new(); // frames of latency before the node's output
         let mut input_align: BTreeMap<NodeId, u32> = BTreeMap::new(); // when all inputs are aligned
@@ -416,7 +573,7 @@ impl GraphSnapshot {
         for (id, n) in &new {
             match old.get(id) {
                 None => plan.add.push(*id),
-                Some(o) if o.kind != n.kind || o.inputs != n.inputs || o.outputs != n.outputs => {
+                Some(o) if o.kind != n.kind || o.inputs != n.inputs || o.outputs != n.outputs || o.args != n.args => {
                     plan.replace.push(*id); // a different processor under the same id: build a new one
                 }
                 Some(_) => plan.keep.push(*id),
@@ -537,6 +694,11 @@ impl AutomationLane {
 
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
+    }
+
+    /// All events in time order.
+    pub fn events(&self) -> &[AutomationEvent] {
+        &self.events
     }
 }
 
@@ -707,7 +869,8 @@ mod tests {
         g.connect(PortId::output(a, 0), PortId::input(b, 0)).unwrap();
         assert!(matches!(g.connect(PortId::output(a, 0), PortId::input(b, 0)), Err(GraphError::DuplicateEdge(..))));
         assert!(!PortFormat::feeds(PortFormat::Channels(12), PortFormat::Channels(8)));
-        assert!(PortFormat::feeds(PortFormat::Channels(2), PortFormat::Layout(ChannelLayout::Stereo)), "a 2-channel bus can feed stereo");
+        assert!(!PortFormat::feeds(PortFormat::Channels(2), PortFormat::Layout(ChannelLayout::Stereo)), "a bare 2-channel bus is not silently stereo: it needs a conversion node");
+        assert!(PortFormat::feeds(PortFormat::Channels(2), PortFormat::Channels(2)));
     }
 
     #[test]

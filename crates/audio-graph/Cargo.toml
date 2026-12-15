@@ -11,6 +11,7 @@ audio-dsp.workspace = true
 audio-upmix.workspace = true
 audio-spatial.workspace = true
 audio-hrtf.workspace = true
+audio-core.workspace = true
 
 [dev-dependencies]
 audio-diagnostics.workspace = true

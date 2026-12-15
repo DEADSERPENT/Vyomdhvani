@@ -877,3 +877,52 @@ mod fx_tests {
         assert_eq!(d.order, audio_dsp::fx::DEFAULT_ORDER);
     }
 }
+
+// ---------------------------------------------------------------- graph and real-time health
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphStageDto {
+    pub name: &'static str,
+    pub in_channels: usize,
+    pub out_channels: usize,
+    pub latency_frames: usize,
+    pub peak_db: f32,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphStatusDto {
+    pub stages: Vec<GraphStageDto>,
+    pub latency_frames: usize,
+    pub latency_ms: f64,
+    pub sample_rate: u32,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadDto {
+    pub name: &'static str,
+    pub role: &'static str,
+    /// True for the one thread that must never wait, allocate or lock.
+    pub real_time: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineHealthDto {
+    pub blocks: u64,
+    pub block_mean_us: f64,
+    pub block_p50_us: f64,
+    pub block_p99_us: f64,
+    pub block_max_us: f64,
+    pub deadline_misses: u64,
+    pub underruns: u64,
+    pub underrun_frames: u64,
+    pub graph_swaps: u64,
+    pub swaps_rejected: u64,
+    pub retire_backlog: u64,
+    pub events_dropped: u64,
+    pub device_events: u64,
+    pub threads: Vec<ThreadDto>,
+}

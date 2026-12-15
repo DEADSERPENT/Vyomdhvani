@@ -1,0 +1,104 @@
+VYOMDHVANI: MICROSOFT STORE SUBMISSION
+Deadserpent Studios
+
+UPLOAD
+  Package ........ Vyomdhvani_0.1.0.0_x64.msix   (Partner Center > Packages. The Store signs it.)
+  Logo 1:1 ....... listing\Logo_1x1_300.png  (and Logo_1x1_1080.png)
+  Poster 2:3 ..... listing\Poster_2x3_720x1080.png
+  Box art 1:1 .... listing\BoxArt_1x1_1080.png
+  Hero 16:9 ...... listing\Hero_16x9_1920x1080.png
+  Screenshots .... screenshots\Screenshot_1 to _4 (1920 x 1080)
+
+BEFORE YOU BUILD THE FINAL PACKAGE
+  Reserve the name "Vyomdhvani" in Partner Center, open Product management > Product identity, and rebuild with those values:
+    python tools\build_store_package.py --identity-name "<Package/Identity/Name>" --publisher "<Package/Identity/Publisher>"
+  (The package in this folder carries placeholder identity values and will be rejected until it is rebuilt with yours.)
+
+PRODUCT
+  Name .................. Vyomdhvani
+  Category .............. Music  (sub-category: Music creation / audio tools)
+  Price ................. as you choose
+  Age rating ............ complete the IARC questionnaire: no violence, no user-generated content, no online features
+  Copyright ............. (c) 2026 Deadserpent Studios. All rights reserved.
+  Website / Support ..... <your product page and support address>
+  Privacy policy URL .... <your hosted policy>  (Vyomdhvani collects nothing and sends nothing; see Privacy below)
+
+SHORT DESCRIPTION (under 100 characters)
+  Spatial audio workstation for sound designers and engineers.
+
+DESCRIPTION
+  Vyomdhvani is a professional spatial audio workstation. Open a track, place it in a room, and hear and measure exactly what the
+  engine is doing.
+
+  SPATIAL RENDERING
+  Binaural HRTF orbit and virtual surround for headphones. Speaker upmix to 5.1 and 7.1, and custom speaker arrays with per-speaker
+  position, routing and delay alignment. A live listening field shows the level at every speaker.
+
+  A TRUE SIGNAL PATH
+  See the whole path from source to output: sample-rate conversion, equaliser, effects, spatial stage and limiter, with live levels
+  at every stage, the latency of each, and real-time health for the audio engine.
+
+  EQUALISER AND EFFECTS
+  Seven-band parametric equaliser with a live spectrum. A reorderable effects rack: filters, compressor, saturation, stereo width,
+  crossfeed, chorus, flanger, phaser, delay and reverb, with venue presets from a studio to a cathedral.
+
+  MASTERING AND METERING
+  Integrated, momentary and short-term loudness, loudness range, sample and true peak, vectorscope, correlation and a scrolling
+  spectrogram. A true-peak limiter holds the ceiling you set.
+
+  STUDIO EXPORT
+  WAV and FLAC, with stems per output channel and a manifest. Every export is checked against its own output.
+
+  COMPARE HONESTLY
+  Switch between the original and the processed signal at matched loudness.
+
+FEATURES (one per line in Partner Center)
+  Binaural HRTF orbit and virtual 5.1 / 7.1 for headphones
+  Speaker upmix to 5.1 and 7.1 with custom speaker arrays
+  Live signal-path graph with per-stage levels and latency
+  Seven-band parametric equaliser with live spectrum
+  Reorderable effects rack and venue presets
+  Loudness, true-peak, vectorscope and spectrogram metering
+  True-peak limiter and bass management
+  WAV and FLAC export with per-channel stems
+  Original-versus-processed comparison at matched loudness
+  Plays WAV, FLAC, MP3, AAC, OGG, Opus and AIFF
+
+WHAT'S NEW IN THIS VERSION
+  First release of Vyomdhvani.
+
+SEARCH TERMS (up to 7)
+  spatial audio
+  binaural
+  5.1 surround
+  HRTF
+  audio mastering
+  loudness meter
+  equaliser
+
+SYSTEM REQUIREMENTS
+  Minimum: Windows 10 version 1809 or later, 64-bit, 4 GB RAM, an audio output device.
+  Recommended: Windows 11, 8 GB RAM, a 5.1 or 7.1 output device or headphones.
+
+PRIVACY
+  Vyomdhvani does not collect, store off-device or transmit any personal information, and it has no accounts or online features.
+  Settings, the library list and the play queue stay on the device. Audio files are opened in place and are never copied, changed
+  or uploaded. The diagnostics report is shown in the app and is copied only when the user presses Copy.
+
+NOTES FOR CERTIFICATION
+  No sign-in or network access is needed. To test: install, launch, choose Open, and pick any WAV, FLAC or MP3 file. Open the
+  Spatial page and choose "5.1 / 7.1 upmix" or "HRTF orbit"; the Bench page shows the signal path and its Graph view.
+  The app opens a short splash, then the workstation. It stays fully on the device.
+
+RESTRICTED CAPABILITY: runFullTrust (declaration text)
+  Vyomdhvani is a desktop application with a native real-time audio engine written in Rust. It needs full trust to open WASAPI
+  audio streams on the user's chosen output device in shared and low-latency modes, to load the Steam Audio spatial rendering
+  library and head-related transfer function data that ship inside the package, to read the audio files the user opens, and to
+  write exported audio files to a folder the user picks. It does not read or change anything else on the device.
+
+THIRD-PARTY SOFTWARE
+  Steam Audio 4.8.1 (Apache-2.0, Valve Corporation) and the MIT KEMAR HRTF data. The full notices are in the package under
+  licenses\ and in the app at Settings > About > Third-party notices.
+
+IMAGES NOTE
+  The four screenshots were taken from the interface with demonstration levels and device names.

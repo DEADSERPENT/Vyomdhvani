@@ -8,3 +8,12 @@ license.workspace = true
 [dependencies]
 audio-types.workspace = true
 rtrb.workspace = true
+audio-dsp.workspace = true
+
+[dev-dependencies]
+audio-graph.workspace = true
+audio-diagnostics.workspace = true
+audio-decode.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }

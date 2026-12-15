@@ -329,3 +329,65 @@ fn stereo_upmix_can_target_7_1_with_eight_channels_and_a_silent_lfe() {
     assert!(e.set_surround_layout(ChannelLayout::Stereo).is_err());
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn the_diagnostics_worker_times_every_render_block_and_rapid_mode_changes_stay_clean() {
+    let path = ramp_file("telemetry.wav", 4.0, RATE);
+    let mut e = exact_engine();
+    e.load(&path).unwrap();
+    e.play().unwrap();
+    // switch modes back and forth without ever calling status(): the controller reclaims retired chains itself before each
+    // install, and the render core holds them rather than dropping them, so the audio stays clean
+    let mut all = Vec::new();
+    for i in 0..40 {
+        let mode = if i % 2 == 0 { SpatialMode::Orbit(audio_spatial::OrbitParams::default()) } else { SpatialMode::Bypass };
+        e.set_mode(mode).unwrap();
+        all.extend(pump(&mut e, 2400, 2));
+    }
+    assert!(all.iter().all(|v| v.is_finite()));
+    assert!(e.status().is_some()); // drains the return queue
+    all.extend(pump(&mut e, 4800, 2));
+    assert!(all.iter().all(|v| v.is_finite()));
+    e.telemetry().flush();
+    let r = e.telemetry().report();
+    assert!(r.blocks >= 40 * 5, "every render call is timed: {}", r.blocks);
+    assert_eq!(r.dropped_critical, 0);
+    assert!(r.block_max_us > 0.0 && r.block_p99_us >= r.block_p50_us);
+    let _ = std::fs::remove_file(path);
+}
+
+fn peak(v: &[f32]) -> f32 {
+    v.iter().fold(0.0f32, |m, s| m.max(s.abs()))
+}
+
+/// Pause silences the source, not the graph: a reverb's tail rings out and decays, then the graph parks itself.
+#[test]
+fn pause_lets_the_reverb_tail_decay_instead_of_cutting_it() {
+    let run = |reverb: bool| {
+        let file = ramp_file(if reverb { "tail_on.wav" } else { "tail_off.wav" }, 20.0, RATE);
+        let mut e = Engine::new(SinkKind::Manual { sample_rate: RATE });
+        e.set_volume(1.0);
+        let mut params = GraphParams { limiter_enabled: false, ..Default::default() };
+        params.fx.reverb.enabled = reverb;
+        params.fx.reverb.decay_secs = 1.5;
+        params.fx.reverb.mix = 0.8;
+        e.set_params(params).unwrap();
+        e.load(&file).unwrap();
+        e.play().unwrap();
+        let playing = pump(&mut e, RATE as usize * 4, 2);
+        assert!(peak(&playing) > 0.1, "the source is audible while playing");
+        let pos = e.status().unwrap().position_secs;
+        e.pause().unwrap();
+        pump(&mut e, RATE as usize / 20, 2); // the 10 ms source fade, with margin
+        let early = pump(&mut e, RATE as usize / 4, 2);
+        let late = pump(&mut e, RATE as usize * 6, 2);
+        let after = e.status().unwrap().position_secs;
+        (peak(&early), peak(&late[late.len() - RATE as usize..]), pos, after)
+    };
+    let (early, late, pos, after) = run(true);
+    assert!(early > 1e-3, "the reverb tail is still ringing a quarter second after the pause: {early}");
+    assert!(late < 1e-3, "and has decayed to silence: {late}");
+    assert!(after - pos < 0.1, "the position holds while paused: {pos} -> {after}");
+    let (dry, _, _, _) = run(false);
+    assert!(dry < 1e-4, "with no effect there is no tail: {dry}");
+}

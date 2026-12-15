@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Vyomdhvani</title>
+  <style>
+    @font-face { font-family: "Instrument Serif"; src: url(fonts/instrument-serif-latin-400-normal.woff2) format("woff2"); font-style: normal; }
+    @font-face { font-family: "Instrument Serif"; src: url(fonts/instrument-serif-latin-400-italic.woff2) format("woff2"); font-style: italic; }
+    :root { --bg: #11100f; --text: #f1e9dc; --muted: #a49b8e; --dim: #766e63; --line: #2b2723; --accent: #f15a3a; --accent-2: #ff8a66; --mono: "Cascadia Mono", Consolas, monospace; --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); user-select: none; cursor: default; }
+    /* 800 x 440 (1600 x 880 at 2x). Inside the 1px frame: information 312 (39%), artwork 486 (61%), drawn at exactly that size */
+    .card { height: 100%; display: grid; grid-template-columns: 312px 486px; border: 1px solid var(--line); background: var(--bg); }
+    .info { padding: 30px 30px 26px 34px; display: grid; grid-template-rows: auto 1fr auto auto; background: radial-gradient(ellipse at 0% 0%, #f15a3a10, transparent 62%), var(--bg); position: relative; z-index: 2; }
+    .brand { display: flex; align-items: center; gap: 10px; font: 500 9.5px var(--mono); letter-spacing: .26em; color: var(--muted); }
+    .mid { position: absolute; left: 34px; right: 30px; top: 50%; transform: translateY(-50%); }
+    .name { font: 400 54px/1 "Instrument Serif", Georgia, serif; letter-spacing: -.01em; }
+    .name em { font-style: italic; }
+    .desc { margin-top: 14px; font: 500 9.5px var(--mono); letter-spacing: .2em; color: var(--muted); white-space: nowrap; }
+    .kind { margin-top: 12px; font: 500 9.5px var(--mono); letter-spacing: .3em; color: var(--accent); }
+    .info > .prog { grid-row: 3; margin-bottom: 20px; }
+    .info > .foot { grid-row: 4; }
+    .statusrow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    .status { font: 500 11px var(--mono); color: var(--muted); height: 16px; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pct { font: 500 10px var(--mono); color: var(--dim); letter-spacing: .08em; }
+    .track { margin-top: 10px; height: 2px; background: var(--line); border-radius: 2px; overflow: hidden; }
+    .track i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .35s cubic-bezier(.2, .7, .2, 1); }
+    .foot { font: 400 9.3px var(--sans); letter-spacing: .02em; color: var(--dim); line-height: 1.7; }
+    .foot b { display: block; font: 500 8.8px var(--mono); letter-spacing: .2em; color: #5f584f; margin-top: 2px; }
+    .art { position: relative; overflow: hidden; background: var(--bg); }
+    .art svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    /* the artwork dissolves into the panel on the left and into the frame at the bottom: no visible box */
+    .art::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 120px; background: linear-gradient(90deg, var(--bg) 8%, transparent); z-index: 1; }
+    .art::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(0deg, var(--bg) 4%, transparent); z-index: 1; }
+    @keyframes sweep { to { transform: rotate(308deg); } }
+    @keyframes wave { from { transform: scale(.14); opacity: .42; } to { transform: scale(1); opacity: 0; } }
+    .wave { opacity: 0; animation: wave 4.2s cubic-bezier(.2, .6, .3, 1) infinite both; }
+    .prog { transition: stroke-dasharray .5s cubic-bezier(.2, .7, .2, 1); }
+    .sweep { animation: sweep 14s linear infinite; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <section class="info">
+      <div class="brand"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="#F1E9DC" stroke-width="1.6"/><circle cx="12" cy="12" r="1.8" fill="#F1E9DC"/><circle cx="17.6" cy="6.4" r="2.6" fill="#F15A3A"/></svg><span>DEADSERPENT STUDIOS</span></div>
+      <div class="mid">
+        <div class="name">Vyom<em>dhvani</em></div>
+        <div class="desc">SPATIAL AUDIO WORKSTATION</div>
+      </div>
+      <div class="prog">
+        <div class="statusrow"><div class="status" id="status" role="status" aria-live="polite">Starting the audio engine&hellip;</div><div class="pct" id="pct">0%</div></div>
+        <div class="track" aria-hidden="true"><i id="bar"></i></div>
+      </div>
+      <div class="foot">&copy; 2026 Deadserpent Studios. All rights reserved.<b id="ver">VERSION</b></div>
+    </section>
+    <section class="art" id="art" aria-hidden="true"></section>
+  </div>
+  <script src="splash-art.js"></script>
+  <script>
+    const art = document.getElementById("art");
+    art.insertAdjacentHTML("afterbegin", VyArt.scenes.polar(486, 438));
+    art.querySelector("svg").setAttribute("preserveAspectRatio", "xMidYMid meet");
+    // progress is the real start-up: the backend reports each stage as it begins. The bar eases toward the reported
+    // value (never past it) so each stage can be read, and the message follows the bar.
+    const steps = [{ percent: 0, message: "Starting the audio engine" }, { percent: 10, message: "Starting the audio engine" }, { percent: 38, message: "Detecting output devices" }, { percent: 68, message: "Preparing the interface" }, { percent: 100, message: "Ready" }];
+    let shown = 0, reported = 0, last = performance.now();
+    const paint = () => {
+      const now = performance.now(), dt = (now - last) / 1000; last = now;
+      const goal = reported;
+      shown = Math.min(goal, shown + dt * 34);
+      const at = steps.filter((s) => s.percent <= shown + 0.001).pop() || steps[0];
+      document.getElementById("bar").style.width = shown + "%";
+      const pct = document.getElementById("pct"); if (pct) pct.textContent = Math.round(shown) + "%";
+      const ring = document.querySelector("circle.prog"); if (ring) ring.setAttribute("stroke-dasharray", shown + " 100");
+      document.getElementById("status").textContent = at.message === "Ready" ? "Ready" : at.message + "\u2026";
+      requestAnimationFrame(paint);
+    };
+    requestAnimationFrame(paint);
+    const show = (b) => {
+      reported = Math.max(reported, b.percent);
+      if (!steps.some((s) => s.percent === b.percent && s.message === b.message)) steps.push({ percent: b.percent, message: b.message });
+      steps.sort((a, c) => a.percent - c.percent);
+      if (b.version) document.getElementById("ver").textContent = "VERSION " + b.version;
+    };
+    const T = window.__TAURI__;
+    if (T) {
+      T.core.invoke("boot_state").then(show).catch(() => {});
+      T.event.listen("boot", (e) => show(e.payload));
+    } else {
+      document.getElementById("ver").textContent = "VERSION 0.1.0";
+    }
+  </script>
+</body>
+</html>

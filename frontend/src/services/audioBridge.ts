@@ -8,6 +8,7 @@ import type {
 } from "./types";
 import type { LibraryItem, LibraryScan } from "../lib/library";
 import type { AbMatch, SessionLoad, StemImport, StemSet } from "../lib/session";
+import type { EngineHealth, GraphStatus } from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -90,6 +91,9 @@ export const bridge = {
   libraryInspect: (paths: string[]) => call<LibraryItem[]>("library_inspect", { paths }),
   diagnosticsReport: () => call<DiagnosticsReport>("diagnostics_report"),
   openLogFolder: () => call<void>("open_log_folder"),
+  graphStatus: () => call<GraphStatus | null>("graph_status"),
+  engineHealth: () => call<EngineHealth>("engine_health"),
+  thirdPartyNotice: (name: string) => call<string>("third_party_notice", { name }),
   eqAutoGain: (bands: Band[]) => call<number>("eq_auto_gain", { bands }),
   abMatch: (input: string, mode: Mode, params: Params) => call<AbMatch>("ab_match", { input, mode, params }),
   importStems: (paths: string[]) => call<StemImport>("import_stems", { paths }),

@@ -12,6 +12,22 @@
   "app": {
     "windows": [
       {
+        "label": "splash",
+        "title": "Vyomdhvani",
+        "url": "splash.html",
+        "width": 800,
+        "height": 440,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "center": true,
+        "shadow": true,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "backgroundColor": "#11100f"
+      },
+      {
         "label": "main",
         "title": "Vyomdhvani",
         "width": 1440,
@@ -19,17 +35,23 @@
         "minWidth": 1024,
         "minHeight": 600,
         "backgroundColor": "#11100e",
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "visible": false
       }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-      "dangerousDisableAssetCspModification": ["style-src"]
-    }
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "msi"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -47,14 +69,11 @@
       "../../vendor/hrtf/mit_kemar_normal_pinna.sofa": "hrtf/mit_kemar_normal_pinna.sofa",
       "../../vendor/hrtf/subject_003.sofa": "hrtf/subject_003.sofa",
       "../../vendor/hrtf/README.md": "licenses/HRTF-DATA.md",
-      "../../docs/third-party-notices.md": "licenses/third-party-notices.md"
+      "../../docs/third-party-notices.md": "licenses/third-party-notices.md",
+      "../../docs/Vyomdhvani-screens.pdf": "docs/Vyomdhvani-screens.pdf",
+      "../../docs/RELEASE-NOTES.txt": "docs/RELEASE-NOTES.txt",
+      "../../docs/licenses/Steam-Audio-LICENSE.txt": "licenses/Steam-Audio-LICENSE.txt"
     },
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser",
-        "template": "installer/installer.nsi",
-        "displayLanguageSelector": false
-      }
-    }
+    "windows": {}
   }
 }

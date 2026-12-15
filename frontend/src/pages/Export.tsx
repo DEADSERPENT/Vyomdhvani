@@ -150,7 +150,7 @@ function Stems({ rate, overwrite }: { rate: string; overwrite: boolean }) {
       title="Stems" className="shrink-0" bodyClass="flex flex-col gap-3 p-4"
       aside={<span className="label hidden xl:inline">One mono WAV per output channel</span>}
     >
-      <p className="label m-0 normal-case tracking-[0.03em]">For a DAW or middleware project. All stems start at sample 0 and share one length; their sum is the multichannel render. A manifest lists every file. Import assembles a set (a manifest or mono files) back into one multichannel file; stems that differ in length or rate are refused.</p>
+      <p className="label m-0 normal-case tracking-[0.03em]">For a DAW project. Stems share one length and start at sample 0, with a manifest. Import joins a set back into one file.</p>
       <Segmented<StemBits>
         id="stem-bits" value={bits} onChange={setBits}
         options={[{ value: "pcm16", label: "16-bit" }, { value: "pcm24", label: "24-bit" }, { value: "pcm32", label: "32-bit int" }, { value: "float32", label: "32-bit float" }]}
@@ -181,7 +181,7 @@ function Stems({ rate, overwrite }: { rate: string; overwrite: boolean }) {
 function Session() {
   return (
     <Panel title="Session" className="shrink-0" bodyClass="flex flex-col gap-3 p-4" aside={<span className="label hidden xl:inline">Ctrl+S · Ctrl+O</span>}>
-      <p className="label m-0 normal-case tracking-[0.03em]">Saves the queue, spatial mode, EQ, effects and their order, gain, limiter, speaker array and HRTF. It holds settings and file paths, never audio.</p>
+      <p className="label m-0 normal-case tracking-[0.03em]">Queue, spatial mode, EQ, effects, limiter, speakers and HRTF. Settings and paths only, never audio.</p>
       <div className="flex items-center gap-3">
         <button type="button" className="btn h-9 px-5" onClick={() => void actions.saveSession()}><Save size={13} /> Save session…</button>
         <button type="button" className="btn h-9 px-5" onClick={() => void actions.openSession()}><FolderOpen size={13} /> Open session…</button>

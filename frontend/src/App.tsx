@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, FolderOpen, Info, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { isTauri } from "./services/audioBridge";
 import { Transport } from "./components/Transport";
 import { channelNames, fmtRate, fmtTime } from "./lib/format";
 import { describeSignalPath } from "./lib/signalPath";
@@ -238,6 +239,11 @@ function Overlays() {
 export default function App() {
   const page = useStore((s) => s.page);
   const [about, setAbout] = useState(false);
+
+  // The interface has rendered: let the shell swap the splash for this window.
+  useEffect(() => {
+    if (isTauri) void import("@tauri-apps/api/core").then(({ invoke }) => invoke("show_main")).catch(() => {});
+  }, []);
 
   // Warm up the Spatial page in the background: its 3D code and the listener's head scan, so opening it is instant.
   useEffect(() => {

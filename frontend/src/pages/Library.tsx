@@ -126,7 +126,7 @@ export default function Library() {
           {busy && <span className="label pulse shrink-0" role="status">scanning…</span>}
         </div>
         {items.length === 0 ? (
-          <Empty>The library is empty. Add a folder to scan it for audio, or add files. Nothing is copied or uploaded; the library only remembers where files are.</Empty>
+          <Empty>Add a folder or files. Nothing is copied or uploaded.</Empty>
         ) : shown.length === 0 ? (
           <Empty>No file matches “{query}”.</Empty>
         ) : (

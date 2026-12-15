@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vyomdhvani Setup</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="shell" id="shell">
+    <div class="titlebar" data-tauri-drag-region>
+      <div class="tb-brand" data-tauri-drag-region>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="#F1E9DC" stroke-width="1.6"/><circle cx="12" cy="12" r="1.8" fill="#F1E9DC"/><circle cx="17.6" cy="6.4" r="2.6" fill="#F15A3A"/></svg>
+        <span data-tauri-drag-region>VYOMDHVANI SETUP</span>
+      </div>
+      <div class="tb-ctl">
+        <button id="btn-min" aria-label="Minimize"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+        <button id="btn-close" class="close" aria-label="Close"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+      </div>
+    </div>
+
+    <div class="body">
+      <aside class="hero" aria-hidden="true">
+        <div class="hero-grid"></div>
+        <div class="hero-glow"></div>
+        <div class="art" id="art"></div>
+        <div class="lockup">
+          <div class="word">Vyom<em>dhvani</em></div>
+          <div class="tag">PROFESSIONAL SPATIAL AUDIO WORKSTATION</div>
+        </div>
+        <div class="studio"><span>DEADSERPENT STUDIOS</span><span>WINDOWS EDITION</span></div>
+      </aside>
+
+      <main class="stage"><div id="view" class="view" role="region" aria-live="polite"></div></main>
+    </div>
+  </div>
+  <script src="art.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

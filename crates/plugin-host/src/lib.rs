@@ -9,7 +9,7 @@
 //! audio process, which needs a sandbox and an approval step that are not built. `load_external` therefore
 //! refuses, and says why, instead of pretending. Discovery only reads file names and sizes.
 
-use audio_core::{AutomationEvent, AutomationKind, AutomationLane, LatencySamples, ProcessConfig};
+use audio_core::{AutomationKind, AutomationLane, LatencySamples, ProcessConfig};
 use audio_dsp::fx::{CompSettings, Compressor};
 use audio_dsp::Smoothed;
 use std::collections::BTreeMap;
@@ -354,9 +354,8 @@ impl Host {
     pub fn process_with_automation(&mut self, buf: &mut [f32], start_frame: u64, lane: &mut AutomationLane) {
         let ch = self.config.channels;
         let frames = buf.len() / ch;
-        let due: Vec<AutomationEvent> = lane.due(start_frame, start_frame + frames as u64).to_vec();
         let mut done = 0usize;
-        for e in due {
+        for e in lane.due(start_frame, start_frame + frames as u64).iter().copied() {
             let at = (e.frame - start_frame) as usize;
             if at > done {
                 self.process(&mut buf[done * ch..at * ch]);
@@ -549,7 +548,7 @@ pub fn load_external(found: &Discovered) -> Result<Box<dyn Plugin>, PluginError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use audio_core::NodeId;
+    use audio_core::{AutomationEvent, NodeId};
     use std::f64::consts::PI;
 
     fn cfg() -> ProcessConfig {

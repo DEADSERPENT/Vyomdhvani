@@ -65,8 +65,68 @@ fn find_launch_file() -> Option<String> {
     })
 }
 
+/// Where start-up has got to, for the splash window. Each stage is announced as it begins; the splash asks for the current one
+/// when it loads (`boot_state`) and follows the `boot` events after that, so it can never show a stage that is not happening.
+static BOOT: std::sync::Mutex<(u32, &'static str)> = std::sync::Mutex::new((0, "Starting"));
+
+#[derive(serde::Serialize, Clone)]
+struct Boot {
+    percent: u32,
+    message: &'static str,
+    version: &'static str,
+}
+
+fn boot_now() -> Boot {
+    let (percent, message) = *BOOT.lock().unwrap_or_else(|e| e.into_inner());
+    Boot { percent, message, version: env!("CARGO_PKG_VERSION") }
+}
+
+fn set_boot(app: Option<&AppHandle>, percent: u32, message: &'static str) {
+    *BOOT.lock().unwrap_or_else(|e| e.into_inner()) = (percent, message);
+    if let Some(a) = app {
+        let _ = a.emit("boot", boot_now());
+    }
+}
+
+/// When the splash first asked for its state: the moment it is actually on screen. The minimum is counted from here, so a slow
+/// first launch (WebView2 starting cold) cannot use it up before anyone has seen the splash.
+static SPLASH_SEEN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+#[tauri::command]
+fn boot_state() -> Boot {
+    let _ = SPLASH_SEEN.set(std::time::Instant::now());
+    boot_now()
+}
+
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+const SPLASH_MIN: Duration = Duration::from_millis(3200);
+
+/// The interface is ready: show the main window and let the splash go (after it has been on screen long enough to read).
+#[tauri::command]
+fn show_main(app: AppHandle) {
+    set_boot(Some(&app), 100, "Ready");
+    let wait = SPLASH_MIN.saturating_sub(SPLASH_SEEN.get().or(STARTED.get()).map(|t| t.elapsed()).unwrap_or_default());
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        reveal(&app);
+    });
+}
+
+fn reveal(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    if let Some(s) = app.get_webview_window("splash") {
+        let _ = s.close();
+    }
+}
+
 fn main() {
+    let _ = STARTED.set(std::time::Instant::now());
+    set_boot(None, 10, "Starting the audio engine");
     let state = AppState::new();
+    set_boot(None, 38, "Detecting output devices");
     if let Some(f) = find_launch_file() {
         if let Ok(mut slot) = state.launch_file.lock() {
             *slot = Some(f);
@@ -76,6 +136,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .setup(|app| {
+            // safety net: if the interface never reports ready, show the window anyway
+            let h = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(12));
+                reveal(&h);
+            });
             if let Ok(dir) = app.path().app_log_dir() {
                 logging::init(dir);
             }
@@ -107,9 +173,12 @@ fn main() {
                 }
                 Err(e) => eprintln!("device change notifications unavailable: {e}"),
             }
+            set_boot(Some(app.handle()), 68, "Preparing the interface");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            show_main,
+            boot_state,
             commands::list_devices,
             commands::probe_device,
             commands::hw_measure,
@@ -134,6 +203,9 @@ fn main() {
             commands::resampler_info,
             commands::library_scan,
             commands::library_inspect,
+            commands::graph_status,
+            commands::engine_health,
+            commands::third_party_notice,
             commands::diagnostics_report,
             commands::open_log_folder,
             commands::spectrum,

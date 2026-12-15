@@ -333,3 +333,45 @@ export type MeasureKind = MeasureReport["kind"];
 export interface ResumeStatus {
   running: boolean; elapsedSecs: number; resumes: number; recoveries: number; slowestMs: number; events: string[]; error: string | null;
 }
+
+/** One stage of the engine's signal-path graph with what it is doing right now. */
+export interface GraphStage {
+  name: string;
+  inChannels: number;
+  outChannels: number;
+  latencyFrames: number;
+  /** Peak of the stage's output since the last read, dBFS (-120 for silence). */
+  peakDb: number;
+}
+
+export interface GraphStatus {
+  stages: GraphStage[];
+  latencyFrames: number;
+  latencyMs: number;
+  sampleRate: number;
+}
+
+export interface EngineThread {
+  name: string;
+  role: string;
+  /** The one thread that must never wait, allocate or lock. */
+  realTime: boolean;
+}
+
+/** The real-time side, from the engine's diagnostics worker. */
+export interface EngineHealth {
+  blocks: number;
+  blockMeanUs: number;
+  blockP50Us: number;
+  blockP99Us: number;
+  blockMaxUs: number;
+  deadlineMisses: number;
+  underruns: number;
+  underrunFrames: number;
+  graphSwaps: number;
+  swapsRejected: number;
+  retireBacklog: number;
+  eventsDropped: number;
+  deviceEvents: number;
+  threads: EngineThread[];
+}

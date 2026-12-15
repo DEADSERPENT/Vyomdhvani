@@ -292,6 +292,12 @@ fn engine_plays_seeks_and_switches_modes_on_every_file_at_both_endpoint_rates() 
             let info = e.load(&p).unwrap();
             assert_eq!(info.output_rate, endpoint);
             e.play().unwrap();
+            // The decoder runs on its own thread and starts with play; under a loaded machine it can be late. Pumping
+            // faster than real time before it has filled the ring would drain silence, so wait for some audio to be buffered.
+            let started = std::time::Instant::now();
+            while e.status().map_or(0.0, |s| s.buffered_ms) < 200.0 && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let out = pump(&mut e, endpoint as usize * 3, 2);
             assert!(out.iter().all(|v| v.is_finite()) && out.iter().any(|v| v.abs() > 0.1), "{} @{endpoint}: silent or non-finite", short(&p));
             assert!(out.iter().all(|v| v.abs() <= ceil * 1.0001), "{} @{endpoint}: live output exceeds the limiter ceiling", short(&p));

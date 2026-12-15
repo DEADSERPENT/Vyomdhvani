@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 audio-types.workspace = true
+audio-core.workspace = true
 audio-decode.workspace = true
 audio-graph.workspace = true
 audio-dsp.workspace = true

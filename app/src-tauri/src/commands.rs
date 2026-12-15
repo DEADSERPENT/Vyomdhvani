@@ -480,20 +480,96 @@ pub async fn library_inspect(paths: Vec<String>) -> CmdResult<Vec<crate::library
     tauri::async_runtime::spawn_blocking(move || crate::library::inspect_many(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())).await.map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------- graph and real-time health
+
+/// The live graph: every stage of the signal path with its channels, latency and current peak.
+#[tauri::command]
+pub async fn graph_status(state: State<'_, AppState>) -> CmdResult<Option<GraphStatusDto>> {
+    with_engine(&state, |e| {
+        Ok(e.graph_status().map(|g| {
+            let db = |p: f32| if p <= 0.0 { -120.0 } else { (20.0 * p.log10()).max(-120.0) };
+            GraphStatusDto {
+                latency_ms: g.latency_frames as f64 * 1000.0 / g.sample_rate.max(1) as f64,
+                latency_frames: g.latency_frames,
+                sample_rate: g.sample_rate,
+                stages: g
+                    .stages
+                    .iter()
+                    .map(|s| GraphStageDto { name: s.info.name, in_channels: s.info.in_channels, out_channels: s.info.out_channels, latency_frames: s.info.latency_frames, peak_db: db(s.peak) })
+                    .collect(),
+            }
+        }))
+    })
+}
+
+/// How the real-time side is doing, from the diagnostics worker, plus the threads the engine runs.
+#[tauri::command]
+pub async fn engine_health(state: State<'_, AppState>) -> CmdResult<EngineHealthDto> {
+    with_engine(&state, |e| {
+        let r = e.telemetry().report();
+        Ok(EngineHealthDto {
+            blocks: r.blocks,
+            block_mean_us: r.block_mean_us,
+            block_p50_us: r.block_p50_us,
+            block_p99_us: r.block_p99_us,
+            block_max_us: r.block_max_us,
+            deadline_misses: r.deadline_misses,
+            underruns: r.underruns,
+            underrun_frames: r.underrun_frames,
+            graph_swaps: r.swaps,
+            swaps_rejected: r.swaps_rejected,
+            retire_backlog: r.retire_backlog,
+            events_dropped: r.dropped_critical + r.dropped_noncritical,
+            device_events: r.device_events,
+            threads: vec![
+                ThreadDto { name: "wasapi-render", role: "Renders audio. Never allocates, locks, waits or touches files.", real_time: true },
+                ThreadDto { name: "decoder", role: "Reads, decodes and resamples the file into a lock-free ring.", real_time: false },
+                ThreadDto { name: "controller", role: "Builds chains and parameters, hands them over, frees what the render thread retires.", real_time: false },
+                ThreadDto { name: "diagnostics", role: "Collects the counters above. Reports never wait for it.", real_time: false },
+                ThreadDto { name: "status-poller", role: "Reads meters and position about 30 times a second for the interface.", real_time: false },
+                ThreadDto { name: "wasapi-notify", role: "Listens for device changes.", real_time: false },
+                ThreadDto { name: "interface", role: "The window. Receives numbers, never audio.", real_time: false },
+            ],
+        })
+    })
+}
+
+// ---------------------------------------------------------------- third-party notices
+
+/// The text of one of the notices installed beside the application (`licenses/`). Only the named files can be read.
+#[tauri::command]
+pub fn third_party_notice(app: AppHandle, name: String) -> CmdResult<String> {
+    let file = match name.as_str() {
+        "steam-audio" => "licenses/Steam-Audio-LICENSE.txt",
+        "steam-audio-third-party" => "licenses/Steam-Audio-THIRDPARTY.md",
+        "hrtf-data" => "licenses/HRTF-DATA.md",
+        "all" => "licenses/third-party-notices.md",
+        "product" => "NOTICE.md",
+        _ => return Err("unknown notice".into()),
+    };
+    let path = app.path().resolve(file, tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())?;
+    std::fs::read_to_string(&path).map_err(|_| format!("The notice {file} was not found next to the application."))
+}
+
 // ---------------------------------------------------------------- diagnostics
 
 /// A redacted report for bug reports. Nothing leaves the machine; the UI copies it only on request.
 #[tauri::command]
 pub async fn diagnostics_report(state: State<'_, AppState>) -> CmdResult<crate::diagnostics::DiagnosticsReport> {
-    let engine = with_engine(&state, |e| {
-        Ok(e.status().map(|s| crate::diagnostics::EngineSnapshot {
-            state: format!("{:?}", s.state).to_lowercase(),
-            underruns: s.underruns as u64,
-            buffered_ms: s.buffered_ms,
-            latency_frames: s.latency_frames,
-            stream: s.stream,
-            error: s.error,
-        }))
+    let (engine, engine_stats) = with_engine(&state, |e| {
+        // the diagnostics worker's own summary: numbers only (block timing, underruns, deadline misses, swaps, drops)
+        let stats: Vec<String> = e.telemetry().report().to_text().lines().take(10).map(str::to_string).collect();
+        Ok((
+            e.status().map(|s| crate::diagnostics::EngineSnapshot {
+                state: format!("{:?}", s.state).to_lowercase(),
+                underruns: s.underruns as u64,
+                buffered_ms: s.buffered_ms,
+                latency_frames: s.latency_frames,
+                stream: s.stream,
+                error: s.error,
+            }),
+            stats,
+        ))
     })?;
     let devices = tauri::async_runtime::spawn_blocking(|| audio_output_wasapi::list_devices().map(|v| v.into_iter().map(|d| d.name).collect::<Vec<_>>()).unwrap_or_default())
         .await
@@ -505,7 +581,7 @@ pub async fn diagnostics_report(state: State<'_, AppState>) -> CmdResult<crate::
         cpu_threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         devices,
         engine,
-        log_lines: crate::logging::tail(crate::diagnostics::MAX_LOG_LINES),
+        log_lines: crate::logging::tail(crate::diagnostics::MAX_LOG_LINES).into_iter().chain(engine_stats).collect(),
     };
     Ok(report.redacted())
 }

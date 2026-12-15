@@ -8,6 +8,7 @@
 //! 3. The render core discards samples until it has popped exactly `ack_boundary` samples (all
 //!    stale audio) and then adopts the new epoch and position.
 
+use audio_core::telemetry::EventSender;
 use audio_graph::{Chain, Graph, GraphParams, Mode};
 use rtrb::{Consumer, Producer};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
@@ -16,6 +17,11 @@ use std::sync::{Arc, Mutex};
 pub const STOPPED: u8 = 0;
 pub const PAUSED: u8 = 1;
 pub const PLAYING: u8 = 2;
+
+/// Once the source is silent the graph keeps running, so reverb and delay tails ring out. When the output has stayed below
+/// this level for `TAIL_QUIET_SECS` the graph is parked (no processing, no CPU) until playback resumes or the track changes.
+const TAIL_FLOOR: f32 = 0.001; // -60 dBFS
+const TAIL_QUIET_SECS: u64 = 2;
 
 pub(crate) struct Shared {
     pub target_epoch: AtomicU64,
@@ -80,6 +86,10 @@ pub(crate) struct RenderCore {
     cons: Consumer<f32>,
     cmds: Consumer<Cmd>,
     garbage: Producer<Chain>,
+    /// A retired chain the return queue had no room for. Held, never dropped, until the queue has room.
+    parked: Option<Chain>,
+    telem: Option<EventSender>,
+    rate: u32,
     graph: Graph,
     in_ch: usize,
     out_ch: usize,
@@ -93,6 +103,13 @@ pub(crate) struct RenderCore {
     waiting_prefill: bool,
     play_gain: f32,
     gain_step: f32,
+    /// Frames of consecutive near-silence on the output while the source is silent.
+    quiet_frames: u64,
+    /// The tail has died away and the graph is parked.
+    idle: bool,
+    /// The fade-in after a load or a seek is applied to the output, so the graph sees the true signal from the start.
+    /// Fades after a pause act on the source instead, so effect tails survive them.
+    fade_in_post: bool,
     volume: f32,
 }
 
@@ -108,6 +125,7 @@ impl RenderCore {
         sample_rate: u32,
         max_block: usize,
         prefill_ms: u32,
+        telem: Option<EventSender>,
     ) -> Self {
         let out_ch = graph.out_channels();
         Self {
@@ -115,6 +133,9 @@ impl RenderCore {
             cons,
             cmds,
             garbage,
+            parked: None,
+            telem,
+            rate: sample_rate,
             graph,
             in_ch,
             out_ch,
@@ -128,28 +149,55 @@ impl RenderCore {
             waiting_prefill: true,
             play_gain: 0.0,
             gain_step: 1.0 / (0.01 * sample_rate as f32),
+            quiet_frames: 0,
+            idle: false,
+            fade_in_post: true,
             volume: 1.0,
         }
     }
 
+    /// Hand a retired chain to the controller for dropping. If the queue is full the chain is parked, not dropped:
+    /// freeing it here would run its destructor on the render thread.
+    fn retire(&mut self, chain: Chain) {
+        if let Err(rtrb::PushError::Full(c)) = self.garbage.push(chain) {
+            if let Some(t) = self.telem.as_mut() {
+                t.retire_backlog(1);
+            }
+            self.parked = Some(c);
+        }
+    }
+
     fn drain_commands(&mut self) {
-        while let Ok(cmd) = self.cmds.pop() {
+        if let Some(c) = self.parked.take() {
+            self.retire(c);
+        }
+        while self.parked.is_none() {
+            // an install can retire two chains (the one still fading and, later, the one that finishes); take it only
+            // when the return queue has room for both, so nothing is ever dropped here
+            if matches!(self.cmds.peek(), Ok(Cmd::Install(_))) && self.garbage.slots() < 2 {
+                break;
+            }
+            let Ok(cmd) = self.cmds.pop() else { break };
             match cmd {
                 Cmd::SetParams(p) => self.graph.set_params(&p),
                 Cmd::UpdateMode(m) => {
                     self.graph.update_mode_params(m);
                 }
                 Cmd::Install(chain) => {
+                    if !self.graph.accepts(&chain) {
+                        self.retire(chain);
+                        continue;
+                    }
                     // Install returns a chain that was still fading; hand it back for dropping.
                     if let Ok(Some(spill)) = self.graph.install_chain(chain) {
-                        let _ = self.garbage.push(spill);
+                        self.retire(spill);
                     }
                 }
             }
         }
-        if self.garbage.slots() > 0 {
+        if self.parked.is_none() && self.garbage.slots() > 0 {
             if let Some(old) = self.graph.take_retired() {
-                let _ = self.garbage.push(old);
+                self.retire(old);
             }
         }
     }
@@ -170,6 +218,7 @@ impl RenderCore {
             self.consumed_frames = 0;
             self.waiting_prefill = true;
             self.play_gain = 0.0;
+            self.fade_in_post = true;
             self.graph.reset();
             sh.position_frames.store(self.start_frame, Ordering::Relaxed);
         }
@@ -177,12 +226,17 @@ impl RenderCore {
 
     /// Fill `out` (interleaved, `out_channels`) with the next audio. Real-time safe.
     pub fn render(&mut self, out: &mut [f32]) {
+        let timer = self.telem.as_ref().map(|t| t.block_start());
         self.drain_commands();
         let oc = self.out_ch;
         for chunk in out.chunks_mut(self.max_block * oc) {
             self.render_chunk(chunk);
         }
         self.shared.buffered_samples.store(self.cons.slots() as u64, Ordering::Relaxed);
+        if let (Some(t), Some(start)) = (self.telem.as_mut(), timer) {
+            let budget = (out.len() / oc) as u64 * 1_000_000_000 / self.rate.max(1) as u64;
+            t.block_end(start, budget);
+        }
     }
 
     fn render_chunk(&mut self, out: &mut [f32]) {
@@ -201,8 +255,31 @@ impl RenderCore {
             self.waiting_prefill = false;
         }
         let active = playing && !self.waiting_prefill;
-        if !active && self.play_gain <= 0.0 {
-            out.fill(0.0);
+        if active {
+            self.idle = false;
+            self.quiet_frames = 0;
+        } else if self.play_gain <= 0.0 {
+            // Paused, or between tracks: the source is silent but the graph is not. It runs on silence so reverb and delay
+            // tails decay as they would on a console, then parks itself once the output has been quiet for a while.
+            if self.idle {
+                out.fill(0.0);
+                return;
+            }
+            let need = frames * ic;
+            self.scratch_in[..need].fill(0.0);
+            self.graph.process(&self.scratch_in[..need], out);
+            let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            let vol = f32::from_bits(self.shared.volume_bits.load(Ordering::Relaxed));
+            for frame in out.chunks_exact_mut(oc) {
+                self.volume += (vol - self.volume) * 0.002;
+                for s in frame {
+                    *s *= self.volume;
+                }
+            }
+            self.quiet_frames = if peak < TAIL_FLOOR { self.quiet_frames + frames as u64 } else { 0 };
+            if self.quiet_frames >= TAIL_QUIET_SECS * self.rate as u64 {
+                self.idle = true;
+            }
             return;
         }
 
@@ -216,21 +293,43 @@ impl RenderCore {
             // is not end-of-stream is an underrun.
             if !eof && active {
                 self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+                if let Some(t) = self.telem.as_mut() {
+                    t.underrun(((need - got_samples) / ic) as u32);
+                }
             }
         }
         let got_frames = got_samples / ic;
 
+        // The first fade-in (after a load or a seek) rides on the output. Every fade after a pause acts on the source, ahead
+        // of the graph, so a pause silences the input and lets what is ringing in the effects decay instead of cutting it off.
+        let post = active && self.fade_in_post;
+        if !active {
+            self.fade_in_post = false;
+        }
+        if !post {
+            for frame in self.scratch_in[..need].chunks_exact_mut(ic) {
+                self.play_gain = if active { (self.play_gain + self.gain_step).min(1.0) } else { (self.play_gain - self.gain_step).max(0.0) };
+                for s in frame {
+                    *s *= self.play_gain;
+                }
+            }
+        }
         self.graph.process(&self.scratch_in[..need], out);
 
-        // Transport gain (play/pause fade) and user volume.
+        // User volume, after the graph (and the first fade-in).
         let vol = f32::from_bits(self.shared.volume_bits.load(Ordering::Relaxed));
         for frame in out.chunks_exact_mut(oc) {
             self.volume += (vol - self.volume) * 0.002;
-            self.play_gain = if active { (self.play_gain + self.gain_step).min(1.0) } else { (self.play_gain - self.gain_step).max(0.0) };
-            let g = self.play_gain * self.volume;
+            if post {
+                self.play_gain = (self.play_gain + self.gain_step).min(1.0);
+            }
+            let g = if post { self.play_gain * self.volume } else { self.volume };
             for s in frame {
                 *s *= g;
             }
+        }
+        if self.play_gain >= 1.0 {
+            self.fade_in_post = false;
         }
 
         self.consumed_frames += got_frames as u64;

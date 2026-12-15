@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vyomdhvani Setup",
+  "version": "0.1.0",
+  "identifier": "dev.vyomdhvani.setup",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "splash",
+        "title": "Vyomdhvani Setup",
+        "url": "splash.html",
+        "width": 800,
+        "height": 440,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "center": true,
+        "shadow": true,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "backgroundColor": "#11100f"
+      },
+      {
+        "label": "main",
+        "title": "Vyomdhvani Setup",
+        "width": 1080,
+        "height": 680,
+        "resizable": false,
+        "maximizable": false,
+        "decorations": false,
+        "center": true,
+        "shadow": true,
+        "backgroundColor": "#11100f",
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Deadserpent Studios",
+    "copyright": "Copyright (c) 2026 Deadserpent Studios. All rights reserved."
+  }
+}

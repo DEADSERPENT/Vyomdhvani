@@ -46,7 +46,7 @@ function AutoGain() {
   return (
     <button
       type="button" aria-pressed={on} onClick={() => actions.setEqAutoGain(!on)}
-      title={solo !== null ? "Auto-gain is paused while a band is soloed" : "Match loudness: the output is lowered by the loudness this EQ adds (K-weighted pink noise), so a boost does not sound better only because it is louder"}
+      title={solo !== null ? "Auto-gain is paused while a band is soloed" : "Match loudness: lowers the output by the loudness this EQ adds, so a boost is not judged louder"}
       className={`h-[24px] cursor-pointer border px-2 font-[inherit] text-[11px] tracking-[0.14em] uppercase transition-colors ${on ? "border-signal bg-signal/15 text-bone" : "border-rule-strong bg-transparent text-mute hover:text-bone"}`}
     >
       Auto-gain{on && solo === null ? ` ${db >= 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB` : ""}

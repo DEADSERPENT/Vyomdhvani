@@ -90,6 +90,14 @@ pub fn venues() -> Vec<Venue> {
                     fx.crossfeed.enabled = true;
                     fx.crossfeed.level_db = -6.0;
                     fx.crossfeed.cutoff_hz = 700.0;
+                    // The crossfeed keeps the low end at unity, which takes about 3.5 dB off everything above its cutoff,
+                    // and that is where loudness is heard (-2 to -3 LU on real music). Level-match it with a make-up gain:
+                    // a compressor at ratio 1 never reduces gain, so this stage is only the +2 dB.
+                    fx.comp.enabled = true;
+                    fx.comp.threshold_db = 0.0;
+                    fx.comp.ratio = 1.0;
+                    fx.comp.knee_db = 0.0;
+                    fx.comp.makeup_db = 2.0;
                 }
                 _ => {}
             }

@@ -27,6 +27,7 @@ members = [
   "crates/audio-encode",
   "tools/audio-lab",
   "app/src-tauri",
+  "setup/src-tauri",
 ]
 
 [workspace.package]

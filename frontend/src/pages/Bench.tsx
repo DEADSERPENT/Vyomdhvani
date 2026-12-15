@@ -1,9 +1,11 @@
+import { GraphView } from "../components/GraphView";
+import { PolarMark } from "../components/PolarMark";
 import { LevelReadout } from "../components/LevelReadout";
 import { motion } from "motion/react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { AbToggle } from "../components/AbToggle";
-import { Empty, Panel, Spec } from "../components/ui";
+import { Empty, Panel, Segmented, Spec } from "../components/ui";
 import { effectiveOrder, FX_STAGES, stageEnabled } from "../lib/fxChain";
 import type { PageId } from "../lib/store";
 import { channelNames, fmtDb, fmtRate } from "../lib/format";
@@ -88,6 +90,22 @@ function SignalPath() {
   );
 }
 
+/** The stages as you set them, or the same graph as the engine is running it, with live levels. */
+function SignalPathAndGraph() {
+  const [view, setView] = useState<"path" | "graph">("path");
+  const track = useStore((s) => s.track);
+  return (
+    <>
+      {track && (
+        <div className="flex justify-end pt-2">
+          <Segmented<"path" | "graph"> id="signal-view" value={view} onChange={setView} options={[{ value: "path", label: "Path" }, { value: "graph", label: "Graph", hint: "The engine's graph with live levels" }]} />
+        </div>
+      )}
+      {view === "path" || !track ? <SignalPath /> : <GraphView />}
+    </>
+  );
+}
+
 function Measurements() {
   const analysis = useStore((s) => s.analysis);
   const analyzing = useStore((s) => s.analyzing);
@@ -130,18 +148,21 @@ function DropHero() {
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.2, 0.7, 0.2, 1] }}
-      className="flex h-full flex-col items-start justify-center gap-6 px-[8%]"
+      className="grid h-full grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-center gap-6 px-[6%]"
     >
-      <h1 className="display m-0 max-w-[14ch] text-[88px] text-bone">
-        Put a signal <em className="display-i text-signal">on the bench.</em>
-      </h1>
-      <p className="m-0 max-w-[58ch] text-[14px] leading-6 text-bone-dim">Drop an audio file anywhere, or open one. Everything stays on this machine.</p>
-      <div className="flex items-center gap-4">
-        <button type="button" className="btn btn-signal h-10 px-5" onClick={() => void actions.openTrack()}>
-          <FolderOpen size={14} /> Open file
-        </button>
-        <span className="label">WAV · AIFF · FLAC · MP3 · AAC / M4A · ALAC · OGG · OPUS · WebM</span>
+      <div className="flex flex-col items-start gap-6">
+        <h1 className="display m-0 max-w-[10ch] text-[76px] text-bone">
+          Put a signal <em className="display-i text-signal">on the bench.</em>
+        </h1>
+        <p className="m-0 max-w-[44ch] text-[14px] leading-6 text-bone-dim">Drop an audio file anywhere, or open one.</p>
+        <div className="flex flex-col items-start gap-3">
+          <button type="button" className="btn btn-signal h-10 px-5" onClick={() => void actions.openTrack()}>
+            <FolderOpen size={14} /> Open file
+          </button>
+          <span className="label">WAV · FLAC · MP3 · AAC · OGG · OPUS · AIFF</span>
+        </div>
       </div>
+      <PolarMark className="max-h-[78%] w-full justify-self-center" />
     </motion.div>
   );
 }
@@ -160,7 +181,7 @@ export default function Bench() {
         <WaveformCanvas data={waveform} duration={track.durationSecs} className="h-full w-full" />
       </Panel>
       <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-2.5">
-        <Panel fig="Fig. 02" title="Signal path" bodyClass="overflow-auto px-4 py-1"><SignalPath /></Panel>
+        <Panel fig="Fig. 02" title="Signal path" bodyClass="overflow-auto px-4 py-1"><SignalPathAndGraph /></Panel>
         <Panel fig="Fig. 03" title="Output meters" aside={<AbToggle />} bodyClass="flex flex-col gap-2 p-3">
           <LevelReadout />
           <div className="min-h-0 flex-1"><MeterBridge names={names} /></div>

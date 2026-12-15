@@ -1,5 +1,8 @@
 import { ClipboardCopy, FolderOpen, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence } from "motion/react";
+import { EngineHealth } from "../components/EngineHealth";
+import { ThirdPartyNotices } from "../components/ThirdPartyNotices";
 import { HelpLink, Panel, Segmented, Spec } from "../components/ui";
 import { actions, useStore, type ReduceMotion } from "../lib/store";
 
@@ -28,6 +31,7 @@ function ConfirmButton({ label, confirmLabel, onConfirm, disabled }: { label: st
 }
 
 export default function Settings() {
+  const [notices, setNotices] = useState(false);
   const motion = useStore((s) => s.settings.reduceMotion);
   const library = useStore((s) => s.library.length);
   const queue = useStore((s) => s.queue.length);
@@ -69,11 +73,15 @@ export default function Settings() {
             <Spec k="Library" v={`${library} file${library === 1 ? "" : "s"}`} />
             <Spec k="Play queue" v={`${queue} track${queue === 1 ? "" : "s"}`} />
           </dl>
-          <p className="label m-0 normal-case tracking-[0.03em]">Settings, the library list and the queue are stored on this machine only. Audio files are never copied, changed or deleted by clearing them.</p>
+          <p className="label m-0 normal-case tracking-[0.03em]">Stored on this machine only. Clearing never touches your audio files.</p>
           <div className="flex flex-wrap gap-3">
             <ConfirmButton label="Clear library" confirmLabel="Press again to clear" disabled={library === 0} onConfirm={actions.libraryClear} />
             <ConfirmButton label="Reset all saved settings" confirmLabel="Press again to reset" onConfirm={actions.resetSavedSettings} />
           </div>
+        </Panel>
+
+        <Panel title="Engine" className="shrink-0" bodyClass="p-4" aside={<span className="label hidden xl:inline">real-time health</span>}>
+          <EngineHealth />
         </Panel>
 
         <Panel title="About" className="shrink-0" bodyClass="p-4">
@@ -81,7 +89,11 @@ export default function Settings() {
             <Spec k="Vyomdhvani" v="0.1.0" />
             <Spec k="Developer" v="Deadserpent Studios" />
           </dl>
-          <p className="label m-0 mt-2">Third-party software and data licences <HelpLink topic="licences" label="Guide" /></p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn" onClick={() => setNotices(true)}>Third-party notices</button>
+            <span className="label">Software and data licences <HelpLink topic="licences" label="Guide" /></span>
+          </div>
+          <AnimatePresence>{notices && <ThirdPartyNotices onClose={() => setNotices(false)} />}</AnimatePresence>
         </Panel>
       </div>
 
@@ -89,7 +101,7 @@ export default function Settings() {
         title="Diagnostics" className="min-h-0" bodyClass="flex min-h-0 flex-col gap-3 p-4"
         aside={<span className="label hidden xl:inline">stays on this machine</span>}
       >
-        <p className="label m-0 normal-case tracking-[0.03em]">For a bug report. File paths, folder names and audio file names are removed before this text is shown. Nothing is sent anywhere; it is copied only when you press Copy.</p>
+        <p className="label m-0 normal-case tracking-[0.03em]">For a bug report. Paths and file names are removed. Nothing is sent; it is copied only when you press Copy.</p>
         <label className="label-b" htmlFor="diagnostics-text">Report</label>
         <textarea
           id="diagnostics-text" readOnly className="field min-h-[240px] w-full flex-1 resize-none font-[inherit] text-[12px] leading-[1.55]"

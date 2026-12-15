@@ -99,6 +99,32 @@ for (const [id, n] of [["13", "02"], ["14", "06"], ["15", "10"]]) {
   await nav(n); await wait(id === "14" ? 2600 : 1300); await snap(id);
 }
 
+// 16 Bench: the engine graph, with a stage opened
+await nav("01"); await wait(1200);
+await clickText("[role=radio]", "^graph$"); await wait(1400);
+await clickText("[aria-label='Signal graph'] button", "Spatial mode"); await wait(900);
+await snap("16");
+// 17 Settings: engine health and threads
+await nav("10"); await wait(1400);
+await page.evaluate(() => {
+  const h = [...document.querySelectorAll("span,h2,h3")].find((x) => x.textContent.trim().toLowerCase() === "engine");
+  h?.scrollIntoView({ block: "center" });
+  document.querySelector("details summary")?.click();
+});
+await wait(900); await snap("17");
+// 18 Settings: third-party notices
+await page.evaluate(() => window.scrollTo(0, 0));
+await clickText("button", "third-party notices"); await wait(1000);
+await snap("18");
+await page.keyboard.press("Escape"); await wait(400);
+
+// splash and setup screens are captured from the real applications into screenshort/
+const STATIC = [
+  ["19", "Workstation splash", "Shown while the engine starts: a polar spectrum, the studio mark, and the real start-up stage with its progress.", path.resolve(here, "../../screenshort/splash/workstation-splash.png")],
+  ["20", "Setup splash", "Vyomdhvani Setup opens on the same splash language, with the sunset acoustic landscape.", path.resolve(here, "../../screenshort/splash/setup-splash.png")],
+  ["21", "Setup", "Install, customise, update, repair, verify and uninstall from one window, per user, with no administrator rights.", path.resolve(here, "../../screenshort/setup-welcome.png")],
+];
+
 const PAGES = {
   "01": ["Bench", "Idle: the first screen, before any track is loaded."],
   "02": ["Bench", "A track playing: the programme waveform, a clickable signal path, output meters with A/B original comparison at matched loudness, and source measurements."],
@@ -115,6 +141,9 @@ const PAGES = {
   "13": ["Library", "Media pool: folder scan with a summary strip, search and sort, per-file play, queue and remove, the loaded-track inspector and the play queue."],
   "14": ["Mastering lab", "Loudness against a delivery target, loudness history, mastering checks, live vectorscope with correlation and balance, and a scrolling spectrogram."],
   "15": ["Settings", "Motion preference, saved data and a redacted diagnostics report that stays on the machine."],
+  "16": ["Bench: graph", "The engine's graph as it runs: each stage with channels and latency, a live peak per stage, and signal flowing down the line. Click a stage for its peak hold and a way into its editor."],
+  "17": ["Settings: engine", "Real-time health from the diagnostics worker: block timing, late blocks, underruns and graph changes, with the threads the engine runs."],
+  "18": ["Settings: notices", "Third-party software and data licences, with the full licence text for each."],
 };
 
 const fontB64 = fs.readFileSync(FONT).toString("base64");
@@ -127,7 +156,7 @@ body{color:#e9e4d8;font-family:"Segoe UI",system-ui,sans-serif}
 .band h1 b{font-weight:400}
 .band p{margin:7px 0 0;font-size:13.5px;color:#a8a293}
 .band .ver{position:absolute;right:30px;top:20px;font-size:14px;letter-spacing:.04em;color:#ff5a36}
-img{display:block;width:${W}px;height:${H}px}
+img{display:block;width:${W}px;height:${H}px}img.fit{object-fit:contain;background:#11100e}
 .cover{width:${W}px;height:709px;padding:150px 80px;background:#11100e}
 .cover h1{font:400 108px/1 "Instrument Serif",serif;margin:0 0 22px;color:#e9e4d8}
 .cover .a{font-size:26px;color:#ff5a36}.cover .b{font-size:20px;margin:22px 0 34px}
@@ -148,6 +177,10 @@ for (const id of shots) {
   const [title, sub] = PAGES[id];
   const b64 = fs.readFileSync(path.join(OUT, "shots", `${id}.jpg`)).toString("base64");
   await render(id, `<div class="band"><h1><b>${id}</b><b>${title}</b></h1><p>${sub}</p><span class="ver">VYOMDHVANI 0.1.0</span></div><img src="data:image/jpeg;base64,${b64}">`, BAND + H);
+}
+for (const [id, title, sub, file] of STATIC) {
+  const b64 = fs.readFileSync(file).toString("base64");
+  await render(id, `<div class="band"><h1><b>${id}</b><b>${title}</b></h1><p>${sub}</p><span class="ver">VYOMDHVANI 0.1.0</span></div><img class="fit" src="data:image/png;base64,${b64}">`, BAND + H);
 }
 await browser.close();
 console.log(`captured ${shots.length} screens into ${OUT}`);

@@ -7,6 +7,7 @@ mod core;
 mod worker;
 
 use crate::core::{Cmd, RenderCore, Shared, PAUSED, PLAYING, STOPPED};
+use audio_core::telemetry::{EventSender, Telemetry, DEVICE_LOST, DEVICE_OPENED};
 use audio_decode::{SourceInfo, StreamDecoder};
 use audio_dsp::Meters;
 use audio_graph::{prepare_chain_padded, Chain, Graph, GraphConfig, Mode, HRTF_BLOCK_LATENCY};
@@ -48,6 +49,20 @@ pub struct TrackInfo {
     pub duration_secs: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct StageStatus {
+    pub info: audio_graph::StageInfo,
+    /// Linear peak since the previous read.
+    pub peak: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct GraphStatus {
+    pub stages: Vec<StageStatus>,
+    pub latency_frames: usize,
+    pub sample_rate: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Status {
     pub state: PlayState,
@@ -77,9 +92,12 @@ struct Pipeline {
     cmd_tx: Producer<Cmd>,
     garbage_rx: Consumer<Chain>,
     meters: Arc<Meters>,
+    stages: Vec<audio_graph::StageInfo>,
+    stage_peaks: Arc<audio_core::exec::Peaks>,
     latency_frames: usize,
     pad_latency: usize,
     manual_core: Option<RenderCore>,
+    lost_reported: bool,
     #[cfg(windows)]
     stream: Option<audio_output_wasapi::StreamHandle>,
 }
@@ -114,6 +132,9 @@ pub struct Engine {
     low_latency: bool,
     /// Speaker layout used by the stereo upmix (5.1 or 7.1).
     surround: ChannelLayout,
+    /// The diagnostics worker. The render core and this controller each report through their own ring.
+    telemetry: Arc<Telemetry>,
+    events: EventSender,
 }
 
 fn needed_output(mode: Mode, src_channels: usize, current: ChannelLayout, surround: ChannelLayout) -> ChannelLayout {
@@ -129,7 +150,14 @@ fn needed_output(mode: Mode, src_channels: usize, current: ChannelLayout, surrou
 
 impl Engine {
     pub fn new(sink: SinkKind) -> Self {
-        Self { sink, pipeline: None, output: ChannelLayout::Stereo, mode: Mode::Bypass, params: GraphParams::default(), volume: 0.5, low_latency: false, surround: ChannelLayout::Surround51 }
+        let telemetry = Arc::new(Telemetry::start(512));
+        let events = telemetry.sender();
+        Self { sink, pipeline: None, output: ChannelLayout::Stereo, mode: Mode::Bypass, params: GraphParams::default(), volume: 0.5, low_latency: false, surround: ChannelLayout::Surround51, telemetry, events }
+    }
+
+    /// The diagnostics worker: counters, block timing, underruns, device events. Reading it never touches the render thread.
+    pub fn telemetry(&self) -> &Arc<Telemetry> {
+        &self.telemetry
     }
 
     pub fn track(&self) -> Option<&TrackInfo> {
@@ -172,6 +200,7 @@ impl Engine {
         let graph = Graph::new(out_rate, in_ch, target, cfg, MAX_BLOCK)?;
         let latency_frames = graph.latency_frames();
         let meters = graph.meters();
+        let (stages, stage_peaks) = (graph.stages(), graph.stage_peaks());
 
         let rs = StreamResampler::new(source.sample_rate, out_rate, in_ch)?;
         let ring_samples = (out_rate as usize * RING_MS as usize / 1000) * in_ch;
@@ -184,7 +213,7 @@ impl Engine {
         shared.request_seek(start_secs);
         // The initial request is "epoch 1": the render core starts at epoch 0 and adopts it once
         // the decoder acknowledges, exactly like a seek.
-        let core = RenderCore::new(shared.clone(), cons, cmd_rx, garbage_tx, graph, in_ch, out_rate, MAX_BLOCK, PREFILL_MS);
+        let core = RenderCore::new(shared.clone(), cons, cmd_rx, garbage_tx, graph, in_ch, out_rate, MAX_BLOCK, PREFILL_MS, Some(self.telemetry.sender()));
 
         let worker_shared = shared.clone();
         let worker = std::thread::Builder::new()
@@ -207,9 +236,12 @@ impl Engine {
             cmd_tx,
             garbage_rx,
             meters,
+            stages,
+            stage_peaks,
             latency_frames,
             pad_latency: pad,
             manual_core: None,
+            lost_reported: false,
             #[cfg(windows)]
             stream: None,
         };
@@ -222,6 +254,7 @@ impl Engine {
                 let opts = audio_output_wasapi::StreamOptions { device: sel.clone(), layout: target, sample_rate: out_rate, allow_engine_convert: false, low_latency: self.low_latency, exclusive: false };
                 let stream = audio_output_wasapi::open_stream(opts, Box::new(move |out: &mut [f32]| core.render(out))).map_err(|e| e.to_string())?;
                 pipeline.stream = Some(stream);
+                self.events.device(DEVICE_OPENED);
             }
             #[cfg(not(windows))]
             SinkKind::Device(_) => unreachable!(),
@@ -308,7 +341,7 @@ impl Engine {
                 p.cmd_tx.push(Cmd::UpdateMode(mode)).map_err(|_| "command queue full".to_string())?;
             } else {
                 let chain = prepare_chain_padded(p.info.output_rate, src_ch, want, mode, MAX_BLOCK, p.pad_latency)?;
-                p.cmd_tx.push(Cmd::Install(chain)).map_err(|_| "command queue full".to_string())?;
+                { while p.garbage_rx.pop().is_ok() {} p.cmd_tx.push(Cmd::Install(chain)) }.map_err(|_| "command queue full".to_string())?;
             }
             self.mode = mode;
             return Ok(());
@@ -340,7 +373,7 @@ impl Engine {
         }
         let Some(p) = self.pipeline.as_mut() else { return Ok(()) };
         let chain = prepare_chain_padded(p.info.output_rate, p.info.source.channels, p.info.output_layout, self.mode, MAX_BLOCK, p.pad_latency)?;
-        p.cmd_tx.push(Cmd::Install(chain)).map_err(|_| "command queue full".to_string())
+        { while p.garbage_rx.pop().is_ok() {} p.cmd_tx.push(Cmd::Install(chain)) }.map_err(|_| "command queue full".to_string())
     }
 
     /// Choose the speaker layout of the stereo upmix (5.1 or 7.1). If the upmix is active and a track
@@ -458,6 +491,16 @@ impl Engine {
         self.pipeline.as_ref().map(|p| p.meters.scope())
     }
 
+    /// The live graph: each stage with the peak it has produced since the last call. Reading it never touches the render thread.
+    pub fn graph_status(&self) -> Option<GraphStatus> {
+        let p = self.pipeline.as_ref()?;
+        Some(GraphStatus {
+            stages: p.stages.iter().enumerate().map(|(i, s)| StageStatus { info: *s, peak: p.stage_peaks.take(i) }).collect(),
+            latency_frames: p.latency_frames,
+            sample_rate: p.info.output_rate,
+        })
+    }
+
     pub fn status(&mut self) -> Option<Status> {
         let p = self.pipeline.as_mut()?;
         while p.garbage_rx.pop().is_ok() {} // retired chains are dropped here, off the render thread
@@ -474,6 +517,10 @@ impl Engine {
         };
         #[cfg(not(windows))]
         let (device_lost, stream_desc, stream_err): (bool, Option<String>, Option<String>) = (false, None, None);
+        if device_lost && !p.lost_reported {
+            p.lost_reported = true;
+            self.events.device(DEVICE_LOST);
+        }
         let err = p.shared.error.lock().ok().and_then(|e| e.clone()).or(stream_err);
         Some(Status {
             state,

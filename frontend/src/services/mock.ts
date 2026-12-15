@@ -276,6 +276,26 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
       };
     }
     case "open_log_folder": return null;
+    case "graph_status": {
+      const t = Date.now() / 1000, lvl = (k: number) => -14 - 6 * Math.abs(Math.sin(t * 0.9 + k));
+      const st = (name: string, i: number, o: number, l: number, k: number) => ({ name, inChannels: i, outChannels: o, latencyFrames: l, peakDb: lvl(k) });
+      return { stages: [st("Input", 0, 2, 0, 0), st("Meters and widening", 2, 2, 0, 0.2), st("Equaliser", 2, 2, 0, 0.4), st("Effects rack", 2, 2, 0, 0.6), st("Spatial mode", 2, 2, 0, 0.8), st("Output stage", 2, 2, 72, 1.0), st("Output", 2, 0, 0, 1.0)], latencyFrames: 72, latencyMs: 1.5, sampleRate: 48000 };
+    }
+    case "engine_health": {
+      return {
+        blocks: 48210, blockMeanUs: 168.4, blockP50Us: 131.1, blockP99Us: 524.3, blockMaxUs: 1210.7, deadlineMisses: 0, underruns: 0, underrunFrames: 0, graphSwaps: 3, swapsRejected: 0, retireBacklog: 0, eventsDropped: 0, deviceEvents: 1,
+        threads: [
+          { name: "wasapi-render", role: "Renders audio. Never allocates, locks, waits or touches files.", realTime: true },
+          { name: "decoder", role: "Reads, decodes and resamples the file into a lock-free ring.", realTime: false },
+          { name: "controller", role: "Builds chains and parameters, hands them over, frees what the render thread retires.", realTime: false },
+          { name: "diagnostics", role: "Collects the counters above. Reports never wait for it.", realTime: false },
+          { name: "status-poller", role: "Reads meters and position about 30 times a second for the interface.", realTime: false },
+          { name: "wasapi-notify", role: "Listens for device changes.", realTime: false },
+          { name: "interface", role: "The window. Receives numbers, never audio.", realTime: false },
+        ],
+      };
+    }
+    case "third_party_notice": return `Browser preview: the notice "${String(a.name)}" is read from the licenses folder installed with the application.`;
     case "spectrum": {
       // Demonstration only: a drifting pink-ish spectrum, with the EQ response added to the output.
       const t = performance.now() / 1000;

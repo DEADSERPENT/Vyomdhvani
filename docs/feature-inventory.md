@@ -59,8 +59,21 @@ Last updated 2026-12-14 (effects rack, venues, SOFA HRTF, signal-path status, le
 | Effects rack: high/low-pass, compressor, saturation, stereo width and mid/side, crossfeed, chorus, flanger, phaser, delay | Tested | One graph for live and offline: output identical for any block size (exact match), in stereo, 5.1 and 7.1; non-finite input and extreme settings stay finite |
 | Reverb with early reflections; decay set in seconds | **Verified** | Measured RT60 (Schroeder integration) matches the setting: 0.6 / 1.2 / 2.0 / 3.5 s requested, 0.60 / 1.20 / 2.00 / 3.49 s measured |
 | Venue presets (Concert Hall, Opera House, Theatre, Cinema, Jazz Club, Cathedral, Stadium, Studio Dry, Headphone Natural) | Tested | Each venue's RT60 measured and within 15 % of the stated value; on the three real tracks every venue holds the -1 dBTP ceiling and changes loudness by no more than about 1.4 LU. Room character only; not recordings or simulations of named buildings |
-| Modular graph (serial, parallel, buses) | Not started | Fixed chain: EQ, effects rack, spatial mode, gain, limiter; one graph for live and offline |
-| Automation | Not started | Parameters are smoothed; no timeline |
+| Modular graph (serial, parallel, buses) | **Done and tested; the app runs on it** | `audio-core`: typed ports, explicit conversion, cycle detection, parallel branches with latency alignment, buses, pre/post-fader sends and returns, solo and mute through sends. `audio_graph::Graph` is built on it and is bit-identical to the serial engine it replaced (kept as `audio_graph::reference::Graph`). See `docs/graph-engine.md` |
+| Graph compile off the render thread, safe swap, deferred reclamation | **Done and tested** | Zero render-thread allocation and frees measured, for the engine and for the app's own path; failed compiles never touch the running graph |
+| Automation | **Engine done and tested; no timeline UI** | Compiled plans, sample-accurate events, linear ramps, live equals offline. No editor in the app |
+| Vyomdhvani Setup (install, update, repair, modify, verify, uninstall, splash) | **Done and tested** | `setup/`, 23-step lifecycle test on the final build; interface driven and captured through the real window. See `docs/setup.md` |
+| Diagnostics worker | **Live** | Block timing, underruns, deadline misses, retire backlog, device events; summary in the diagnostics report |
+
+### Threading, real-time safety and graph: 8 of 8
+- ✅ Separated UI, decoder, render and export threads with bounded SPSC ring buffers (`rtrb`)
+- ✅ Atomic underrun counters; bounded telemetry, no PCM over IPC
+- ✅ Separate diagnostics worker. *Live in the app: Settings → Engine and the diagnostics report read it*
+- ✅ No locks or allocation in the render path. *Measured by counting-allocator tests on the graph runner, the `Graph` facade and the engine's real render callback*
+- ✅ Graph compilation off-thread with safe swap and deferred reclamation. *Compiler thread, latest-wins, panic-isolated, crossfaded adoption, retire queue; the app swaps its chains through the same hand-off*
+- ✅ Serial chain with reorderable effects, per-effect bypass, latency compensation
+- ✅ Parallel, bus, send and return routing. *In `audio-core`, tested; the app's own graph is a serial chain*
+- ✅ Typed ports, cycle detection, solo, automation. *In `audio-core`, tested; the app has no automation timeline or solo control yet*
 
 ## Mastering Lab (3.4)
 | Capability | Status | Notes |
@@ -141,7 +154,7 @@ Not done: spatial automation, per-source placement, stem import (stems are expor
 | Item | What it is | Tests | In the live app? |
 |---|---|---|---|
 | `audio-encode` | Bit-depth conversion, dither, WAV header and in-memory WAV encoder; `audio-export` now uses it | 5, plus the 16 export tests unchanged | Yes, every export |
-| `audio-core` | NodeId, PortId, typed ports, GraphBuilder and validated GraphSnapshot, cycle detection with feedback edges, latency propagation and delay compensation, mute and solo, swap diffs, sample-exact AutomationLane, deferred reclamation, ProcessConfig, SampleFormat | 11 | **No.** The live engine still runs its fixed chain; this is the model and compiler it would move to |
+| `audio-core` | The graph model and a runnable engine: typed ports, explicit conversion, cycles, executor, sends and buses, latency alignment, automation plans, off-thread compiler, lock-free hand-off and reclamation, diagnostics worker | 74 (see `docs/graph-engine.md`) | **Yes.** The application's signal path runs on it |
 | `audio-buffer` | Interleaved and planar views, interleave and deinterleave, in-place operations | 5 | No (new code uses it) |
 | `audio-io` | One front door for probing, reading and writing files | 4 | Yes, the library scan |
 | `audio-dynamics` | The compressor and limiter, standalone, with the static curve | 4 | Shares the rack's code |
@@ -160,9 +173,9 @@ Not done: spatial automation, per-source placement, stem import (stems are expor
 |---|---|
 | 1 Reliability and playback | Software items done and tested. **Open:** physical 5.1/7.1 check, real Bluetooth disconnect, 2-hour soak, Windows 10, clean-machine install, code signing |
 | 2 Spatial Studio | Canonical model, per-speaker HRTF, SOFA import and inspection, custom speaker arrays (any size, draggable, export and stems) done and tested. **Open:** spatial automation, per-source placement, listening validation |
-| 3 DSP Studio | EQ, compressor, reverb, delay, mid/side, limiter, reorderable effect chain with per-effect bypass done and tested. **Open:** graph compiler and safe swap, automation |
+| 3 DSP Studio | EQ, compressor, reverb, delay, mid/side, limiter, reorderable effect chain with per-effect bypass done and tested. Graph compiler, safe swap and automation engine done and tested in `audio-core`. **Open:** moving the app onto it, spatial modes as nodes, an automation editor |
 
 ## Next in the master blueprint order
 1. Stage 1 hardware items (physical 5.1/7.1, 2-hour soak, signing): need hardware or a certificate.
 2. Stage 2: HRIR extraction and interpolation from SOFA, per-source positions, custom layouts in the app (the model and SOFA inspection exist).
-3. Stage 3: compressor, then the graph compiler and safe graph swap.
+3. Stage 3: an automation editor on top of the graph engine (the app's audio path already runs on it).

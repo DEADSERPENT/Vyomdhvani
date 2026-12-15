@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Headphones, Save, Trash2 } from "lucide-react";
 import { LayoutEditor } from "../components/LayoutEditor";
 import { SpatialReadouts } from "../components/SpatialReadouts";
-import { HelpLink, Panel, Segmented, Slider, Switch } from "../components/ui";
+import { HelpLink, Panel, Segmented, Slider, Spec, Switch } from "../components/ui";
 import type { ModeKind } from "../services/types";
 import { actions, useStore } from "../lib/store";
 
@@ -17,7 +17,7 @@ const NOTES: Record<ModeKind, { title: string; body: string; topic: string }> = 
   upmix: { title: "Speaker upmix", body: "Stereo distributed to 5.1 or 7.1. It cannot recover discrete surround.", topic: "upmix" },
   binauralOrbit: { title: "HRTF orbit", body: "Mid signal circles the listener through an HRTF. Headphones only.", topic: "hrtf" },
   virtualSurround: { title: "Virtual surround", body: "Every speaker feed rendered through the HRTF. Headphones only.", topic: "hrtf" },
-  objects: { title: "Objects", body: "Every channel of the file is a source you place in 3D. Rendered to headphones through the HRTF or to 5.1 / 7.1 speakers by panning.", topic: "objects" },
+  objects: { title: "Objects", body: "Place every channel in 3D, rendered to headphones or 5.1 / 7.1.", topic: "objects" },
 };
 
 function ModeControls() {
@@ -133,6 +133,18 @@ function Presets() {
   );
 }
 
+/** A collapsed row for long text: the label stays on one line, the full text opens beneath it. */
+function Fold({ label, tone, children }: { label: string; tone?: "amber"; children: string }) {
+  return (
+    <details className="group border-t border-rule">
+      <summary className={`label flex cursor-pointer list-none items-center justify-between py-[7px] select-none ${tone === "amber" ? "text-amber" : ""}`}>
+        {label}<span className="text-mute transition-transform group-open:rotate-90" aria-hidden>›</span>
+      </summary>
+      <p className="m-0 mb-2 max-h-28 overflow-y-auto pr-1 text-[11px] leading-[1.55] text-bone-dim">{children}</p>
+    </details>
+  );
+}
+
 /** Which HRTF the headphone modes use: the built-in generic one, or a SOFA file the user chose. */
 function HrtfSource() {
   const hrtf = useStore((s) => s.hrtf);
@@ -141,23 +153,25 @@ function HrtfSource() {
   const value = sofa ? (sofa.path?.startsWith("builtin:") ? sofa.path.slice(8) : "file") : "default";
   return (
     <div className="flex flex-col gap-2">
-      <p className="label m-0 normal-case tracking-[0.04em]">
-        Steam Audio {hrtf?.version} · {sofa ? `SOFA: ${sofa.database || sofa.title || "custom"}` : "generic HRTF"}
-      </p>
-      {sofa && (
-        <div className="flex flex-col gap-1 text-[11.5px] leading-[1.6] text-bone-dim">
-          <span>{sofa.convention} · {sofa.measurements} directions · {(sofa.sampleRateHz / 1000).toFixed(1)} kHz · {sofa.durationMs.toFixed(1)} ms responses</span>
-          <span>Elevation {sofa.elevationMinDeg.toFixed(0)}° to {sofa.elevationMaxDeg.toFixed(0)}° · radius {sofa.radiusMinM.toFixed(2)} m</span>
-          <span>Licence: {sofa.license || "not stated"}</span>
-          {sofa.warnings.map((w) => <span key={w} className="text-amber">{w}</span>)}
-          <Coverage positions={sofa.positions} />
-        </div>
-      )}
       <select className="field w-full" aria-label="HRTF" value={value} onChange={(e) => void actions.chooseHrtf(e.target.value)}>
         <option value="default">Generic (built in)</option>
         {library.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
         <option value="file">Load from file…</option>
       </select>
+      <p className="label m-0 normal-case tracking-[0.04em]">Steam Audio {hrtf?.version}</p>
+      {sofa && (
+        <div className="flex flex-col">
+          <dl className="m-0">
+            <Spec k="Database" v={sofa.database || sofa.title || "Custom"} />
+            <Spec k="Directions" v={sofa.measurements.toLocaleString()} />
+            <Spec k="Response" v={`${(sofa.sampleRateHz / 1000).toFixed(1)} kHz · ${sofa.durationMs.toFixed(1)} ms`} />
+            <Spec k="Elevation" v={`${sofa.elevationMinDeg.toFixed(0)}° to ${sofa.elevationMaxDeg.toFixed(0)}°`} />
+          </dl>
+          <Coverage positions={sofa.positions} />
+          {sofa.warnings.length > 0 && <Fold label={`Coverage notes · ${sofa.warnings.length}`} tone="amber">{sofa.warnings.join(" ")}</Fold>}
+          <Fold label="Licence">{sofa.license || "Not stated by the file."}</Fold>
+        </div>
+      )}
     </div>
   );
 }
