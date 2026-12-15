@@ -112,6 +112,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::list_devices,
             commands::probe_device,
+            commands::hw_measure,
+            commands::hw_resume_start,
+            commands::hw_resume_status,
+            commands::hw_resume_stop,
             commands::set_device,
             commands::set_auto_switch,
             commands::list_venues,

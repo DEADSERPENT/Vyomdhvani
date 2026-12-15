@@ -155,11 +155,11 @@ export default function Bench() {
   if (!track) return <DropHero />;
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(190px,1fr)_minmax(0,1.25fr)] gap-4 p-5">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(190px,1fr)_minmax(0,1.25fr)] gap-2.5 p-3">
       <Panel fig="Fig. 01" title="Programme" bodyClass="p-0" className="min-h-0">
         <WaveformCanvas data={waveform} duration={track.durationSecs} className="h-full w-full" />
       </Panel>
-      <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-4">
+      <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-2.5">
         <Panel fig="Fig. 02" title="Signal path" bodyClass="overflow-auto px-4 py-1"><SignalPath /></Panel>
         <Panel fig="Fig. 03" title="Output meters" aside={<AbToggle />} bodyClass="flex flex-col gap-2 p-3">
           <LevelReadout />

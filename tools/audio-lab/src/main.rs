@@ -1,6 +1,8 @@
 //! audio-lab: headless test harness (blueprint section 10.1). No UI dependency.
 
 #[cfg(windows)]
+mod hw;
+#[cfg(windows)]
 mod soak;
 
 use audio_diagnostics as diag;
@@ -28,14 +30,17 @@ audio-lab <command>
   device probe [<id-or-name>]
   play <file> [--device <id-or-name>] [--volume <0-1>] [--secs <n>] [--seek <s>]
        [--mode bypass|orbit|upmix-5.1|upmix-7.1|hrtf-orbit|virtual-5.1|virtual-7.1] [--output stereo|5.1|7.1]
-  channel-test --layout stereo|5.1|7.1 [--output <file.wav>] [--device [<id-or-name>]] [--force]
+  channel-test --layout stereo|5.1|7.1|7.1wide [--output <file.wav>] [--device [<id-or-name>]] [--force]
   benchmark [--mode <mode>] [--seconds <n>]
+  measure latency|polarity|sweep|program <file> [--device <out>] [--input <capture-device>] [--runs <n>] [--channel <n>] [--secs <n>] [--output <ir.wav>] [--exclusive]
+  measure exclusive [--device <id-or-name>] [--layout stereo|5.1|7.1|7.1wide] [--rate <hz>]
+  measure resume [--device <id-or-name>] [--minutes <n>]
   volume [--device <id-or-name>] [--set <0-1>] [--mute on|off]
   soak [--minutes <n>] [--dir <folder>] [--device <id-or-name>] [--volume <0-1>]
 ";
 
-struct Args {
-    pos: Vec<String>,
+pub struct Args {
+    pub pos: Vec<String>,
     opts: Vec<(String, Option<String>)>,
 }
 
@@ -56,13 +61,13 @@ impl Args {
         }
         Self { pos, opts }
     }
-    fn get(&self, k: &str) -> Option<&str> {
+    pub fn get(&self, k: &str) -> Option<&str> {
         self.opts.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.as_deref())
     }
-    fn flag(&self, k: &str) -> bool {
+    pub fn flag(&self, k: &str) -> bool {
         self.opts.iter().any(|(n, _)| n == k)
     }
-    fn num<T: std::str::FromStr>(&self, k: &str, default: T) -> Result<T, String> {
+    pub fn num<T: std::str::FromStr>(&self, k: &str, default: T) -> Result<T, String> {
         match self.get(k) {
             None => Ok(default),
             Some(v) => v.parse().map_err(|_| format!("invalid value for --{k}: {v}")),
@@ -281,6 +286,7 @@ fn cmd_channel_test(a: &Args) -> Result<(), String> {
         "stereo" => ChannelLayout::Stereo,
         "5.1" => ChannelLayout::Surround51,
         "7.1" => ChannelLayout::Surround71,
+        "7.1wide" => ChannelLayout::Surround71Wide,
         l => return Err(format!("unknown layout {l}")),
     };
     let buf = diag::channel_id(48000, layout, 2.0);
@@ -421,6 +427,16 @@ fn cmd_benchmark(a: &Args) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+fn cmd_measure(a: &Args) -> Result<(), String> {
+    hw::run(a)
+}
+
+#[cfg(not(windows))]
+fn cmd_measure(_: &Args) -> Result<(), String> {
+    Err("hardware measurements are Windows-only".into())
+}
+
+#[cfg(windows)]
 fn cmd_device(a: &Args) -> Result<(), String> {
     use audio_output_wasapi as w;
     match a.pos.get(1).map(String::as_str) {
@@ -453,7 +469,7 @@ fn cmd_device(a: &Args) -> Result<(), String> {
                     w::Support::No => "no".to_string(),
                     w::Support::ClosestMatch(m) => format!("closest: {m}"),
                 };
-                println!("  {:<10} {:<8} {s}", f.layout.to_string(), format!("{:?}", f.kind));
+                println!("  {:<10} {:<8} shared: {:<14} exclusive: {}", f.layout.to_string(), format!("{:?}", f.kind), s, if f.exclusive { "yes" } else { "no" });
             }
             Ok(())
         }
@@ -562,6 +578,7 @@ fn main() -> ExitCode {
         Some("soak") => cmd_soak(&a),
         Some("volume") => cmd_volume(&a),
         Some("device") => cmd_device(&a),
+        Some("measure") => cmd_measure(&a),
         Some("play") => cmd_play(&a),
         _ => {
             eprint!("{USAGE}");

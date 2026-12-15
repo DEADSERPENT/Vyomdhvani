@@ -14,6 +14,7 @@ import { activeCustomLayout, useStore } from "../lib/store";
 import { Listener } from "./scene/Listener";
 import { OrbitSource } from "./scene/Orbit";
 import { Speaker } from "./scene/Speaker";
+import { startDeclutter } from "./scene/declutter";
 import { OverlayContext } from "./scene/overlay";
 import { Stage } from "./scene/Stage";
 
@@ -130,6 +131,7 @@ export default function SpeakerScene3D() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  useEffect(() => (overlay.current ? startDeclutter(overlay.current) : undefined), []);
   const [view, setView] = useState<View>("perspective");
   const [nonce, setNonce] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);

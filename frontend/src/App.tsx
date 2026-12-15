@@ -46,7 +46,7 @@ function Glyph({ size = 30 }: { size?: number }) {
 function Rail({ onAbout }: { onAbout: () => void }) {
   const page = useStore((s) => s.page);
   return (
-    <nav className="hair-r flex w-[100px] shrink-0 flex-col items-center justify-between py-4" aria-label="Sections">
+    <nav className="hair-r flex w-[92px] shrink-0 flex-col items-center justify-between py-3" aria-label="Sections">
       <div className="flex flex-col items-center gap-5">
         <button type="button" onClick={onAbout} aria-label="About Vyomdhvani" className="cursor-pointer border-0 bg-transparent p-0 text-bone transition-colors hover:text-signal">
           <Glyph />
@@ -58,7 +58,7 @@ function Rail({ onAbout }: { onAbout: () => void }) {
               <li key={p.id}>
                 <button
                   type="button" onClick={() => actions.setPage(p.id)} aria-current={on ? "page" : undefined}
-                  className={`group relative flex w-[88px] cursor-pointer flex-col items-start gap-0 border-0 px-3.5 py-2 text-left font-[inherit] transition-colors ${on ? "bg-signal/10 text-bone" : "bg-transparent text-mute hover:bg-bone/5 hover:text-bone-dim"}`}
+                  className={`group relative flex w-[82px] cursor-pointer flex-col items-start gap-0 border-0 px-3 py-1.5 text-left font-[inherit] transition-colors ${on ? "bg-signal/10 text-bone" : "bg-transparent text-mute hover:bg-bone/5 hover:text-bone-dim"}`}
                 >
                   {on && <motion.span layoutId="rail-mark" className="absolute top-0 bottom-0 left-0 w-[3px] bg-signal" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
                   <span className={`num text-[10.5px] tracking-[0.2em] ${on ? "text-signal" : ""}`}>{p.no}</span>
@@ -128,21 +128,21 @@ function Header() {
   const title = PAGES.find((p) => p.id === page)!;
 
   return (
-    <header className="hair-b flex h-[96px] shrink-0 items-center justify-between gap-4 px-6 max-[1279px]:px-4 [@media(max-height:700px)]:h-[80px]">
+    <header className="hair-b flex h-[78px] shrink-0 items-center justify-between gap-4 px-5 max-[1279px]:px-4 [@media(max-height:700px)]:h-[68px]">
       <div className="min-w-0">
-        <div className="label mb-1 flex items-center gap-2">
+        <div className="label mb-0.5 flex items-center gap-2 text-[10.5px]">
           <span className="fig">{title.no}</span><span>{title.label === "EQ" ? "Equaliser" : title.label === "Spatial" ? "Spatial lab" : title.label === "Mastering" ? "Mastering lab" : title.label}</span>
         </div>
         {track ? (
           <>
-            <h1 className="display-i m-0 truncate text-[36px] text-bone max-[1279px]:text-[30px] [@media(max-height:700px)]:text-[28px]" title={track.path}>{track.name.replace(/\.[^.]+$/, "")}</h1>
-            <p className="label num m-0 mt-1 normal-case tracking-[0.04em]">
+            <h1 className="display-i m-0 truncate text-[26px] text-bone max-[1279px]:text-[24px] [@media(max-height:700px)]:text-[22px]" title={track.path}>{track.name.replace(/\.[^.]+$/, "")}</h1>
+            <p className="label num m-0 mt-0.5 normal-case tracking-[0.04em]">
               {track.codec} · {fmtRate(track.sampleRate)} · {channelNames(track.layout ?? "stereo").length === track.channels ? track.layout : `${track.channels} ch`}
               {track.bits ? ` · ${track.bits}-bit` : ""}{track.durationSecs ? ` · ${fmtTime(track.durationSecs, false)}` : ""}
             </p>
           </>
         ) : (
-          <h1 className="display-i m-0 text-[36px] text-mute max-[1279px]:text-[30px]">No track loaded</h1>
+          <h1 className="display-i m-0 text-[26px] text-mute max-[1279px]:text-[24px]">No track loaded</h1>
         )}
       </div>
       <div className="flex min-w-0 shrink items-center gap-5 max-[1279px]:gap-3">

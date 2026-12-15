@@ -171,6 +171,8 @@ function mockSofaFor(path: string): Sofa {
   };
 }
 
+let mockResume = { running: false, elapsedSecs: 0, resumes: 0, recoveries: 0, slowestMs: 0, events: [] as string[], error: null as string | null };
+
 const MOCK_DEVICE_IDS = [
   "{0.0.0.00000000}.{9bc1f192-0581-405e-bee9-fd96d5074660}",
   "{0.0.0.00000000}.{b28e53de-8fd1-43fe-80f4-140f657c08c0}",
@@ -190,9 +192,31 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
         mix: "48000 Hz, 2 ch, 32-bit float, mask 0x3 (stereo)", mixRate: 48000, mixChannels: 2,
         devicePeriodDefaultMs: 10, devicePeriodMinMs: 3,
         enginePeriod: { defaultFrames: 480, minFrames: 480, maxFrames: 480, stepFrames: 480 },
-        formats: ["stereo", "5.1", "7.1"].flatMap((layout) =>
-          ["Float32", "Pcm16"].map((sampleType) => ({ layout, sampleType, sampleRate: 48000, support: "yes", closest: null }))),
+        formats: ["stereo", "5.1", "7.1", "7.1 (wide)"].flatMap((layout) =>
+          ["Float32", "Pcm32", "Pcm24", "Pcm16"].map((sampleType) => ({
+            layout, sampleType, sampleRate: 48000,
+            support: layout === "stereo" ? "yes" : "closest",
+            closest: layout === "stereo" ? null : "48000 Hz, 2 ch, 32-bit float, mask 0x3 (stereo)",
+            exclusive: layout === "stereo" && (sampleType === "Pcm24" || sampleType === "Pcm16"),
+          }))),
       };
+    case "hw_measure": {
+      const path = { outputDevice: "Speakers (Realtek(R) Audio)", outputFormat: "48000 Hz, 2 ch, 32-bit float, mask 0x3 (stereo)", bufferFrames: 1056, periodMs: 10, exclusive: !!a.exclusive, captureKind: "loopback", captureFormat: "48000 Hz, 2 ch, 32-bit float" };
+      switch (a.kind) {
+        case "latency": return { kind: "latency", path, impulses: 6, minMs: 76.1, medianMs: 76.3, maxMs: 76.5, clockLatencyMs: 40.8, discontinuities: 0 };
+        case "polarity": return { kind: "polarity", path, pass: true, rows: ["FL", "FR"].map((o) => ({ output: o, heardOn: o, polarity: "normal", level: 0.99, ok: true })) };
+        case "sweep": return {
+          kind: "sweep", path, channel: "FL", sampleRate: 48000, irPeak: 0.85, irPeakOffset: 32, usableLoHz: 62.5, usableHiHz: 16000,
+          bands: [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000].map((f, i) => ({ centreHz: f, db: [-3, -2.7, -1.5, 0.6, 0.5, 0, -2.9, -0.2, 0, -2][i] })),
+          ir: Array.from({ length: 1024 }, (_, i) => (i < 40 ? Math.exp(-Math.abs(i - 32) / 3) * Math.cos((i - 32) * 0.7) : 0)),
+        };
+        case "program": return { kind: "program", path, file: "demo.flac", seconds: 6, latencyMs: 76.1, discontinuities: 0, pass: true, rows: [{ channel: "FL", correlation: 0.9991, polarity: "normal", levelDb: 0.1, verdict: "intact", ok: true }, { channel: "FR", correlation: 0.9989, polarity: "normal", levelDb: 0.0, verdict: "intact", ok: true }] };
+        default: return { kind: "exclusive", device: path.outputDevice, format: "48000 Hz, 2 ch, 24-bit int, mask 0x3 (stereo)", endpointKind: "Pcm24", bufferFrames: 480, periodMs: 10, playedFrames: 72243, writtenFrames: 72960, clockLatencyMs: 14.9, renderedFrames: 72480, expectedFrames: 72000, underruns: 0, pass: true };
+      }
+    }
+    case "hw_resume_start": mockResume = { running: true, elapsedSecs: 0, resumes: 0, recoveries: 0, slowestMs: 0, events: ["watching 'Speakers (Realtek(R) Audio)'"], error: null }; return mockResume;
+    case "hw_resume_status": return mockResume;
+    case "hw_resume_stop": mockResume = { ...mockResume, running: false }; return mockResume;
     case "set_device": {
       // Mirrors the host: an endpoint that is not an active render device is refused.
       const id = a.selector as string | null;

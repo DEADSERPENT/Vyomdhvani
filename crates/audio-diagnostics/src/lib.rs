@@ -1,5 +1,7 @@
 //! Deterministic test signals and numerical metrics (blueprint section 10).
 
+pub mod measure;
+
 use audio_types::{AudioBuffer, AudioSpec, ChannelLayout, SpeakerPosition};
 use std::f64::consts::PI;
 
@@ -120,6 +122,8 @@ pub fn channel_tone_hz(p: SpeakerPosition) -> f64 {
         SpeakerPosition::BackRight => 800.0,
         SpeakerPosition::SideLeft => 900.0,
         SpeakerPosition::SideRight => 1000.0,
+        SpeakerPosition::FrontLeftOfCenter => 1100.0,
+        SpeakerPosition::FrontRightOfCenter => 1200.0,
     }
 }
 

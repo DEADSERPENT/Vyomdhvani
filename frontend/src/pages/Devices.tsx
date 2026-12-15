@@ -2,9 +2,12 @@ import { motion } from "motion/react";
 import { AlertTriangle, Check, RefreshCw, Square, Volume1, X } from "lucide-react";
 import { useEffect } from "react";
 import { Empty, HelpLink, Panel, Spec, Switch } from "../components/ui";
+import { HardwareTests } from "../components/HardwareTests";
 import { actions, useStore } from "../lib/store";
 
 const LAYOUTS = ["stereo", "5.1", "7.1"] as const;
+const PROBE_LAYOUTS = ["stereo", "5.1", "7.1", "7.1 (wide)"] as const;
+const PROBE_TYPES = [["Float32", "Float 32"], ["Pcm32", "PCM 32"], ["Pcm24", "PCM 24"], ["Pcm16", "PCM 16"]] as const;
 
 /** Order in which the channel test visits each layout's speakers. */
 const SEQUENCE: Record<string, string[]> = {
@@ -79,16 +82,22 @@ function ProbePanel() {
         </dl>
       </div>
       <table className="tbl">
-        <thead><tr><th>Layout</th><th>Float 32</th><th>PCM 16</th></tr></thead>
+        <thead>
+          <tr>
+            <th>Layout</th>
+            {PROBE_TYPES.map(([, label]) => <th key={label}>{label}</th>)}
+          </tr>
+        </thead>
         <tbody>
-          {LAYOUTS.map((l) => (
+          {PROBE_LAYOUTS.map((l) => (
             <tr key={l}>
               <td className="text-bone">{l}</td>
-              {["Float32", "Pcm16"].map((t) => {
+              {PROBE_TYPES.map(([t]) => {
                 const c = cell(l, t);
                 return (
                   <td key={t} title={c?.closest ?? undefined} className={c?.support === "yes" ? "text-oxide" : c?.support === "closest" ? "text-amber" : "text-mute"}>
-                    {c?.support === "yes" ? "accepted" : c?.support === "closest" ? "closest only" : "rejected"}
+                    {c?.support === "yes" ? "shared" : c?.support === "closest" ? "closest only" : "rejected"}
+                    {c?.exclusive ? <span className="text-oxide"> + exclusive</span> : null}
                   </td>
                 );
               })}
@@ -281,6 +290,7 @@ export default function Devices() {
           <Panel fig="Fig. 13" title="Channel test" className="shrink-0" bodyClass="p-4"><ChannelTest /></Panel>
         </div>
         <Panel fig="Fig. 12b" title="Latency" className="shrink-0" bodyClass="p-4"><LatencyControl /></Panel>
+        <Panel fig="Fig. 14" title="Hardware measurements" className="shrink-0" bodyClass="p-4"><HardwareTests /></Panel>
       </div>
     </div>
   );

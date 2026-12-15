@@ -39,8 +39,8 @@
     "publisher": "Deadserpent Studios",
     "copyright": "Copyright (c) 2026 Deadserpent Studios. All rights reserved.",
     "category": "Music",
-    "shortDescription": "Spatial audio studio for sound designers and engineers",
-    "longDescription": "Vyomdhvani is a local-first spatial audio studio by Deadserpent Studios: measured playback, 8D orbit, 5.1/7.1 upmix, parametric EQ and validated offline export.",
+    "shortDescription": "Professional spatial audio workstation for sound designers and engineers",
+    "longDescription": "Vyomdhvani is a professional spatial audio workstation by Deadserpent Studios, built for precision audio processing, spatial sound design, binaural rendering, multichannel workflows and high-quality audio export.",
     "resources": {
       "../../vendor/steam-audio/THIRDPARTY.md": "licenses/Steam-Audio-THIRDPARTY.md",
       "../../NOTICE.md": "NOTICE.md",

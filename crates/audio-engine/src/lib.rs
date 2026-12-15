@@ -219,7 +219,7 @@ impl Engine {
             #[cfg(windows)]
             SinkKind::Device(sel) => {
                 let mut core = core;
-                let opts = audio_output_wasapi::StreamOptions { device: sel.clone(), layout: target, sample_rate: out_rate, allow_engine_convert: false, low_latency: self.low_latency };
+                let opts = audio_output_wasapi::StreamOptions { device: sel.clone(), layout: target, sample_rate: out_rate, allow_engine_convert: false, low_latency: self.low_latency, exclusive: false };
                 let stream = audio_output_wasapi::open_stream(opts, Box::new(move |out: &mut [f32]| core.render(out))).map_err(|e| e.to_string())?;
                 pipeline.stream = Some(stream);
             }

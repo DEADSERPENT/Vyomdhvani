@@ -20,4 +20,5 @@ audio-sofa.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 audio-output-wasapi.workspace = true
+audio-hwtest.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

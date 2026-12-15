@@ -43,6 +43,76 @@ pub async fn probe_device(selector: Option<String>) -> CmdResult<ProbeDto> {
     .map_err(|e| e.to_string())?
 }
 
+/// Hardware measurements (latency, polarity, sweep, program material, exclusive mode). They open
+/// their own streams and listen to the device mix, so playback must be paused first.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn hw_measure(
+    state: State<'_, AppState>,
+    kind: String,
+    device: Option<String>,
+    input: Option<String>,
+    exclusive: bool,
+    channel: Option<usize>,
+    file: Option<String>,
+) -> CmdResult<audio_hwtest::Report> {
+    let (playing, loaded) = with_engine(&state, |e| {
+        Ok((matches!(e.status().map(|s| s.state), Some(audio_engine::PlayState::Playing)), e.track().map(|t| t.path.clone())))
+    })?;
+    if playing {
+        return Err("Pause playback first: the measurement listens to the device mix, and the music would be captured too.".into());
+    }
+    if state.measuring.swap(true, Ordering::AcqRel) {
+        return Err("A measurement is already running.".into());
+    }
+    let device = device.or_else(|| state.current_output.lock().ok().and_then(|c| c.clone()));
+    let is_exclusive = exclusive || kind == "exclusive";
+    let opts = audio_hwtest::Opts { device: device.clone(), input, exclusive };
+    let result = tauri::async_runtime::spawn_blocking(move || match kind.as_str() {
+        "latency" => audio_hwtest::latency(&opts, 6),
+        "polarity" => audio_hwtest::polarity(&opts),
+        "sweep" => audio_hwtest::sweep(&opts, channel.unwrap_or(0), 3.0),
+        "program" => {
+            let p = file.map(std::path::PathBuf::from).or(loaded).ok_or_else(|| "Load a track first: the program test plays your own audio.".to_string())?;
+            audio_hwtest::program(&opts, &p, 6.0)
+        }
+        "exclusive" => audio_hwtest::exclusive(device, audio_types::ChannelLayout::Stereo, 48000, false),
+        other => Err(format!("unknown measurement '{other}'")),
+    })
+    .await
+    .map_err(|e| e.to_string());
+    // Exclusive mode takes the endpoint from the engine's shared stream, which then stalls. Open the
+    // engine's output again so the loaded track is playable straight after the test.
+    if is_exclusive {
+        let sel = state.current_output.lock().ok().and_then(|c| c.clone());
+        let _ = with_engine(&state, |e| e.set_sink(SinkKind::Device(sel)));
+    }
+    state.measuring.store(false, Ordering::Release);
+    result?
+}
+
+#[tauri::command]
+pub async fn hw_resume_start(state: State<'_, AppState>, device: Option<String>) -> CmdResult<audio_hwtest::ResumeStatus> {
+    let device = device.or_else(|| state.current_output.lock().ok().and_then(|c| c.clone()));
+    let watch = tauri::async_runtime::spawn_blocking(move || audio_hwtest::ResumeWatch::start(device, 48000)).await.map_err(|e| e.to_string())??;
+    let status = watch.status();
+    let mut slot = state.resume_watch.lock().map_err(|_| "watch lock poisoned".to_string())?;
+    *slot = Some(watch);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn hw_resume_status(state: State<'_, AppState>) -> CmdResult<audio_hwtest::ResumeStatus> {
+    let slot = state.resume_watch.lock().map_err(|_| "watch lock poisoned".to_string())?;
+    Ok(slot.as_ref().map(|w| w.status()).unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn hw_resume_stop(state: State<'_, AppState>) -> CmdResult<audio_hwtest::ResumeStatus> {
+    let mut slot = state.resume_watch.lock().map_err(|_| "watch lock poisoned".to_string())?;
+    Ok(slot.take().map(|mut w| w.stop()).unwrap_or_default())
+}
+
 /// Request the driver's smallest shared-mode period (only used when the driver offers one).
 #[tauri::command]
 pub async fn set_low_latency(state: State<'_, AppState>, enabled: bool) -> CmdResult<()> {

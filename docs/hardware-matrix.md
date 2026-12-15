@@ -23,8 +23,9 @@ ASUS ROG Zephyrus G15 (GA503RM), AMD Ryzen 7 6800HS, Windows 11 Pro build 26300.
 - The probe shows what Windows accepts for the endpoint in shared mode.
 - Playback and the channel test show what the engine sent: no underruns, buffer level and per-channel peaks.
 - Only a person listening can confirm that a speaker sounded. Use `-Ask` to record your answers in the report.
-- WASAPI loopback capture (proving the bytes reached the endpoint) is not implemented, so a driver that silently
-  drops audio would not be caught by the figures alone.
+- `audio-lab measure latency|polarity|sweep` captures the post-mixer loopback of an endpoint (or a real input with
+  `--input`) and proves the bytes left the engine, channel by channel. Loopback is digital: it cannot see a driver
+  or DAC that drops audio after the mixer. Use `--input <capture endpoint>` with a cable for that.
 
 ## Still to do (needs devices or time)
 

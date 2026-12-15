@@ -90,6 +90,8 @@ pub fn speaker_direction(p: SpeakerPosition, layout: ChannelLayout) -> Option<Sp
         FrontLeft => -30.0,
         FrontRight => 30.0,
         SideLeft => -90.0,
+        FrontLeftOfCenter => -15.0,
+        FrontRightOfCenter => 15.0,
         SideRight => 90.0,
         // Rear speakers sit at 110 degrees in 5.1 (they are the surrounds) and 150 in 7.1.
         BackLeft => if layout == ChannelLayout::Surround71 { -150.0 } else { -110.0 },

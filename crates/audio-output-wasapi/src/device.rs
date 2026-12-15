@@ -5,8 +5,8 @@ use audio_types::ChannelLayout;
 use windows::core::{Interface, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioClient, IAudioClient3, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    eConsole, eRender, EDataFlow, IAudioClient, IAudioClient3, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
@@ -68,11 +68,16 @@ pub const DEVICE_AMBIGUOUS: &str = "More than one output device matches that nam
 /// Resolve a selector to a device: `None`/"default" is the default render endpoint; otherwise an
 /// exact endpoint ID, then a unique case-insensitive name substring.
 pub(crate) fn open_device(selector: Option<&str>) -> Result<IMMDevice> {
+    open_device_flow(selector, eRender)
+}
+
+/// Like `open_device`, for render or capture endpoints.
+pub(crate) fn open_device_flow(selector: Option<&str>, flow: EDataFlow) -> Result<IMMDevice> {
     let en = enumerator()?;
     match selector {
-        None | Some("default") => Ok(unsafe { en.GetDefaultAudioEndpoint(eRender, eConsole)? }),
+        None | Some("default") => Ok(unsafe { en.GetDefaultAudioEndpoint(flow, eConsole)? }),
         Some(sel) => {
-            let coll = unsafe { en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)? };
+            let coll = unsafe { en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)? };
             let n = unsafe { coll.GetCount()? };
             let mut matches = Vec::new();
             for i in 0..n {
@@ -113,6 +118,8 @@ pub struct FormatProbe {
     pub kind: SampleKind,
     pub sample_rate: u32,
     pub support: Support,
+    /// Accepted directly by the hardware in exclusive mode.
+    pub exclusive: bool,
 }
 
 /// Shared-mode engine period range from IAudioClient3, in frames at the mix rate.
@@ -157,6 +164,11 @@ pub(crate) fn check_support(client: &IAudioClient, w: &WAVEFORMATEXTENSIBLE) -> 
     Ok(support)
 }
 
+/// Ask the endpoint whether it accepts exactly this format in exclusive mode (bypassing the mixer).
+pub(crate) fn check_exclusive(client: &IAudioClient, w: &WAVEFORMATEXTENSIBLE) -> bool {
+    unsafe { client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, std::ptr::addr_of!(*w) as *const WAVEFORMATEX, None) }.0 == 0
+}
+
 pub fn probe_device(selector: Option<&str>) -> Result<ProbeReport> {
     let _com = ComGuard::new()?;
     let dev = open_device(selector)?;
@@ -179,11 +191,12 @@ pub fn probe_device(selector: Option<&str>) -> Result<ProbeReport> {
     unsafe { client.GetDevicePeriod(Some(&mut def), Some(&mut min))? };
 
     let mut formats = Vec::new();
-    for layout in [ChannelLayout::Stereo, ChannelLayout::Surround51, ChannelLayout::Surround71] {
-        for kind in [SampleKind::Float32, SampleKind::Pcm16] {
+    for layout in [ChannelLayout::Stereo, ChannelLayout::Surround51, ChannelLayout::Surround71, ChannelLayout::Surround71Wide] {
+        for kind in [SampleKind::Float32, SampleKind::Pcm32, SampleKind::Pcm24, SampleKind::Pcm16] {
             let Some(w) = make_format(mix.sample_rate, layout, kind) else { continue };
             let support = check_support(&client, &w)?;
-            formats.push(FormatProbe { layout, kind, sample_rate: mix.sample_rate, support });
+            let exclusive = check_exclusive(&client, &w);
+            formats.push(FormatProbe { layout, kind, sample_rate: mix.sample_rate, support, exclusive });
         }
     }
 

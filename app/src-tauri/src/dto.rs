@@ -528,6 +528,8 @@ pub struct FormatProbeDto {
     pub sample_rate: u32,
     pub support: &'static str,
     pub closest: Option<String>,
+    /// Accepted directly by the hardware in exclusive mode.
+    pub exclusive: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -585,6 +587,7 @@ impl From<ProbeReport> for ProbeDto {
                         Support::ClosestMatch(m) => Some(m.to_string()),
                         _ => None,
                     },
+                    exclusive: f.exclusive,
                 })
                 .collect(),
         }

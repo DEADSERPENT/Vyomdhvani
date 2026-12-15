@@ -43,8 +43,8 @@ export default function Settings() {
   }, []);
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-4 p-5">
-      <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto overflow-x-hidden">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-2.5 p-3">
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-y-auto overflow-x-hidden">
         <Panel title="Interface" className="shrink-0" bodyClass="flex flex-col gap-3 p-4">
           <span className="label-b" id="motion-label">Motion</span>
           <Segmented<ReduceMotion>

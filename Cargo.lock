@@ -209,6 +209,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio-hwtest"
+version = "0.1.0"
+dependencies = [
+ "audio-decode",
+ "audio-diagnostics",
+ "audio-output-wasapi",
+ "audio-resample",
+ "audio-types",
+ "serde",
+]
+
+[[package]]
 name = "audio-io"
 version = "0.1.0"
 dependencies = [
@@ -227,6 +239,7 @@ dependencies = [
  "audio-engine",
  "audio-export",
  "audio-graph",
+ "audio-hwtest",
  "audio-output-wasapi",
  "audio-resample",
  "audio-sofa",
@@ -4248,6 +4261,7 @@ dependencies = [
  "audio-engine",
  "audio-export",
  "audio-graph",
+ "audio-hwtest",
  "audio-io",
  "audio-output-wasapi",
  "audio-resample",

@@ -27,6 +27,10 @@ pub struct AppState {
     /// Endpoint ID in use (`None` = the Windows default), tracked here so device-event handling
     /// never has to wait for the engine lock.
     pub current_output: Mutex<Option<String>>,
+    /// Sleep/resume recovery watch (a silent stream held open on the output).
+    pub resume_watch: Mutex<Option<audio_hwtest::ResumeWatch>>,
+    /// A hardware measurement is in progress (they open their own streams, so run one at a time).
+    pub measuring: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
@@ -50,6 +54,8 @@ impl AppState {
             policy: Mutex::new(Policy::Follow),
             auto_switch: AtomicBool::new(true),
             current_output: Mutex::new(None),
+            resume_watch: Mutex::new(None),
+            measuring: AtomicBool::new(false),
         }
     }
 }

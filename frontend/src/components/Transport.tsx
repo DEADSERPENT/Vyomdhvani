@@ -9,8 +9,8 @@ function Clock() {
   const pos = useStore((s) => s.status?.positionSecs ?? 0);
   const dur = useStore((s) => s.status?.durationSecs ?? s.track?.durationSecs ?? null);
   return (
-    <div className="flex items-baseline gap-3">
-      <span className="display-i num text-[40px] leading-none text-bone">{fmtTime(pos)}</span>
+    <div className="lcd flex items-baseline gap-3 px-3 py-1.5">
+      <span className="display-i num text-[30px] leading-none text-bone">{fmtTime(pos)}</span>
       <span className="label num">/ {dur != null ? fmtTime(dur, false) : "--:--"}</span>
     </div>
   );
@@ -56,13 +56,13 @@ export function Transport() {
   const hasNext = useStore((s) => s.queueIndex + 1 < s.queue.length);
 
   return (
-    <footer className="hair-t grid h-[84px] shrink-0 grid-cols-[auto_1fr_auto] items-center gap-8 bg-ink/80 px-6 backdrop-blur-sm">
+    <footer className="hair-t grid h-[72px] shrink-0 grid-cols-[auto_1fr_auto] items-center gap-6 bg-panel px-4 backdrop-blur-sm">
       <div className="flex items-center gap-4">
         <motion.button
           type="button" aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space or K)" : "Play (Space or K)"} disabled={!loaded}
           onClick={() => void actions.togglePlay()}
           whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.93 }} transition={{ type: "spring", stiffness: 420, damping: 24 }}
-          className={`flex h-[52px] w-[52px] cursor-pointer items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${
+          className={`flex h-[44px] w-[44px] cursor-pointer items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${
             playing ? "border-signal bg-signal text-ink" : "border-bone-dim bg-transparent text-bone hover:border-bone"
           }`}
         >
@@ -73,7 +73,7 @@ export function Transport() {
         <button type="button" aria-label="Stop" title="Stop and return to the start" disabled={!loaded} onClick={() => void actions.stop()} className="btn btn-ghost h-[36px] w-[36px] p-0">
           <Square size={14} />
         </button>
-        <div className="ml-3"><Clock /></div>
+        <div className="ml-2"><Clock /></div>
       </div>
 
       <div className="px-2" title="Seek. J back 5 s, L forward 5 s, K or Space play and pause."><Scrubber /></div>

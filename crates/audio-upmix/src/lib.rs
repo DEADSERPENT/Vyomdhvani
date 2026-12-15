@@ -245,6 +245,9 @@ impl Upmixer {
                     SpeakerPosition::BackLeft | SpeakerPosition::SideLeft if och == 6 => sl * 1.0,
                     SpeakerPosition::BackRight | SpeakerPosition::SideRight if och == 6 => sr * 1.0,
                     // 7.1: sides and rears take separate decorrelated paths.
+                    // Wide-layout front-of-centre pair: a blend of the front channels.
+                    SpeakerPosition::FrontLeftOfCenter => 0.5 * (fl + fc),
+                    SpeakerPosition::FrontRightOfCenter => 0.5 * (fr + fc),
                     SpeakerPosition::SideLeft => sl * 0.8,
                     SpeakerPosition::SideRight => sr * 0.8,
                     SpeakerPosition::BackLeft => self.rear_l.tick(amb, (p.decorrelation + 0.15).min(1.0)) * 0.6,

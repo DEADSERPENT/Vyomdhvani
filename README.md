@@ -41,7 +41,7 @@ cd app && npm run build:no-hrtf            # installer without HRTF; needs no li
 HRTF modes need `phonon.dll` from the Steam Audio 4.8.1 SDK in `vendor/steam-audio/lib/windows-x64/` (or next to the executable). Without
 it they are disabled with the reason shown; everything else works. Review the SDK's licence agreement before distributing a build.
 
-Open a file directly: `vyomdhvani-app.exe "song.flac"` (also the target of Open With).
+Open a file directly: `Vyomdhvani.exe "song.flac"` (also the target of Open With).
 
 ## Quality gates
 

@@ -269,8 +269,8 @@ fn fold_to_stereo(src: &[f32], n: usize, frames: usize, dst: &mut [f32]) {
             let s = src[f * n + c];
             use audio_types::SpeakerPosition::*;
             match p {
-                FrontLeft => l += s,
-                FrontRight => r += s,
+                FrontLeft | FrontLeftOfCenter => l += s,
+                FrontRight | FrontRightOfCenter => r += s,
                 FrontCenter => {
                     l += s * 0.7071;
                     r += s * 0.7071

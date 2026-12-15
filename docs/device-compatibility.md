@@ -23,8 +23,10 @@ stereo endpoint and downmixes it. Only the channel test proves routing: each cha
 ## Not yet validated (needs hardware this project does not have)
 
 * A USB interface or HDMI receiver with a real 5.1 or 7.1 layout (channel test on real speakers, `0x3F` and `0x63F` masks,
-  and whether `0xFF` "7.1 wide" is reported separately).
-* Exclusive mode (not implemented by design; see the blueprint).
+  and whether `0xFF` "7.1 wide" is reported separately). `audio-lab device probe` now lists `7.1 (wide)` and the
+  exclusive-mode result for each format.
+* Exclusive mode is implemented (opt-in). Realtek speakers: 24/16-bit stereo at 10 ms works; 3.3 ms does not sustain.
+* Sleep/resume: run `audio-lab measure resume`, put the PC to sleep, wake it, and check the tool reports a recovery.
 * A 2-hour soak on reference hardware. The `audio-lab soak` tool exists and has been run for short periods.
 * Windows 10.
 

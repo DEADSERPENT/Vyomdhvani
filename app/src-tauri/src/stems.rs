@@ -39,6 +39,7 @@ pub fn standard_channels(layout: ChannelLayout) -> Vec<ChannelInfo> {
         ChannelLayout::Surround51 => &["FL", "FR", "FC", "LFE", "BL", "BR"],
         ChannelLayout::Surround51Side => &["FL", "FR", "FC", "LFE", "SL", "SR"],
         ChannelLayout::Surround71 => &["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"],
+        ChannelLayout::Surround71Wide => &["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC"],
     };
     names.iter().map(|n| ChannelInfo::bare((*n).to_string())).collect()
 }

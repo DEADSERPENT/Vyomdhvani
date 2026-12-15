@@ -61,7 +61,7 @@ export default function Equalizer() {
   const active = params.eq.filter((b) => b.enabled !== false && Math.abs(b.gainDb) > 1e-6).length;
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-5">
+    <div className="flex h-full flex-col gap-2.5 overflow-y-auto p-3">
       <Panel
         fig="Fig. 08" title="Magnitude response" bodyClass="p-0" className="min-h-[300px] flex-1"
         aside={<>
@@ -87,7 +87,7 @@ export default function Equalizer() {
         <button type="button" className="btn btn-ghost h-[26px] px-3" onClick={() => actions.resetEq()}><RotateCcw size={11} /> Flat</button>
       </Panel>
 
-      <div className="grid shrink-0 grid-cols-[1fr_330px] gap-4">
+      <div className="grid shrink-0 grid-cols-[1fr_330px] gap-2.5">
         <Panel
           fig="Fig. 09" title="Bands" bodyClass="p-0"
           aside={<button type="button" className="btn h-[24px] px-3" onClick={actions.resetEq}><RotateCcw size={11} /> Reset</button>}

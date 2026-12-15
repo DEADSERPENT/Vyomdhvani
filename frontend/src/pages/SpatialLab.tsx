@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Headphones, Save, Trash2 } from "lucide-react";
 import { LayoutEditor } from "../components/LayoutEditor";
+import { SpatialReadouts } from "../components/SpatialReadouts";
 import { HelpLink, Panel, Segmented, Slider, Switch } from "../components/ui";
 import type { ModeKind } from "../services/types";
 import { actions, useStore } from "../lib/store";
@@ -163,9 +164,14 @@ function HrtfSource() {
 
 /** Where the HRTF was measured: azimuth across, elevation up. Holes are real gaps in the data. */
 function Coverage({ positions }: { positions: [number, number][] }) {
+  const tick = { fill: "var(--color-mute)", fontSize: 9, fontFamily: "var(--font-mono)" } as const;
   return (
-    <svg viewBox="-180 -90 360 180" className="h-24 w-full border border-rule-strong" role="img" aria-label="Measurement coverage by azimuth and elevation">
+    <svg viewBox="-200 -104 392 208" className="h-32 w-full border border-rule-strong bg-ink" role="img" aria-label="Measurement coverage by azimuth and elevation">
+      {[-90, -45, 0, 45, 90].map((el) => <line key={el} x1={-180} x2={180} y1={-el} y2={-el} stroke="var(--color-rule)" strokeWidth={el === 0 ? 1 : 0.6} strokeDasharray={el === 0 ? undefined : "3 3"} />)}
+      {[-180, -90, 0, 90, 180].map((az) => <line key={az} y1={-90} y2={90} x1={az} x2={az} stroke="var(--color-rule)" strokeWidth={az === 0 ? 1 : 0.6} strokeDasharray={az === 0 ? undefined : "3 3"} />)}
       {positions.map(([az, el], i) => <circle key={i} cx={az} cy={-el} r={1.6} className="fill-signal" />)}
+      {[-90, 0, 90].map((el) => <text key={el} x={-184} y={-el + 3} textAnchor="end" {...tick}>{el > 0 ? `+${el}` : el}</text>)}
+      {[-180, -90, 0, 90, 180].map((az) => <text key={az} x={az} y={100} textAnchor="middle" {...tick}>{az}</text>)}
     </svg>
   );
 }
@@ -181,9 +187,10 @@ export default function SpatialLab() {
   const hrtfHint = hrtfOk ? undefined : `Steam Audio SDK not loaded${hrtf?.error ? `: ${hrtf.error}` : ""}`;
 
   return (
-    <div className="grid h-full grid-cols-[1fr_372px] gap-4 p-5">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)_360px] gap-2.5 p-3">
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
       <Panel
-        fig="Fig. 05" title="Listening field" bodyClass="relative p-0"
+        fig="Fig. 05" title="Listening field" className="min-h-0 flex-1" bodyClass="relative p-0"
         aside={<><span className="chip">{kind === "virtualSurround" ? `virtual ${vlayout}` : kind === "objects" ? `objects · ${objTarget}` : layout} out</span><span className="label hidden xl:inline">drag to rotate · scroll to zoom</span></>}
       >
         <Suspense fallback={<div className="label grid h-full place-items-center">Loading scene…</div>}>
@@ -191,9 +198,11 @@ export default function SpatialLab() {
         </Suspense>
         <p className="label pointer-events-none absolute bottom-3 left-4 m-0">Live levels · click a speaker</p>
       </Panel>
+      <SpatialReadouts />
+      </div>
 
-      <div className="flex min-h-0 flex-col gap-4 overflow-x-hidden overflow-y-auto">
-        <Panel fig="Fig. 06" title="Mode" className="shrink-0" bodyClass="flex flex-col gap-4 p-4">
+      <div className="flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto">
+        <Panel fig="Fig. 06" title="Mode" className="shrink-0" bodyClass="flex flex-col gap-3.5 p-3.5">
           <div className="flex flex-col gap-2">
             <span className="label">Speakers &amp; stereo</span>
             <Segmented
@@ -230,16 +239,16 @@ export default function SpatialLab() {
         </Panel>
 
         {kind !== "objects" && (
-          <Panel fig="Fig. 09" title="Speaker array" className="shrink-0" bodyClass="p-4">
+          <Panel fig="Fig. 09" title="Speaker array" className="shrink-0" bodyClass="p-3.5">
             <LayoutEditor />
           </Panel>
         )}
 
-        <Panel fig="Fig. 07" title={kind === "objects" ? "Sources" : "Parameters"} className="shrink-0" bodyClass="p-4">
+        <Panel fig="Fig. 07" title={kind === "objects" ? "Sources" : "Parameters"} className="shrink-0" bodyClass="p-3.5">
           <ModeControls />
         </Panel>
 
-        <Panel fig="Fig. 08" title="Presets" className="shrink-0" bodyClass="p-4">
+        <Panel fig="Fig. 08" title="Presets" className="shrink-0" bodyClass="p-3.5">
           <Presets />
         </Panel>
       </div>

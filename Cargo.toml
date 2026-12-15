@@ -15,6 +15,7 @@ members = [
   "crates/audio-graph",
   "crates/audio-engine",
   "crates/audio-output-wasapi",
+  "crates/audio-hwtest",
   "crates/plugin-host",
   "crates/ambisonics",
   "crates/spatial-engine",
@@ -58,6 +59,7 @@ audioadapter-buffers = "5.2.0"
 rtrb = "0.4.1"
 flacenc = { version = "0.5.1", default-features = false }
 audio-output-wasapi = { path = "crates/audio-output-wasapi" }
+audio-hwtest = { path = "crates/audio-hwtest" }
 plugin-host = { path = "crates/plugin-host" }
 ambisonics = { path = "crates/ambisonics" }
 spatial-engine = { path = "crates/spatial-engine" }

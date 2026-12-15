@@ -119,6 +119,8 @@ export interface FormatProbe {
   sampleRate: number;
   support: "yes" | "no" | "closest";
   closest: string | null;
+  /** Accepted directly by the hardware in exclusive mode. */
+  exclusive: boolean;
 }
 
 export interface Probe {
@@ -299,4 +301,35 @@ export interface OutputSwitched {
   /** The endpoint now in use; null means the Windows default. */
   deviceId: string | null;
   name: string;
+}
+
+// ---- hardware measurements (audio-hwtest)
+
+export interface MeasurePath {
+  outputDevice: string;
+  outputFormat: string;
+  bufferFrames: number;
+  periodMs: number;
+  exclusive: boolean;
+  captureKind: "loopback" | "input";
+  captureFormat: string;
+}
+export interface LatencyReport { kind: "latency"; path: MeasurePath; impulses: number; minMs: number; medianMs: number; maxMs: number; clockLatencyMs: number | null; discontinuities: number }
+export interface PolarityRow { output: string; heardOn: string | null; polarity: "normal" | "inverted" | "silent"; level: number; ok: boolean }
+export interface PolarityReport { kind: "polarity"; path: MeasurePath; rows: PolarityRow[]; pass: boolean }
+export interface SweepReport {
+  kind: "sweep"; path: MeasurePath; channel: string; bands: { centreHz: number; db: number }[];
+  usableLoHz: number | null; usableHiHz: number | null; irPeak: number; irPeakOffset: number; sampleRate: number; ir: number[];
+}
+export interface ProgramRow { channel: string; correlation: number; polarity: "normal" | "inverted" | "silent"; levelDb: number; verdict: "intact" | "processed" | "failed"; ok: boolean }
+export interface ProgramReport { kind: "program"; path: MeasurePath; file: string; seconds: number; rows: ProgramRow[]; latencyMs: number | null; discontinuities: number; pass: boolean }
+export interface ExclusiveReport {
+  kind: "exclusive"; device: string; format: string; endpointKind: string; bufferFrames: number; periodMs: number;
+  playedFrames: number | null; writtenFrames: number | null; clockLatencyMs: number | null; renderedFrames: number; expectedFrames: number; underruns: number; pass: boolean;
+}
+export type MeasureReport = LatencyReport | PolarityReport | SweepReport | ProgramReport | ExclusiveReport;
+export type MeasureKind = MeasureReport["kind"];
+
+export interface ResumeStatus {
+  running: boolean; elapsedSecs: number; resumes: number; recoveries: number; slowestMs: number; events: string[]; error: string | null;
 }

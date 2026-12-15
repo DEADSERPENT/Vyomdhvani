@@ -138,7 +138,7 @@ describe("devices and channel test", () => {
     expect(store.get().devices.length).toBeGreaterThan(0);
     await actions.probeDevice(null);
     expect(store.get().probe?.mixRate).toBe(48000);
-    expect(store.get().probe?.formats.length).toBe(6);
+    expect(store.get().probe?.formats.length).toBe(16);
   });
 
   it("channel test reports each channel then stops", async () => {

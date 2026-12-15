@@ -213,8 +213,8 @@ export default function Export() {
   const estMb = track?.durationSecs && inputs.length === 1 ? estimateMb(format, rate === "src" ? track.sampleRate : Number(rate), outLayout, track.durationSecs) : null;
 
   return (
-    <div className="grid h-full grid-cols-[1fr_1fr] gap-4 p-5">
-      <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto">
+    <div className="grid h-full grid-cols-[1fr_1fr] gap-2.5 p-3">
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto">
         <Queue />
 
         <Panel fig="Fig. 15" title="Processing graph" className="shrink-0" bodyClass="p-4">

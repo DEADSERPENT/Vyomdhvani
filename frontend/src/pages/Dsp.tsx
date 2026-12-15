@@ -91,11 +91,11 @@ export default function Dsp() {
   const filtersOn = fx.filters.hpEnabled || fx.filters.lpEnabled;
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-5">
+    <div className="flex h-full flex-col gap-2.5 overflow-y-auto p-3">
       <Chain />
       <Venues />
 
-      <div className="grid shrink-0 grid-cols-3 gap-4">
+      <div className="grid shrink-0 grid-cols-3 gap-2.5">
         <Block fig="Fig. 11" title="Compressor" on={fx.comp.enabled} onToggle={(v) => set("comp", { enabled: v })} note="Feed-forward. No added latency.">
           <TransferPlot
             ariaLabel="Compressor transfer curve: output level against input level"

@@ -79,7 +79,15 @@ Last updated 2026-12-14 (effects rack, venues, SOFA HRTF, signal-path status, le
 | Stale or unavailable output: plain message, fall back to the Windows default, three-step recovery | Tested | Unit and store tests; a made-up endpoint ID returns a message with no raw ID. Not yet confirmed with a real Bluetooth disconnect |
 | Device change handling: follow default, auto-switch, fall back | Tested | Policy logic unit-tested; not yet confirmed with real Bluetooth connect/disconnect |
 | Low-latency shared mode (IAudioClient3) | Software only | Driver here reports no period range |
-| Loopback capture, latency measurement, impulse response, polarity check | Not started | |
+| Devices page, Fig. 14 Hardware measurements | Tested in the installed app | Latency, polarity and routing, sweep with IR plot, your own loaded track, exclusive mode, and a sleep/resume watch. Run against the Realtek endpoint with a real m4a. Measurements refuse to run while music plays. Exclusive mode hands the output back to the engine afterwards |
+| IAudioClock (played position, output latency) | Tested | `StreamHandle::clock()`; shown on the Devices page and in `audio-lab measure` |
+| Loopback and input capture with per-packet QPC stamps | Tested | `audio-lab measure ...`; Realtek stereo, loopback |
+| Latency measurement (write to capture) | Tested | Loopback = engine path only; a true round trip needs `--input` and a cable (not yet run) |
+| Polarity and routing check per channel | Tested | Realtek stereo passes; inverted-polarity detection unit-tested |
+| Frequency sweep and impulse-response capture | Tested | Farina deconvolution, unit-tested against known delay and gain; writes the IR as WAV |
+| Exclusive mode | Tested | Realtek: 24/16-bit at the default 10 ms period sustains real time. The 3.3 ms minimum period does NOT sustain on this device (about a quarter of real time), so it is opt-in via low-latency |
+| 7.1 wide (`0xFF`) channel mask | Tested | Mask and channel order unit-tested; probed on every endpoint. The Realtek endpoint is stereo and offers stereo as the closest format. Not played on a real 7.1 device |
+| Sleep/resume recovery | Built, NOT tested through a real sleep | Devices page watch and `audio-lab measure resume`. The UI says plainly when no sleep happened, so it cannot report a pass it did not earn |
 | Test report export | Partial | `audio-lab analyze --report` writes JSON |
 
 ## Platform

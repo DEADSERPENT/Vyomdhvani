@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
-  Analysis, Band, ChannelTestEvent, DiagnosticsReport, Scope, Device, DevicesChanged, ExportFormat, ExportProgress, HrtfStatus, Mode, OutputSwitched, Params, PresetFile, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Spectrum, Status, SystemVolume, Track, Venue,
+  Analysis, Band, ChannelTestEvent, MeasureKind, MeasureReport, ResumeStatus, DiagnosticsReport, Scope, Device, DevicesChanged, ExportFormat, ExportProgress, HrtfStatus, Mode, OutputSwitched, Params, PresetFile, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Spectrum, Status, SystemVolume, Track, Venue,
 } from "./types";
 import type { LibraryItem, LibraryScan } from "../lib/library";
 import type { AbMatch, SessionLoad, StemImport, StemSet } from "../lib/session";
@@ -32,6 +32,11 @@ export const bridge = {
   listDevices: () => call<Device[]>("list_devices"),
   probeDevice: (selector: string | null) => call<Probe>("probe_device", { selector }),
   setDevice: (selector: string | null) => call<void>("set_device", { selector }),
+  hwMeasure: (kind: MeasureKind, opts: { device?: string | null; exclusive?: boolean; channel?: number; file?: string | null } = {}) =>
+    call<MeasureReport>("hw_measure", { kind, device: opts.device ?? null, input: null, exclusive: opts.exclusive ?? false, channel: opts.channel ?? null, file: opts.file ?? null }),
+  hwResumeStart: (device: string | null) => call<ResumeStatus>("hw_resume_start", { device }),
+  hwResumeStatus: () => call<ResumeStatus>("hw_resume_status"),
+  hwResumeStop: () => call<ResumeStatus>("hw_resume_stop"),
   hrtfStatus: () => call<HrtfStatus>("hrtf_status"),
   hrtfCurrent: () => call<Sofa | null>("hrtf_current"),
   hrtfLibrary: () => call<HrtfLibraryEntry[]>("hrtf_library"),

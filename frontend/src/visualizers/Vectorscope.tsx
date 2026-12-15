@@ -41,7 +41,8 @@ export function Vectorscope({ active }: { active: boolean }) {
 
   const ref = useCanvas(
     (ctx, w, h) => {
-      const cx = w / 2, cy = h / 2, rad = Math.min(w, h) / 2 - 22;
+      const cx = w / 2, cy = h / 2, rad = Math.max(1, Math.min(w, h) / 2 - 22);
+      if (w < 8 || h < 8) return;
       ctx.font = "10px 'Martian Mono Variable', monospace";
       ctx.textBaseline = "middle";
       ctx.strokeStyle = C.rule;

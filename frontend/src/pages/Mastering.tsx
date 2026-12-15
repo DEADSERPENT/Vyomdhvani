@@ -84,8 +84,8 @@ export default function Mastering() {
   const verdict = overall(list);
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-4 p-5">
-      <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto overflow-x-hidden">
+    <div className="grid h-full grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-2.5 p-3">
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-y-auto overflow-x-hidden">
         {!track ? (
           <Panel title="Programme"><Empty>Load a track to measure it.</Empty></Panel>
         ) : analysing || !analysis ? (
@@ -136,7 +136,7 @@ export default function Mastering() {
         )}
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-col gap-4">
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
         <Panel title="Vectorscope" className="h-[360px] shrink-0" bodyClass="min-h-0 p-3" aside={<span className="label">{playing ? "live · output" : "plays while the engine runs"}</span>}>
           <Vectorscope active={playing} />
         </Panel>

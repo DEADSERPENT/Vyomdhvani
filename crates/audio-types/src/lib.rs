@@ -13,6 +13,8 @@ pub enum SpeakerPosition {
     BackRight,
     SideLeft,
     SideRight,
+    FrontLeftOfCenter,
+    FrontRightOfCenter,
 }
 
 impl SpeakerPosition {
@@ -27,6 +29,8 @@ impl SpeakerPosition {
             Self::BackRight => 0x20,
             Self::SideLeft => 0x200,
             Self::SideRight => 0x400,
+            Self::FrontLeftOfCenter => 0x40,
+            Self::FrontRightOfCenter => 0x80,
         }
     }
 
@@ -40,6 +44,8 @@ impl SpeakerPosition {
             Self::BackRight => "BR",
             Self::SideLeft => "SL",
             Self::SideRight => "SR",
+            Self::FrontLeftOfCenter => "FLC",
+            Self::FrontRightOfCenter => "FRC",
         }
     }
 }
@@ -56,6 +62,8 @@ pub enum ChannelLayout {
     Surround51Side,
     /// Windows 7.1 home theatre `0x63F`: FL FR FC LFE BL BR SL SR.
     Surround71,
+    /// Windows 7.1 wide `0xFF`: FL FR FC LFE BL BR FLC FRC.
+    Surround71Wide,
 }
 
 impl ChannelLayout {
@@ -68,6 +76,9 @@ impl ChannelLayout {
             Self::Surround51Side => &[FrontLeft, FrontRight, FrontCenter, Lfe, SideLeft, SideRight],
             Self::Surround71 => &[
                 FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight, SideLeft, SideRight,
+            ],
+            Self::Surround71Wide => &[
+                FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight, FrontLeftOfCenter, FrontRightOfCenter,
             ],
         }
     }
@@ -100,6 +111,7 @@ impl fmt::Display for ChannelLayout {
             Self::Surround51 => "5.1",
             Self::Surround51Side => "5.1 (side)",
             Self::Surround71 => "7.1",
+            Self::Surround71Wide => "7.1 (wide)",
         };
         f.write_str(s)
     }
@@ -167,6 +179,7 @@ mod tests {
         assert_eq!(ChannelLayout::Surround51.win_channel_mask(), 0x3F);
         assert_eq!(ChannelLayout::Surround51Side.win_channel_mask(), 0x60F);
         assert_eq!(ChannelLayout::Surround71.win_channel_mask(), 0x63F);
+        assert_eq!(ChannelLayout::Surround71Wide.win_channel_mask(), 0xFF);
     }
 
     #[test]

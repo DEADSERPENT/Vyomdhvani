@@ -3,15 +3,17 @@
 
 #![cfg(windows)]
 
+mod capture;
 mod device;
 mod stream;
 mod volume;
 mod watch;
 
 pub use device::{list_devices, probe_device, DeviceInfo, EnginePeriods, FormatProbe, ProbeReport, Support};
+pub use capture::{open_capture, qpc_now_100ns, CaptureData, CaptureHandle, CaptureSource};
 pub use volume::{open_volume, VolumeController, VolumeState};
 pub use watch::{watch_devices, DeviceEvent, DeviceWatcher};
-pub use stream::{open_stream, RenderCallback, StreamHandle, StreamInfo, StreamOptions};
+pub use stream::{open_stream, ClockReading, RenderCallback, StreamHandle, StreamInfo, StreamOptions};
 
 use audio_types::ChannelLayout;
 use std::fmt;
@@ -97,7 +99,7 @@ impl FormatInfo {
     }
 
     pub fn layout(&self) -> Option<ChannelLayout> {
-        [ChannelLayout::Mono, ChannelLayout::Stereo, ChannelLayout::Surround51, ChannelLayout::Surround51Side, ChannelLayout::Surround71]
+        [ChannelLayout::Mono, ChannelLayout::Stereo, ChannelLayout::Surround51, ChannelLayout::Surround51Side, ChannelLayout::Surround71, ChannelLayout::Surround71Wide]
             .into_iter()
             .find(|l| l.channel_count() == self.channels as usize && (self.channel_mask == 0 || l.win_channel_mask() == self.channel_mask))
     }
