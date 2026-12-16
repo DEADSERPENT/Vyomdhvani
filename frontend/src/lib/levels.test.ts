@@ -4,7 +4,7 @@ import { DEFAULT_PARAMS } from "./store";
 import type { Status } from "../services/types";
 
 const status = (o: Partial<Status>): Status =>
-  ({ state: "playing", peaksDb: [-6, -8], inputPeakDb: -9, gainReductionDb: 0, clippedSamples: 0, ...o }) as Status;
+  ({ state: "playing", peaksDb: [-6, -8], inputPeakDb: -9, gainReductionDb: 0, compressorReductionDb: 0, rmsDb: [-15, -17], clippedSamples: 0, ...o }) as Status;
 
 describe("describeLevels", () => {
   it("reports input, output and headroom to the limiter ceiling", () => {

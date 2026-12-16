@@ -25,7 +25,7 @@ what Vyomdhvani does today. This drives the build order; it is not a feature pro
 | Beds and objects, 3D panner, automation | Single stereo source; orbit effect only | Per-source position and paths (Stage 2) |
 | Binaural monitoring | HRTF orbit, virtual 5.1/7.1, custom SOFA HRTFs (tested on real sets) | Head-tracking provider |
 | Loudness and true-peak metering | Integrated, range, momentary, short-term, true peak (verified against ffmpeg); live peak, headroom, clip count | Live loudness meter, spectrum, vectorscope |
-| Session recall, undo and redo | Settings and presets only | Versioned session file, undo history |
+| Session recall, undo and redo | Versioned session file; undo and redo of parameter edits (Ctrl+Z, Ctrl+Y) | Undo history saved with the session |
 | Reorderable processing chain, per-effect bypass | Fixed order | Reorderable chain (this milestone) |
 | Plugin hosting | None | After the native chain is stable |
 | Low-latency driver (ASIO) | WASAPI shared mode, IAudioClient3 where the driver allows | Evaluate exclusive mode / ASIO |

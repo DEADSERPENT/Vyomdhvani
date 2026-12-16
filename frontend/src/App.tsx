@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, FolderOpen, Info, X } from "lucide-react";
+import { AlertTriangle, FolderOpen, Info, Redo2, Undo2, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { isTauri } from "./services/audioBridge";
 import { Transport } from "./components/Transport";
@@ -123,6 +123,17 @@ function SignalStrip() {
   );
 }
 
+function UndoRedo() {
+  const undo = useStore((s) => s.undoDepth);
+  const redo = useStore((s) => s.redoDepth);
+  return (
+    <div className="flex shrink-0 items-center" role="group" aria-label="Edit history">
+      <button type="button" className="btn btn-ghost h-[34px] w-[34px] p-0" disabled={!undo} onClick={() => actions.undo()} aria-label="Undo" title={undo ? `Undo (Ctrl+Z), ${undo} step${undo === 1 ? "" : "s"}` : "Nothing to undo"}><Undo2 size={14} /></button>
+      <button type="button" className="btn btn-ghost h-[34px] w-[34px] p-0" disabled={!redo} onClick={() => actions.redo()} aria-label="Redo" title={redo ? `Redo (Ctrl+Y), ${redo} step${redo === 1 ? "" : "s"}` : "Nothing to redo"}><Redo2 size={14} /></button>
+    </div>
+  );
+}
+
 function Header() {
   const track = useStore((s) => s.track);
   const page = useStore((s) => s.page);
@@ -148,6 +159,7 @@ function Header() {
       </div>
       <div className="flex min-w-0 shrink items-center gap-5 max-[1279px]:gap-3">
         <SignalStrip />
+        <UndoRedo />
         <button type="button" className="btn btn-signal shrink-0" onClick={() => void actions.openTrack()}><FolderOpen size={13} /> Open</button>
       </div>
     </header>
@@ -258,10 +270,12 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t?.closest?.("input, select, textarea") && e.key !== "Escape") return;
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const k = e.key.toLowerCase();
-        if (k === "s") { e.preventDefault(); void actions.saveSession(); }
-        else if (k === "o") { e.preventDefault(); void actions.openSession(); }
+        if (!e.shiftKey && k === "s") { e.preventDefault(); void actions.saveSession(); }
+        else if (!e.shiftKey && k === "o") { e.preventDefault(); void actions.openSession(); }
+        else if (k === "z" && !e.shiftKey) { e.preventDefault(); actions.undoAny(); }
+        else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); actions.redoAny(); }
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;

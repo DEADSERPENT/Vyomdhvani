@@ -5,7 +5,7 @@ pub mod fx;
 pub mod spectrum;
 
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub fn db_to_lin(db: f64) -> f64 {
@@ -488,6 +488,11 @@ impl Limiter {
 pub struct Meters {
     peaks: Vec<AtomicU32>,
     gain_reduction: AtomicU32,
+    /// Compressor gain reduction in dB (positive), maximum since the last read.
+    comp_reduction: AtomicU32,
+    /// Per-channel sum of squares (f64 bits) and frame count since the last read, for RMS.
+    sumsq: Vec<AtomicU64>,
+    rms_frames: AtomicU64,
     /// Peak of the source signal before any processing (max over channels, since last read).
     input_peak: AtomicU32,
     /// Output samples at or beyond full scale since the track was loaded (cumulative).
@@ -508,6 +513,9 @@ impl Meters {
         Arc::new(Self {
             peaks: (0..channels).map(|_| AtomicU32::new(0)).collect(),
             gain_reduction: AtomicU32::new(0),
+            comp_reduction: AtomicU32::new(0),
+            sumsq: (0..channels).map(|_| AtomicU64::new(0)).collect(),
+            rms_frames: AtomicU64::new(0),
             input_peak: AtomicU32::new(0),
             clipped: AtomicU32::new(0),
             phase: AtomicU32::new(f32::NAN.to_bits()),
@@ -548,10 +556,12 @@ impl Meters {
     pub fn update(&self, interleaved: &[f32], gain_reduction_db: f64) {
         let ch = self.peaks.len();
         let mut local = [0.0f32; 16];
+        let mut energy = [0.0f64; 16];
         let mut clipped = 0u32;
         for frame in interleaved.chunks_exact(ch) {
             for (c, s) in frame.iter().enumerate().take(16) {
                 local[c] = local[c].max(s.abs());
+                energy[c] += (*s as f64) * (*s as f64);
                 clipped += (s.abs() >= 1.0) as u32;
             }
         }
@@ -562,6 +572,35 @@ impl Meters {
             self.peaks[c].fetch_max(local[c].to_bits(), Ordering::Relaxed);
         }
         self.gain_reduction.fetch_max((gain_reduction_db as f32).max(0.0).to_bits(), Ordering::Relaxed);
+        // Sums are accumulated with a compare-and-swap so a UI read between the load and the store cannot be lost or doubled.
+        for c in 0..ch.min(16) {
+            let cell = &self.sumsq[c];
+            let mut cur = cell.load(Ordering::Relaxed);
+            loop {
+                let next = (f64::from_bits(cur) + energy[c]).to_bits();
+                match cell.compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => break,
+                    Err(seen) => cur = seen,
+                }
+            }
+        }
+        self.rms_frames.fetch_add((interleaved.len() / ch) as u64, Ordering::Relaxed);
+    }
+
+    /// Render thread: the compressor's current reduction (the value is 0 or negative, as the chain reports it).
+    pub fn update_compressor(&self, gain_reduction_db: f32) {
+        self.comp_reduction.fetch_max((-gain_reduction_db).max(0.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// Compressor reduction in dB (positive) since the last call, then resets.
+    pub fn take_compressor_reduction_db(&self) -> f32 {
+        f32::from_bits(self.comp_reduction.swap(0, Ordering::Relaxed))
+    }
+
+    /// RMS per channel since the last call (linear), then resets. Averaged over every frame rendered in that time.
+    pub fn take_rms(&self) -> Vec<f32> {
+        let frames = self.rms_frames.swap(0, Ordering::Relaxed).max(1) as f64;
+        self.sumsq.iter().map(|s| (f64::from_bits(s.swap(0, Ordering::Relaxed)) / frames).sqrt() as f32).collect()
     }
 
     /// Record the source level before processing.
@@ -826,6 +865,22 @@ mod tests {
         assert_eq!(m.take_peaks(), vec![0.7, 0.9]);
         assert_eq!(m.take_gain_reduction_db(), 2.5);
         assert_eq!(m.take_peaks(), vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn meters_report_rms_and_compressor_reduction() {
+        let m = Meters::new(2);
+        // a +/-0.5 square wave on the left and silence on the right
+        m.update(&[0.5, 0.0, -0.5, 0.0, 0.5, 0.0, -0.5, 0.0], 0.0);
+        let rms = m.take_rms();
+        assert!((rms[0] - 0.5).abs() < 1e-6, "left rms {}", rms[0]);
+        assert_eq!(rms[1], 0.0);
+        assert_eq!(m.take_rms(), vec![0.0, 0.0], "read resets");
+        m.update_compressor(-4.0);
+        m.update_compressor(-1.0);
+        m.update_compressor(0.0);
+        assert_eq!(m.take_compressor_reduction_db(), 4.0);
+        assert_eq!(m.take_compressor_reduction_db(), 0.0);
     }
 
     #[test]

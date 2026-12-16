@@ -18,6 +18,10 @@ export interface Status {
   /** Output samples at or beyond full scale since the track was loaded. */
   clippedSamples: number;
   gainReductionDb: number;
+  /** Compressor gain reduction in dB (positive), maximum since the last status. */
+  compressorReductionDb: number;
+  /** Output RMS per channel in dBFS. */
+  rmsDb: number[];
   error: string | null;
   latencyFrames: number;
   stream: string | null;

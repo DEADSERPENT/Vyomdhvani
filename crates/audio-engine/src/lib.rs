@@ -78,6 +78,10 @@ pub struct Status {
     /// Output samples at or beyond full scale since the track was loaded.
     pub clipped_samples: u32,
     pub gain_reduction_db: f32,
+    /// Compressor gain reduction in dB (positive), maximum since the last status read.
+    pub compressor_reduction_db: f32,
+    /// Output RMS per channel (linear) over the time since the last status read.
+    pub rms: Vec<f32>,
     pub error: Option<String>,
     pub latency_frames: usize,
     pub stream: Option<String>,
@@ -534,6 +538,8 @@ impl Engine {
             input_peak: p.meters.take_input_peak(),
             clipped_samples: p.meters.clipped_samples(),
             gain_reduction_db: p.meters.take_gain_reduction_db(),
+            compressor_reduction_db: p.meters.take_compressor_reduction_db(),
+            rms: p.meters.take_rms(),
             error: err,
             latency_frames: p.latency_frames,
             stream: stream_desc,

@@ -183,6 +183,17 @@ select.field { cursor: pointer; }
 
 }
 
+
+/* ---------- audio controls (src/controls) ---------- */
+.knob-face:focus-visible, .fader-face:focus-visible { outline: 1px solid var(--color-signal); outline-offset: 3px; }
+.knob-face:hover .knob-cap { stroke: var(--color-bone-dim); }
+.knob-face[data-dragging] .knob-cap { stroke: var(--color-signal); }
+.knob-arc { transition: stroke var(--ctl-quick-ms, 120ms) var(--ctl-easing, var(--ease-out)); }
+.knob-face[aria-disabled="true"], .fader-face[aria-disabled="true"] { cursor: not-allowed; }
+.fader-face:hover .fader-cap rect { stroke: var(--color-bone-dim); }
+.numeric-field[data-editing] input { border-color: var(--color-signal); background: var(--color-panel-2); }
+.bypass-switch:focus-visible { outline: 1px solid var(--color-signal); outline-offset: 2px; }
+
 /* ---------- scrollbars ---------- */
 * { scrollbar-width: thin; scrollbar-color: var(--color-rule-strong) transparent; }
 

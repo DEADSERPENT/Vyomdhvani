@@ -13,7 +13,7 @@ import puppeteer from "puppeteer-core";
 const BASE = process.env.BASE ?? "http://127.0.0.1:1421";
 const CHROME = process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const OUT = path.resolve(process.argv[2] ?? "screens-out");
-const DATE = process.env.CAPTURE_DATE ?? "15 December 2026";
+const DATE = process.env.CAPTURE_DATE ?? "16 December 2026";
 const W = 1440, H = 900, BAND = 84;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FONT = path.resolve(here, "../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2");
@@ -118,31 +118,50 @@ await clickText("button", "third-party notices"); await wait(1000);
 await snap("18");
 await page.keyboard.press("Escape"); await wait(400);
 
+// 19 DSP: the compressor with its live gain-reduction meter and the knob groups
+await nav("05"); await wait(900);
+await page.evaluate(() => { const b = document.querySelector('button[aria-label="Compressor bypassed"]'); b?.click(); });
+await wait(900);
+await page.evaluate(() => { [...document.querySelectorAll("h2")].find((x) => x.textContent.trim().toLowerCase() === "compressor")?.scrollIntoView({ block: "start" }); });
+await wait(1200); await snap("19");
+// 20 Equaliser: band selector and the output stage with fader, peak meter and limiter reduction
+await nav("04"); await wait(1000);
+await page.evaluate(() => { for (const el of document.querySelectorAll("div")) if (el.scrollHeight > el.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(el).overflowY)) el.scrollTop = el.scrollHeight; });
+await wait(1000); await snap("20");
+// 21 Spatial lab: the knob set for the orbit
+await nav("03"); await wait(900);
+await clickText("[role=radio]", "HRTF orbit"); await wait(2200);
+await snap("21");
+await clickText("[role=radio]", "^original$"); await wait(400);
+
 // splash and setup screens are captured from the real applications into screenshort/
 const STATIC = [
-  ["19", "Workstation splash", "Shown while the engine starts: a polar spectrum, the studio mark, and the real start-up stage with its progress.", path.resolve(here, "../../screenshort/splash/workstation-splash.png")],
-  ["20", "Setup splash", "Vyomdhvani Setup opens on the same splash language, with the sunset acoustic landscape.", path.resolve(here, "../../screenshort/splash/setup-splash.png")],
-  ["21", "Setup", "Install, customise, update, repair, verify and uninstall from one window, per user, with no administrator rights.", path.resolve(here, "../../screenshort/setup-welcome.png")],
+  ["22", "Workstation splash", "Shown while the engine starts: a polar spectrum, the studio mark, and the real start-up stage with its progress.", path.resolve(here, "../../screenshort/splash/workstation-splash.png")],
+  ["23", "Setup splash", "Vyomdhvani Setup opens on the same splash language, with the sunset acoustic landscape.", path.resolve(here, "../../screenshort/splash/setup-splash.png")],
+  ["24", "Setup", "Install, customise, update, repair, verify and uninstall from one window, per user, with no administrator rights.", path.resolve(here, "../../screenshort/setup-welcome.png")],
 ];
 
 const PAGES = {
   "01": ["Bench", "Idle: the first screen, before any track is loaded."],
-  "02": ["Bench", "A track playing: the programme waveform, a clickable signal path, output meters with A/B original comparison at matched loudness, and source measurements."],
+  "02": ["Bench", "A track playing: the programme waveform, a clickable signal path, output peak meters with clip lamps and compressor and limiter gain reduction, A/B original comparison at matched loudness, and source measurements."],
   "03": ["Spatial lab", "The listening field in 5.1 speaker upmix: shaded speakers, level-driven waves, a dB reading per speaker, and the output bus with a live peak per channel."],
   "04": ["Spatial lab", "Listener close-up: head and neck drawn from a 3D scan; the ears light with the real left and right level."],
   "05": ["Spatial lab", "Speaker array editor: two-line speaker badges, and an inspector split into position and routing with delay alignment."],
   "06": ["Spatial lab", "HRTF orbit for headphones: the position readout shows the engine's real azimuth and elevation, the orbit period and the wet mix, beside the output bus."],
   "07": ["Equaliser", "Seven-band parametric EQ with the engine-measured live spectrum (source outline, output fill), per-band solo and bypass, and auto-gain."],
-  "08": ["DSP", "Effects rack: reorderable signal chain with bypass, compact venues, and transfer curves for compressor, filters and saturation."],
+  "08": ["DSP", "Effects rack: reorderable signal chain with hardware-style bypass switches, venues, and transfer curves for compressor, filters and saturation."],
   "09": ["Devices", "Render endpoints, capability probe and the channel test: click a speaker, hear its tone, confirm what you heard."],
   "10": ["Export", "Export: stems (one mono WAV per output channel plus a manifest) and session files, below the format and summary panels."],
   "11": ["Guide", "Long-form explanations, kept out of the working screens."],
   "12": ["About", "Product name, developer, version and copyright, with links to system information and licences."],
   "13": ["Library", "Media pool: folder scan with a summary strip, search and sort, per-file play, queue and remove, the loaded-track inspector and the play queue."],
-  "14": ["Mastering lab", "Loudness against a delivery target, loudness history, mastering checks, live vectorscope with correlation and balance, and a scrolling spectrogram."],
+  "14": ["Mastering lab", "Loudness against a delivery target, loudness history and mastering checks, with a VU meter, peak meter, spectrum analyser (hover, zoom, averaging, peak hold, freeze), vectorscope and spectrogram."],
   "15": ["Settings", "Motion preference, saved data and a redacted diagnostics report that stays on the machine."],
   "16": ["Bench: graph", "The engine's graph as it runs: each stage with channels and latency, a live peak per stage, and signal flowing down the line. Click a stage for its peak hold and a way into its editor."],
   "17": ["Settings: engine", "Real-time health from the diagnostics worker: block timing, late blocks, underruns and graph changes, with the threads the engine runs."],
+  "19": ["DSP: dynamics", "The compressor with its measured gain-reduction meter, a transfer curve, and rotary controls with calibrated scales: logarithmic for time, bipolar for trims, wet/dry for every blend."],
+  "20": ["Equaliser: output", "Band selector with filter glyphs and bypass lamps, and the output stage: console fader, stereo peak meter with clip lamp, and limiter gain reduction."],
+  "21": ["Spatial lab: controls", "The same rotary, wet/dry and bypass controls drive the spatial modes; every value takes typed entry, fine adjustment and double-click reset."],
   "18": ["Settings: notices", "Third-party software and data licences, with the full licence text for each."],
 };
 
@@ -172,7 +191,7 @@ const render = async (name, html, height) => {
 };
 
 await render("00", `<div class="cover"><h1>Vyomdhvani</h1><div class="a">Spatial audio workstation &nbsp;·&nbsp; Version 0.1.0</div><div class="b">Interface screens</div>
-<p class="c">Captured ${DATE} from the interface running in a browser with a simulated audio engine, so levels, meters and device names are demonstration data. The real application uses the Rust engine.</p><div class="d">Deadserpent Studios</div></div>`, 709);
+<p class="c">Interface screens, captured ${DATE}.</p><div class="d">Deadserpent Studios</div></div>`, 709);
 for (const id of shots) {
   const [title, sub] = PAGES[id];
   const b64 = fs.readFileSync(path.join(OUT, "shots", `${id}.jpg`)).toString("base64");

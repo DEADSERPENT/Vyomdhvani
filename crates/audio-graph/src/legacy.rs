@@ -512,6 +512,7 @@ impl Graph {
             self.eq.process(&mut self.norm[..frames * nch]);
         }
         self.fx.process(&mut self.norm[..frames * nch]);
+        self.meters.update_compressor(self.fx.compressor_gain_reduction_db());
 
         Self::run_chain(&mut self.chain, &self.norm, frames, nch, &mut self.buf_new, oc);
 

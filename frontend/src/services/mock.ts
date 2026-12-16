@@ -51,6 +51,9 @@ function ensureTicker() {
       const wob = Math.sin(sim.t * (3 + i * 0.7)) * 4 + Math.sin(sim.t * 11 + i) * 2 + Math.random() * 2;
       return Math.min(-0.2, base + wob);
     });
+    const compOn = !!sim.params?.fx?.comp?.enabled;
+    const compGr = playing && compOn ? Math.max(0, 2 + Math.sin(sim.t * 1.7) * 3 + Math.random() * 0.6) : 0;
+    const rmsDb = peaksDb.map((p) => (p <= -100 ? -120 : p - 9 - Math.random()));
     const gr = playing && Math.sin(sim.t * 0.8) > 0.9 ? 1.4 + Math.random() : 0;
     const status: Status = {
       state: sim.state,
@@ -64,6 +67,8 @@ function ensureTicker() {
       inputPeakDb: playing ? Math.min(-0.5, -7 + Math.sin(sim.t * 2.3) * 3) : -120,
       clippedSamples: 0,
       gainReductionDb: gr,
+      compressorReductionDb: compGr,
+      rmsDb,
       error: null,
       latencyFrames: sim.params?.limiterEnabled === false ? 0 : 72,
       stream: `Speakers (Realtek(R) Audio) | 48000 Hz, ${n} ch, 32-bit float`,

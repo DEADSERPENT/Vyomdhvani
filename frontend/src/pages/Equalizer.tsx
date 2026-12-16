@@ -1,35 +1,16 @@
 import { LevelReadout } from "../components/LevelReadout";
 import { Headphones, Power, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { HelpLink, Panel, Slider, Switch } from "../components/ui";
+import { HelpLink, Panel } from "../components/ui";
+import { BypassSwitch, EqBandSelector, GainReductionMeter, NumericField, param, ParamFader, ParamKnob, PeakMeter } from "../controls";
 import { EQ_PRESETS, matchingPreset } from "../lib/eqPresets";
-import { clamp, fmtHz } from "../lib/format";
-import { actions, useStore } from "../lib/store";
+import { fmtHz } from "../lib/format";
+import { actions, DEFAULT_BANDS, useStore } from "../lib/store";
 import { bridge } from "../services/audioBridge";
 import type { BandKind } from "../services/types";
 import { EqCurve } from "../visualizers/EqCurve";
 
 const KIND_LABEL: Record<BandKind, string> = { peaking: "Bell", lowShelf: "Low shelf", highShelf: "High shelf" };
-
-/** Number field that accepts free typing and commits a clamped value on blur / Enter. */
-function Num({ value, min, max, step, onCommit, label }: { value: number; min: number; max: number; step: number; onCommit: (v: number) => void; label: string }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    if (draft !== null) {
-      const v = parseFloat(draft);
-      if (Number.isFinite(v)) onCommit(clamp(v, min, max));
-    }
-    setDraft(null);
-  };
-  return (
-    <input
-      className="field num text-right" aria-label={label} inputMode="decimal" step={step}
-      value={draft ?? String(Number(value.toFixed(step < 0.1 ? 2 : 1)))}
-      onChange={(e) => setDraft(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setDraft(null); }}
-    />
-  );
-}
 
 /** Keeps loudness constant while the EQ changes: the output is lowered by the pink-noise loudness the EQ adds. */
 function AutoGain() {
@@ -72,6 +53,14 @@ export default function Equalizer() {
         </>}
       >
         <EqCurve selected={selected} onSelect={setSelected} />
+      </Panel>
+
+      <Panel title="Band" className="shrink-0" bodyClass="flex flex-wrap items-center gap-3 p-3" aside={<span className="label hidden xl:inline">select · lamp bypasses · double-click resets</span>}>
+        <EqBandSelector
+          bands={params.eq} selected={selected} onSelect={setSelected}
+          onToggle={(i, en) => actions.patchBand(i, { enabled: en })}
+          onReset={(i) => actions.patchBand(i, { ...DEFAULT_BANDS[i], enabled: true })}
+        />
       </Panel>
 
       <Panel fig="Fig. 10" title="Presets" className="shrink-0" bodyClass="flex flex-wrap items-center gap-2 p-3" aside={<span className="label hidden xl:inline">starting points · boosts add level, match loudness before comparing</span>}>
@@ -119,20 +108,29 @@ export default function Equalizer() {
                       {(Object.keys(KIND_LABEL) as BandKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                     </select>
                   </td>
-                  <td><Num label={`Band ${i + 1} frequency`} value={b.freq} min={20} max={20000} step={1} onCommit={(v) => actions.patchBand(i, { freq: v })} /></td>
-                  <td><Num label={`Band ${i + 1} gain`} value={b.gainDb} min={-18} max={18} step={0.1} onCommit={(v) => actions.patchBand(i, { gainDb: v })} /></td>
-                  <td><Num label={`Band ${i + 1} Q`} value={b.q} min={0.2} max={12} step={0.01} onCommit={(v) => actions.patchBand(i, { q: v })} /></td>
+                  <td><NumericField label={`Band ${i + 1} frequency`} value={b.freq} min={param("eq.freq").min} max={param("eq.freq").max} step={param("eq.freq").step} taper={param("eq.freq").taper} onCommit={(v) => actions.patchBand(i, { freq: v })} /></td>
+                  <td><NumericField label={`Band ${i + 1} gain`} value={b.gainDb} min={param("eq.gainDb").min} max={param("eq.gainDb").max} step={param("eq.gainDb").step} onCommit={(v) => actions.patchBand(i, { gainDb: v })} /></td>
+                  <td><NumericField label={`Band ${i + 1} Q`} value={b.q} min={param("eq.q").min} max={param("eq.q").max} step={param("eq.q").step} taper={param("eq.q").taper} onCommit={(v) => actions.patchBand(i, { q: v })} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </Panel>
 
-        <Panel fig="Fig. 10" title="Output stage" bodyClass="flex flex-col gap-3 p-4">
+        <Panel fig="Fig. 10" title="Output stage" bodyClass="flex flex-col gap-3 p-4" aside={<BypassSwitch stage="Limiter" label="Limiter" size="sm" active={params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterEnabled: v })} hint="1.5 ms lookahead. Off is a true bypass with no added latency." />}>
           <LevelReadout />
-          <Slider label="Output gain" value={params.gainDb} min={-24} max={24} step={0.1} defaultValue={0} format={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} dB`} onChange={(v) => actions.patchParams({ gainDb: v })} />
-          <Switch label="Limiter" on={params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterEnabled: v })} hint="1.5 ms lookahead. Off is a true bypass with no added latency." />
-          <Slider label="Ceiling" value={params.limiterCeilingDb} min={-12} max={0} step={0.1} defaultValue={-1} disabled={!params.limiterEnabled} format={(v) => `${v.toFixed(1)} dB`} onChange={(v) => actions.patchParams({ limiterCeilingDb: v })} />
+          <div className="flex items-start justify-between gap-3">
+            <ParamFader id="params.gainDb" value={params.gainDb} onChange={(v) => actions.patchParams({ gainDb: v })} />
+            <div className="flex flex-col items-center gap-1">
+              <span className="label-b !text-[10.5px] !tracking-[0.12em]">Output</span>
+              <PeakMeter className="h-[150px] w-[64px]" ariaLabel="Output peak meter in dBFS" />
+            </div>
+            <div className="flex flex-col items-center gap-1">
+              <span className="label-b !text-[10.5px] !tracking-[0.12em]">Limiter</span>
+              <GainReductionMeter orientation="vertical" rangeDb={12} className="h-[150px] w-[52px]" label="Limiter gain reduction" />
+            </div>
+            <ParamKnob id="params.limiterCeilingDb" value={params.limiterCeilingDb} disabled={!params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterCeilingDb: v })} />
+          </div>
           <p className="label m-0 leading-5">Band {selected + 1} · {fmtHz(params.eq[selected]?.freq ?? 0)} Hz · True-peak limiter <HelpLink topic="eq" /></p>
         </Panel>
       </div>

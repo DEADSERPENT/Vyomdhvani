@@ -77,7 +77,7 @@ impl Graph {
         let nodes = GraphNodes {
             start: StartNode { in_ch: in_channels, meters: meters.clone() },
             eq: EqNode { eq: ParametricEq::new(sample_rate, norm_channels) },
-            fx: crate::legacy::nodes::FxNode { fx: FxChain::new(sample_rate, norm_channels, max_frames) },
+            fx: crate::legacy::nodes::FxNode { fx: FxChain::new(sample_rate, norm_channels, max_frames), meters: meters.clone() },
             mode: ModeNode::new(chain, in_channels, target, max_frames, sample_rate, meters.clone(), phase_warning.clone()),
             finish: FinishNode { bass, gain: Smoothed::new(1.0, sample_rate, 0.02), limiter, oc: out_channels, meters: meters.clone() },
         };

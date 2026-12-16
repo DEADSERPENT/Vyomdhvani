@@ -10,7 +10,7 @@ import { effectiveOrder, FX_STAGES, stageEnabled } from "../lib/fxChain";
 import type { PageId } from "../lib/store";
 import { channelNames, fmtDb, fmtRate } from "../lib/format";
 import { actions, useStore } from "../lib/store";
-import { MeterBridge } from "../visualizers/MeterBridge";
+import { GainReductionMeter, PeakMeter } from "../controls";
 import { WaveformCanvas } from "../visualizers/WaveformCanvas";
 
 function Dot({ on }: { on: boolean }) {
@@ -184,7 +184,17 @@ export default function Bench() {
         <Panel fig="Fig. 02" title="Signal path" bodyClass="overflow-auto px-4 py-1"><SignalPathAndGraph /></Panel>
         <Panel fig="Fig. 03" title="Output meters" aside={<AbToggle />} bodyClass="flex flex-col gap-2 p-3">
           <LevelReadout />
-          <div className="min-h-0 flex-1"><MeterBridge names={names} /></div>
+          <div className="flex min-h-0 flex-1 items-stretch gap-3">
+            <PeakMeter channels={names.map((_, i) => i)} labels={names} className="h-full min-w-0 flex-1" ariaLabel="Output peak meters in dBFS" />
+            <div className="flex w-[44px] shrink-0 flex-col items-center gap-1">
+              <GainReductionMeter orientation="vertical" source="compressor" rangeDb={18} className="min-h-0 w-full flex-1" label="Compressor gain reduction" />
+              <span className="label !text-[9px]">Comp</span>
+            </div>
+            <div className="flex w-[44px] shrink-0 flex-col items-center gap-1">
+              <GainReductionMeter orientation="vertical" rangeDb={12} className="min-h-0 w-full flex-1" label="Limiter gain reduction" />
+              <span className="label !text-[9px]">Lim</span>
+            </div>
+          </div>
         </Panel>
         <Panel fig="Fig. 04" title="Source measurements" bodyClass="overflow-auto p-3"><Measurements /></Panel>
       </div>

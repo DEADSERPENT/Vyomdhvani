@@ -53,6 +53,7 @@ impl Processor for EqNode {
 
 pub(crate) struct FxNode {
     pub fx: FxChain,
+    pub meters: Arc<Meters>,
 }
 
 impl Processor for FxNode {
@@ -67,6 +68,7 @@ impl Processor for FxNode {
         let n = ins[0].len();
         outs[0][..n].copy_from_slice(&ins[0][..n]);
         self.fx.process(&mut outs[0][..n]);
+        self.meters.update_compressor(self.fx.compressor_gain_reduction_db());
     }
     fn reset(&mut self) {
         self.fx.reset();

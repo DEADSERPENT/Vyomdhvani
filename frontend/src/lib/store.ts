@@ -6,6 +6,7 @@ import { defaultObjects, fitObjects, type ObjectPos, type ObjectsTarget } from "
 import { friendlyError, isDeviceUnavailable } from "./errors";
 import { applyPreset, type EqPreset } from "./eqPresets";
 import { cloneFx } from "./fxDefaults";
+import { emptyHistory, recordEdit, redoStep, undoStep, type History, type Snapshot } from "./history";
 import { mergeItems, sanitiseItems, type LibraryItem } from "./library";
 import { formatDiagnostics } from "./diagnostics";
 import { defaultSessionName, type AbMatch, SESSION_FORMAT, SESSION_VERSION, sessionFileName, type SessionDoc, type StemImport, type StemSet } from "./session";
@@ -126,6 +127,9 @@ export interface State {
   /** Result of the last stem export. */
   stems: { state: "idle" | "running" | "done" | "error"; sets: StemSet[]; error?: string };
   busy: string | null;
+  /** Steps available to undo and redo (parameter-edit history). */
+  undoDepth: number;
+  redoDepth: number;
   notice: { text: string; tone: "info" | "error" } | null;
   dragOver: boolean;
 }
@@ -196,6 +200,8 @@ let state: State = {
   settings: { reduceMotion: (["system", "on", "off"] as const).includes((saved as { settings?: { reduceMotion?: ReduceMotion } }).settings?.reduceMotion as ReduceMotion) ? (saved as { settings: { reduceMotion: ReduceMotion } }).settings.reduceMotion : "system" },
   diagnostics: { state: "idle", text: "" },
   ab: null,
+  undoDepth: 0,
+  redoDepth: 0,
   stems: { state: "idle", sets: [] },
   busy: null,
   notice: null,
@@ -286,9 +292,86 @@ function applyTrack(t: Track | null | undefined) {
   if (t) store.set({ track: t });
 }
 
+// ------------------------------------------------------------------ parameter history
+
+let history: History = emptyHistory();
+let holding = false;
+const snapshot = (): Snapshot => ({ params: store.get().params, mode: store.get().mode });
+const syncDepth = () => store.set({ undoDepth: history.past.length, redoDepth: history.future.length });
+
+/** Run an edit and record it as one history step (merged with the previous step when it is the same parameter, quickly after). */
+function recorded(edit: () => void, key?: string) {
+  const before = snapshot();
+  edit();
+  history = recordEdit(history, before, snapshot(), performance.now(), { key, holding });
+  syncDepth();
+}
+
+/** Put a snapshot back. The engine hears it through the same throttled, serialised path as any edit, so the render thread is never waited on. */
+function applySnapshot(snap: Snapshot) {
+  const s = store.get();
+  const prev = s.mode;
+  const track = s.track;
+  const mode = snap.mode.kind === "objects" ? { ...snap.mode, objects: fitObjects(snap.mode.objects, track?.channels ?? snap.mode.objects.length) } : snap.mode;
+  store.set({ params: snap.params, mode, modeMemory: { ...s.modeMemory, [mode.kind]: mode } });
+  persist(store.get());
+  pushParams(snap.params);
+  const layoutOf = (m: Mode) => (m as { layout?: string }).layout ?? (m as { target?: string }).target ?? null;
+  if (mode.kind !== prev.kind || layoutOf(mode) !== layoutOf(prev)) {
+    // A different kind of mode, or a different output layout: the engine crossfades or rebuilds, so show the busy state while it does.
+    void serial(async () => {
+      store.set({ busy: "Rebuilding output" });
+      try {
+        applyTrack(await bridge.setMode(mode));
+      } finally {
+        store.set({ busy: null });
+      }
+    });
+  } else if (JSON.stringify(mode) !== JSON.stringify(prev)) {
+    pushMode(mode);
+  }
+}
+
 // ------------------------------------------------------------------ actions
 
 export const actions = {
+  /** A pointer gesture on a control starts or ends: while it lasts, every change to the same parameter is one history step. */
+  gesture(active: boolean) {
+    holding = active;
+  },
+  clearHistory() {
+    history = emptyHistory();
+    syncDepth();
+  },
+  undo(): boolean {
+    if (store.get().ab) actions.exitAb();
+    const r = undoStep(history, snapshot());
+    if (!r) return false;
+    history = r.history;
+    applySnapshot(r.snapshot);
+    syncDepth();
+    return true;
+  },
+  redo(): boolean {
+    if (store.get().ab) actions.exitAb();
+    const r = redoStep(history, snapshot());
+    if (!r) return false;
+    history = r.history;
+    applySnapshot(r.snapshot);
+    syncDepth();
+    return true;
+  },
+  /** Ctrl+Z: the speaker-array editor keeps its own history while it is the thing being edited; everything else uses the parameter history. */
+  undoAny() {
+    const s = store.get();
+    if (s.page === "spatial" && s.layoutActive && s.layoutPast.length > 0) actions.layoutUndo();
+    else actions.undo();
+  },
+  redoAny() {
+    const s = store.get();
+    if (s.page === "spatial" && s.layoutActive && s.layoutFuture.length > 0) actions.layoutRedo();
+    else actions.redo();
+  },
   setPage: (page: PageId) => store.set({ page }),
   // ---- playback queue: every opened track stays, in order, until it is removed
   queueTouch(path: string) {
@@ -489,6 +572,7 @@ export const actions = {
       store.set({ mode: session.mode, modeMemory: { ...s.modeMemory, [session.mode.kind]: session.mode } });
       pushMode(session.mode);
       actions.patchParams(session.params);
+      actions.clearHistory();
       if (session.layout) {
         actions.setLayout(layoutFromJson(session.layout));
         store.set({ layoutActive: true, layoutBass: session.layoutBassManagement, layoutSelected: null });
@@ -810,7 +894,7 @@ export const actions = {
     actions.exitAb();
     let mode = store.get().modeMemory[kind];
     if (mode.kind === "objects") mode = { ...mode, objects: fitObjects(mode.objects, store.get().track?.channels ?? 2) };
-    store.set({ mode });
+    recorded(() => store.set({ mode, modeMemory: { ...store.get().modeMemory } }));
     persist(store.get());
     void serial(async () => {
       store.set({ busy: "Rebuilding output" });
@@ -824,11 +908,13 @@ export const actions = {
 
   patchMode(patch: Partial<Mode>) {
     actions.exitAb();
-    const s = store.get();
-    const mode = { ...s.mode, ...patch } as Mode;
-    store.set({ mode, modeMemory: { ...s.modeMemory, [mode.kind]: mode } });
-    persist(store.get());
-    pushMode(mode);
+    recorded(() => {
+      const s = store.get();
+      const mode = { ...s.mode, ...patch } as Mode;
+      store.set({ mode, modeMemory: { ...s.modeMemory, [mode.kind]: mode } });
+      persist(store.get());
+      pushMode(mode);
+    });
   },
 
   // ---- object mode: one source per channel of the file
@@ -883,10 +969,12 @@ export const actions = {
 
   patchParams(patch: Partial<Params>) {
     if (store.get().ab) actions.exitAb();
-    const params = { ...store.get().params, ...patch };
-    store.set({ params });
-    persist(store.get());
-    pushParams(params);
+    recorded(() => {
+      const params = { ...store.get().params, ...patch };
+      store.set({ params });
+      persist(store.get());
+      pushParams(params);
+    });
   },
 
   patchBand(index: number, patch: Partial<Band>) {
@@ -1097,7 +1185,7 @@ export const actions = {
     const file = await guarded("Loading preset", () => bridge.loadPreset(name));
     if (!file) return;
     const s = store.get();
-    store.set({ mode: file.mode, modeMemory: { ...s.modeMemory, [file.mode.kind]: file.mode }, params: file.params });
+    recorded(() => store.set({ mode: file.mode, modeMemory: { ...s.modeMemory, [file.mode.kind]: file.mode }, params: file.params }), `preset:${file.name}`);
     persist(store.get());
     await serial(async () => {
       await bridge.setParams(file.params);

@@ -19,6 +19,12 @@ audio-output-wasapi                      endpoints, format negotiation, event-dr
 audio-types · audio-diagnostics          shared types; test signals and metrics (RMS, true peak, correlation)
 ```
 
+## Audio interface
+
+The controls, the parameter registry, the design tokens, parameter undo and redo, and how each is tested are described
+in [audio-ui-system.md](audio-ui-system.md). The interface only ever sends parameters and reads telemetry; it never
+touches the render thread.
+
 ## Real-time rules
 
 The render thread (a WASAPI event-driven worker with MMCSS "Pro Audio") never allocates, locks,

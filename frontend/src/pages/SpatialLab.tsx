@@ -4,7 +4,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { Headphones, Save, Trash2 } from "lucide-react";
 import { LayoutEditor } from "../components/LayoutEditor";
 import { SpatialReadouts } from "../components/SpatialReadouts";
-import { HelpLink, Panel, Segmented, Slider, Spec, Switch } from "../components/ui";
+import { HelpLink, Panel, Segmented, Spec, Switch } from "../components/ui";
+import { ParamGroup, ParamKnob } from "../controls";
 import type { ModeKind } from "../services/types";
 import { actions, useStore } from "../lib/store";
 
@@ -27,23 +28,25 @@ function ModeControls() {
 
   if (mode.kind === "objects") return <ObjectsEditor />;
 
-  const pct = (v: number) => `${(v * 100).toFixed(0)} %`;
-
   if (mode.kind === "orbit") {
     return (
       <div className="flex flex-col gap-3">
-        <Slider label="Orbit period" value={mode.periodSecs} min={6} max={60} step={0.5} defaultValue={20} format={(v) => `${v.toFixed(1)} s`} onChange={(v) => actions.patchMode({ periodSecs: v })} />
-        <Slider label="Effect mix" value={mode.mix} min={0} max={1} defaultValue={0.5} format={pct} onChange={(v) => actions.patchMode({ mix: v })} hint="0 % is bit-identical to the original" />
-        <Slider label="Depth" value={mode.depth} min={0} max={1} defaultValue={0.5} format={pct} onChange={(v) => actions.patchMode({ depth: v })} />
+        <ParamGroup>
+          <ParamKnob id="mode.orbit.periodSecs" value={mode.periodSecs} onChange={(v) => actions.patchMode({ periodSecs: v })} />
+          <ParamKnob id="mode.orbit.mix" value={mode.mix} onChange={(v) => actions.patchMode({ mix: v })} />
+          <ParamKnob id="mode.orbit.depth" value={mode.depth} onChange={(v) => actions.patchMode({ depth: v })} />
+        </ParamGroup>
       </div>
     );
   }
   if (mode.kind === "binauralOrbit") {
     return (
       <div className="flex flex-col gap-3">
-        <Slider label="Orbit period" value={mode.periodSecs} min={6} max={60} step={0.5} defaultValue={20} format={(v) => `${v.toFixed(1)} s`} onChange={(v) => actions.patchMode({ periodSecs: v })} />
-        <Slider label="Effect mix" value={mode.mix} min={0} max={1} defaultValue={0.6} format={pct} onChange={(v) => actions.patchMode({ mix: v })} hint="Blend between the original stereo and the HRTF-rendered orbit" />
-        <Slider label="Elevation" value={mode.elevationDeg} min={-60} max={60} step={1} defaultValue={0} format={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}°`} onChange={(v) => actions.patchMode({ elevationDeg: v })} />
+        <ParamGroup>
+          <ParamKnob id="mode.binauralOrbit.periodSecs" value={mode.periodSecs} onChange={(v) => actions.patchMode({ periodSecs: v })} />
+          <ParamKnob id="mode.binauralOrbit.mix" value={mode.mix} onChange={(v) => actions.patchMode({ mix: v })} />
+          <ParamKnob id="mode.binauralOrbit.elevationDeg" value={mode.elevationDeg} onChange={(v) => actions.patchMode({ elevationDeg: v })} />
+        </ParamGroup>
       </div>
     );
   }
@@ -67,9 +70,11 @@ function ModeControls() {
             <button type="button" className="btn h-[24px] px-3" onClick={() => setProfile("ambient")}>Ambient</button>
           </div>
         </div>
-        <Slider label="Centre extraction" value={mode.centreLevel} min={0} max={1} defaultValue={0.6} format={pct} onChange={(v) => actions.patchMode({ centreLevel: v })} />
-        <Slider label="Surround level" value={mode.surroundLevel} min={0} max={1} defaultValue={0.45} format={pct} onChange={(v) => actions.patchMode({ surroundLevel: v })} />
-        <Slider label="Decorrelation" value={mode.decorrelation} min={0} max={1} defaultValue={0.35} format={pct} onChange={(v) => actions.patchMode({ decorrelation: v })} hint="All-pass blend on the surround feeds (max ~15 ms delay)" />
+        <ParamGroup>
+          <ParamKnob id="mode.surround.centreLevel" value={mode.centreLevel} onChange={(v) => actions.patchMode({ centreLevel: v })} />
+          <ParamKnob id="mode.surround.surroundLevel" value={mode.surroundLevel} onChange={(v) => actions.patchMode({ surroundLevel: v })} />
+          <ParamKnob id="mode.surround.decorrelation" value={mode.decorrelation} onChange={(v) => actions.patchMode({ decorrelation: v })} />
+        </ParamGroup>
         {mode.kind === "upmix" && (
           <div className="hair-t mt-1 flex flex-col gap-3 pt-3">
             <Switch label="Synthetic LFE feed" on={mode.lfe} onChange={(v) => actions.patchMode({ lfe: v })} hint="Low-passed mid at 120 Hz. Off keeps LFE silent." />

@@ -9,7 +9,7 @@ Status labels:
 - **Software only**: tested in software; physical hardware not confirmed (blueprint rule: negotiation is not physical verification).
 - **Not started**: nothing in the code.
 
-Last updated 2026-12-14 (effects rack, venues, SOFA HRTF, signal-path status, level metering, device recovery, scan-head listening field, Guide page, custom-layout model).
+Last updated 2026-12-16 (audio control library, parameter registry, design tokens, compressor and RMS metering, parameter undo and redo; see audio-ui-system.md). Earlier: 2026-12-14 (effects rack, venues, SOFA HRTF, signal-path status, level metering, device recovery, scan-head listening field, Guide page, custom-layout model).
 
 ## Bench (3.1)
 | Capability | Status | Notes |
@@ -17,7 +17,12 @@ Last updated 2026-12-14 (effects rack, venues, SOFA HRTF, signal-path status, le
 | Open file, picker, drag and drop, file association | Tested | |
 | Play, pause, stop, seek, track switching | Tested | Real files at 44.1 and 48 kHz endpoints |
 | Waveform overview, playhead | Implemented | Decimated data only; no PCM over IPC |
-| Per-channel meters, peak hold | Implemented | ~30 Hz telemetry |
+| Per-channel meters, peak hold, clip lamp | Tested | ~30 Hz telemetry; shared `PeakMeter`, click clears hold and clip. Behaviour covered by `controls.test.tsx` |
+| RMS per channel, VU meter | Tested | RMS measured on the render thread (Rust test); VU ballistics tested |
+| Compressor and limiter gain reduction meters | Tested | Both reported by the engine (`compressor_reduction_db`, `gain_reduction_db`); Rust test for the meter storage |
+| Rotary knobs, fader, bypass switches, wet/dry, typed numeric entry | Tested | One interaction model; parameter registry checked against the Rust clamps; axe and keyboard audit; visual baselines |
+| Spectrum analyser (output and source, hover, zoom, averaging, peak hold, freeze) | Implemented | Engine spectrum at ~14 Hz; interaction is not covered by an automated test |
+| Undo and redo of parameter edits (Ctrl+Z, Ctrl+Y) | Tested | Grouped drags, mode rebuilds, no telemetry recorded; `undo.test.ts`, `history.test.ts` |
 | Source metadata (codec, rate, layout, bits) | Tested | |
 | Negotiated device format | Software only | |
 | Source measurements: RMS, peak, true peak, L/R correlation | Tested | |

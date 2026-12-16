@@ -7,6 +7,7 @@ import { fmtTime } from "../lib/format";
 import { DEFAULT_TARGET, findings, gainToTarget, overall, TARGETS, type Status } from "../lib/mastering";
 import { useStore } from "../lib/store";
 import type { Analysis } from "../services/types";
+import { PeakMeter, SpectrumAnalyzer, VuMeter } from "../controls";
 import { Spectrogram } from "../visualizers/Spectrogram";
 import { Vectorscope } from "../visualizers/Vectorscope";
 
@@ -136,11 +137,18 @@ export default function Mastering() {
         )}
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-y-auto overflow-x-hidden">
+        <Panel title="Output level" className="h-[190px] shrink-0" bodyClass="flex min-h-0 items-stretch gap-4 p-3" aside={<span className="label">{playing ? "live · output" : "plays while the engine runs"}</span>}>
+          <VuMeter className="h-full min-w-0 flex-1" referenceDb={-18} label="VU" />
+          <PeakMeter className="h-full w-[88px] shrink-0" ariaLabel="Output peak meter in dBFS" />
+        </Panel>
+        <Panel title="Spectrum analyser" className="h-[260px] shrink-0" bodyClass="flex min-h-0 flex-col p-3" aside={<span className="label">{playing ? "live · output and source" : "plays while the engine runs"}</span>}>
+          <SpectrumAnalyzer className="min-h-0 flex-1" />
+        </Panel>
         <Panel title="Vectorscope" className="h-[360px] shrink-0" bodyClass="min-h-0 p-3" aside={<span className="label">{playing ? "live · output" : "plays while the engine runs"}</span>}>
           <Vectorscope active={playing} />
         </Panel>
-        <Panel title="Spectrogram" className="min-h-[240px] flex-1" bodyClass="min-h-0 p-3" aside={<span className="label">{playing ? "live · output" : "plays while the engine runs"}</span>}>
+        <Panel title="Spectrogram" className="h-[260px] shrink-0" bodyClass="min-h-0 p-3" aside={<span className="label">{playing ? "live · output" : "plays while the engine runs"}</span>}>
           <Spectrogram active={playing} />
         </Panel>
       </div>

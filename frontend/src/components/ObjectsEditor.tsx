@@ -2,14 +2,14 @@
 // selected source, and a list of every source. All of it changes the live graph and the export identically.
 
 import { useRef, useState } from "react";
-import { azimuthFromPad, clamp, describePosition, objectNames, OBJECT_LIMITS, padPosition, wrapAzimuth, type ObjectsTarget } from "../lib/objects";
+import { azimuthFromPad, clamp, describePosition, objectNames, padPosition, wrapAzimuth, type ObjectsTarget } from "../lib/objects";
 import { actions, useStore } from "../lib/store";
-import { Segmented, Slider, Switch } from "./ui";
+import { Segmented, Switch } from "./ui";
+import { ParamGroup, ParamKnob } from "../controls";
 
 const VIEW = 1.25; // the pad is drawn from -VIEW to +VIEW so the rim and the labels fit
 
 const fmtDeg = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(0)}°`;
-const fmtDb = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
 
 export function ObjectsEditor() {
   const mode = useStore((s) => s.mode);
@@ -116,11 +116,15 @@ export function ObjectsEditor() {
         </div>
         {!cur.lfe && (
           <>
-            <Slider label="Azimuth" value={cur.azimuth} min={OBJECT_LIMITS.azimuth[0]} max={OBJECT_LIMITS.azimuth[1]} step={1} defaultValue={0} format={fmtDeg} onChange={(v) => actions.setObject(sel, { azimuth: Math.round(v) })} hint="0° is straight ahead, positive is to the right" />
-            <Slider label="Elevation" value={cur.elevation} min={OBJECT_LIMITS.elevation[0]} max={OBJECT_LIMITS.elevation[1]} step={1} defaultValue={0} format={fmtDeg} onChange={(v) => actions.setObject(sel, { elevation: Math.round(v) })} />
+            <ParamGroup>
+              <ParamKnob id="object.azimuth" value={cur.azimuth} onChange={(v) => actions.setObject(sel, { azimuth: Math.round(v) })} />
+              <ParamKnob id="object.elevation" value={cur.elevation} onChange={(v) => actions.setObject(sel, { elevation: Math.round(v) })} />
+            </ParamGroup>
           </>
         )}
-        <Slider label="Gain" value={cur.gainDb} min={OBJECT_LIMITS.gainDb[0]} max={OBJECT_LIMITS.gainDb[1]} step={0.5} defaultValue={0} format={fmtDb} onChange={(v) => actions.setObject(sel, { gainDb: v })} />
+        <ParamGroup>
+          <ParamKnob id="object.gainDb" value={cur.gainDb} onChange={(v) => actions.setObject(sel, { gainDb: v })} />
+        </ParamGroup>
         <Switch label="Mute" on={cur.mute} onChange={(v) => actions.setObject(sel, { mute: v })} />
       </div>
 
@@ -140,7 +144,9 @@ export function ObjectsEditor() {
       </ul>
 
       <div className="hair-t flex flex-col gap-3 pt-3">
-        <Slider label="Listener turn" value={mode.listenerYaw} min={-180} max={180} step={1} defaultValue={0} format={fmtDeg} onChange={(v) => actions.setListenerYaw(Math.round(v))} hint="Turn your head: every source swings the opposite way" />
+        <ParamGroup>
+          <ParamKnob id="object.listenerYaw" value={mode.listenerYaw} onChange={(v) => actions.setListenerYaw(Math.round(v))} />
+        </ParamGroup>
         <button type="button" className="btn self-start" onClick={() => actions.resetObjects()}>Reset to the file's layout</button>
       </div>
     </div>

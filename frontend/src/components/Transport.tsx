@@ -3,7 +3,7 @@ import { Pause, Play, SkipBack, SkipForward, Square, Volume2, VolumeX } from "lu
 import { useRef, useState } from "react";
 import { fmtTime } from "../lib/format";
 import { actions, useStore } from "../lib/store";
-import { Slider } from "./ui";
+import { ParamKnob } from "../controls";
 
 function Clock() {
   const pos = useStore((s) => s.status?.positionSecs ?? 0);
@@ -79,12 +79,9 @@ export function Transport() {
       <div className="px-2" title="Seek. J back 5 s, L forward 5 s, K or Space play and pause."><Scrubber /></div>
 
       <div className="flex items-center gap-6">
-        <div className="flex w-[190px] items-end gap-2" title="The Windows volume of the selected output. The volume keys and the Windows mixer move this too.">
+        <div className="flex w-[190px] items-center gap-2" title="The Windows volume of the selected output. The volume keys and the Windows mixer move this too.">
           <div className="min-w-0 flex-1">
-            <Slider
-              label="System volume" value={sys?.volume ?? 0} min={0} max={1} step={0.01} disabled={!sys}
-              onChange={actions.setSystemVolume} format={(v) => (sys ? `${Math.round(v * 100)} %` : "n/a")}
-            />
+            <ParamKnob inline id="system.volume" value={sys?.volume ?? 0} disabled={!sys} onChange={actions.setSystemVolume} />
           </div>
           <button
             type="button" aria-label={sys?.muted ? "Unmute" : "Mute"} aria-pressed={sys?.muted ?? false} disabled={!sys}
