@@ -1,0 +1,79 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vyomdhvani",
+  "version": "0.1.0",
+  "identifier": "dev.vyomdhvani.studio",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../frontend run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm --prefix ../frontend run build",
+    "frontendDist": "../../frontend/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "splash",
+        "title": "Vyomdhvani",
+        "url": "splash.html",
+        "width": 800,
+        "height": 440,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "center": true,
+        "shadow": true,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "backgroundColor": "#11100f"
+      },
+      {
+        "label": "main",
+        "title": "Vyomdhvani",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 600,
+        "backgroundColor": "#11100e",
+        "dragDropEnabled": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    },
+    "withGlobalTauri": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "msi"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Deadserpent Studios",
+    "copyright": "Copyright (c) 2026 Deadserpent Studios. All rights reserved.",
+    "category": "Music",
+    "shortDescription": "Professional spatial audio workstation for sound designers and engineers",
+    "longDescription": "Vyomdhvani is a professional spatial audio workstation by Deadserpent Studios, built for precision audio processing, spatial sound design, binaural rendering, multichannel workflows and high-quality audio export.",
+    "resources": {
+      "../../vendor/steam-audio/THIRDPARTY.md": "licenses/Steam-Audio-THIRDPARTY.md",
+      "../../NOTICE.md": "NOTICE.md",
+      "../../vendor/hrtf/mit_kemar_normal_pinna.sofa": "hrtf/mit_kemar_normal_pinna.sofa",
+      "../../vendor/hrtf/subject_003.sofa": "hrtf/subject_003.sofa",
+      "../../vendor/hrtf/README.md": "licenses/HRTF-DATA.md",
+      "../../docs/third-party-notices.md": "licenses/third-party-notices.md",
+      "../../docs/reference/Vyomdhvani-screens.pdf": "docs/Vyomdhvani-screens.pdf",
+      "../../docs/releases/RELEASE-NOTES.txt": "docs/RELEASE-NOTES.txt",
+      "../../docs/legal/licenses/Steam-Audio-LICENSE.txt": "licenses/Steam-Audio-LICENSE.txt"
+    },
+    "windows": {}
+  }
+}

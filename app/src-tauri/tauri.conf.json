@@ -69,10 +69,10 @@
       "../../vendor/hrtf/mit_kemar_normal_pinna.sofa": "hrtf/mit_kemar_normal_pinna.sofa",
       "../../vendor/hrtf/subject_003.sofa": "hrtf/subject_003.sofa",
       "../../vendor/hrtf/README.md": "licenses/HRTF-DATA.md",
-      "../../docs/third-party-notices.md": "licenses/third-party-notices.md",
-      "../../docs/Vyomdhvani-screens.pdf": "docs/Vyomdhvani-screens.pdf",
-      "../../docs/RELEASE-NOTES.txt": "docs/RELEASE-NOTES.txt",
-      "../../docs/licenses/Steam-Audio-LICENSE.txt": "licenses/Steam-Audio-LICENSE.txt"
+      "../../docs/legal/third-party-notices.md": "licenses/third-party-notices.md",
+      "../../docs/reference/Vyomdhvani-screens.pdf": "docs/Vyomdhvani-screens.pdf",
+      "../../docs/releases/RELEASE-NOTES.txt": "docs/RELEASE-NOTES.txt",
+      "../../docs/legal/licenses/Steam-Audio-LICENSE.txt": "licenses/Steam-Audio-LICENSE.txt"
     },
     "windows": {}
   }
