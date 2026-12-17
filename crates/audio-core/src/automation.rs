@@ -55,7 +55,13 @@ pub struct ParamCatalog {
 
 impl ParamCatalog {
     pub(crate) fn insert(&mut self, node: NodeId, spec: ParamSpec) {
-        self.entries.insert(ParamId { node, param: spec.id }, spec);
+        self.entries.insert(
+            ParamId {
+                node,
+                param: spec.id,
+            },
+            spec,
+        );
     }
 
     pub(crate) fn set_edges(&mut self, gains: Vec<f32>) {
@@ -67,11 +73,23 @@ impl ParamCatalog {
     pub fn spec(&self, node: NodeId, param: u16) -> Option<ParamSpec> {
         if (PARAM_EDGE_GAIN_BASE..PARAM_EDGE_MUTE_BASE).contains(&param) {
             let i = (param - PARAM_EDGE_GAIN_BASE) as usize;
-            return (i < self.edges).then(|| ParamSpec { id: param, name: "send level (dB)", min: -120.0, max: 24.0, default: self.edge_gain_default[i] });
+            return (i < self.edges).then(|| ParamSpec {
+                id: param,
+                name: "send level (dB)",
+                min: -120.0,
+                max: 24.0,
+                default: self.edge_gain_default[i],
+            });
         }
         if (PARAM_EDGE_MUTE_BASE..PARAM_NODE_GAIN_DB).contains(&param) {
             let i = (param - PARAM_EDGE_MUTE_BASE) as usize;
-            return (i < self.edges).then_some(ParamSpec { id: param, name: "send mute", min: 0.0, max: 1.0, default: 0.0 });
+            return (i < self.edges).then_some(ParamSpec {
+                id: param,
+                name: "send mute",
+                min: 0.0,
+                max: 1.0,
+                default: 0.0,
+            });
         }
         self.entries.get(&ParamId { node, param }).copied()
     }
@@ -144,28 +162,51 @@ impl AutomationPlan {
     /// `events` must be in time order (an `AutomationLane` keeps them so).
     pub fn compile(events: &[AutomationEvent], catalog: &ParamCatalog) -> Result<Self, String> {
         if events.len() > MAX_PLAN_EVENTS {
-            return Err(format!("{} automation events is more than the {} a plan can hold", events.len(), MAX_PLAN_EVENTS));
+            return Err(format!(
+                "{} automation events is more than the {} a plan can hold",
+                events.len(),
+                MAX_PLAN_EVENTS
+            ));
         }
         if events.windows(2).any(|w| w[0].frame > w[1].frame) {
             return Err("automation events are not in time order".to_string());
         }
         let mut order: Vec<usize> = (0..events.len()).collect();
         // group by parameter; stable, so equal frames keep the order they were added
-        let key = |e: &AutomationEvent| if (PARAM_EDGE_GAIN_BASE..PARAM_NODE_GAIN_DB).contains(&e.param) { (NodeId(u32::MAX), e.param) } else { (e.node, e.param) };
+        let key = |e: &AutomationEvent| {
+            if (PARAM_EDGE_GAIN_BASE..PARAM_NODE_GAIN_DB).contains(&e.param) {
+                (NodeId(u32::MAX), e.param)
+            } else {
+                (e.node, e.param)
+            }
+        };
         order.sort_by_key(|&i| key(&events[i]));
         let mut by_param: Vec<PlanEvent> = Vec::with_capacity(events.len());
         let mut index_of: Vec<u32> = vec![0; events.len()];
         let mut tracks: Vec<Track> = Vec::new();
         for &i in &order {
             let e = &events[i];
-            let spec = catalog
-                .spec(e.node, e.param)
-                .ok_or_else(|| format!("automation targets parameter {} of node {}, which does not exist", e.param, e.node.0))?;
+            let spec = catalog.spec(e.node, e.param).ok_or_else(|| {
+                format!(
+                    "automation targets parameter {} of node {}, which does not exist",
+                    e.param, e.node.0
+                )
+            })?;
             let clamp = |v: f32| v.clamp(spec.min, spec.max);
             let kind = match e.kind {
                 AutomationKind::Set(v) if v.is_finite() => AutomationKind::Set(clamp(v)),
-                AutomationKind::RampTo { value, frames } if value.is_finite() => AutomationKind::RampTo { value: clamp(value), frames },
-                _ => return Err(format!("automation for parameter {} of node {} has a non-finite value", e.param, e.node.0)),
+                AutomationKind::RampTo { value, frames } if value.is_finite() => {
+                    AutomationKind::RampTo {
+                        value: clamp(value),
+                        frames,
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "automation for parameter {} of node {} has a non-finite value",
+                        e.param, e.node.0
+                    ))
+                }
             };
             let k = key(e);
             let same = tracks.last().is_some_and(|t| (t.node, t.param) == k);
@@ -176,14 +217,29 @@ impl AutomationPlan {
                 spec.default
             };
             if !same {
-                tracks.push(Track { node: k.0, param: k.1, start: by_param.len(), end: by_param.len() });
+                tracks.push(Track {
+                    node: k.0,
+                    param: k.1,
+                    start: by_param.len(),
+                    end: by_param.len(),
+                });
             }
             index_of[i] = by_param.len() as u32;
-            by_param.push(PlanEvent { node: e.node, param: e.param, frame: e.frame, kind, from });
+            by_param.push(PlanEvent {
+                node: e.node,
+                param: e.param,
+                frame: e.frame,
+                kind,
+                from,
+            });
             tracks.last_mut().expect("a track was just pushed").end = by_param.len();
         }
         let timeline = index_of; // original (time-sorted) event i lives at by_param[index_of[i]]
-        Ok(Self { by_param, tracks, timeline })
+        Ok(Self {
+            by_param,
+            tracks,
+            timeline,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -205,7 +261,8 @@ impl AutomationPlan {
 
     /// Index into the timeline of the first event at or after `frame`.
     pub fn first_at_or_after(&self, frame: u64) -> usize {
-        self.timeline.partition_point(|&i| self.by_param[i as usize].frame < frame)
+        self.timeline
+            .partition_point(|&i| self.by_param[i as usize].frame < frame)
     }
 
     /// Where every automated parameter stands at `frame`: `f(node, param, value)` for each. This is what makes a seek
@@ -226,7 +283,11 @@ impl AutomationPlan {
 
     /// Value of one parameter at `frame`, or `None` if it has no event yet.
     pub fn value_at(&self, node: NodeId, param: u16, frame: u64) -> Option<f32> {
-        let k = if (PARAM_EDGE_GAIN_BASE..PARAM_NODE_GAIN_DB).contains(&param) { (NodeId(u32::MAX), param) } else { (node, param) };
+        let k = if (PARAM_EDGE_GAIN_BASE..PARAM_NODE_GAIN_DB).contains(&param) {
+            (NodeId(u32::MAX), param)
+        } else {
+            (node, param)
+        };
         let t = self.tracks.iter().find(|t| (t.node, t.param) == k)?;
         let slice = &self.by_param[t.start..t.end];
         let n = slice.partition_point(|e| e.frame <= frame);
@@ -279,7 +340,13 @@ impl Default for AutomationRuntime {
 
 impl AutomationRuntime {
     pub fn new() -> Self {
-        Self { plan: None, cursor: 0, ramps: [None; MAX_ACTIVE_RAMPS], active: 0, overflowed: 0 }
+        Self {
+            plan: None,
+            cursor: 0,
+            ramps: [None; MAX_ACTIVE_RAMPS],
+            active: 0,
+            overflowed: 0,
+        }
     }
 
     pub fn has_plan(&self) -> bool {
@@ -327,14 +394,37 @@ mod tests {
 
     fn catalog() -> ParamCatalog {
         let mut c = ParamCatalog::default();
-        c.insert(NodeId(1), ParamSpec { id: 0, name: "gain", min: -60.0, max: 12.0, default: 0.0 });
-        c.insert(NodeId(2), ParamSpec { id: 3, name: "freq", min: 20.0, max: 20000.0, default: 1000.0 });
+        c.insert(
+            NodeId(1),
+            ParamSpec {
+                id: 0,
+                name: "gain",
+                min: -60.0,
+                max: 12.0,
+                default: 0.0,
+            },
+        );
+        c.insert(
+            NodeId(2),
+            ParamSpec {
+                id: 3,
+                name: "freq",
+                min: 20.0,
+                max: 20000.0,
+                default: 1000.0,
+            },
+        );
         c.set_edges(vec![-6.0, 0.0]);
         c
     }
 
     fn ev(node: u32, param: u16, frame: u64, kind: AutomationKind) -> AutomationEvent {
-        AutomationEvent { node: NodeId(node), param, frame, kind }
+        AutomationEvent {
+            node: NodeId(node),
+            param,
+            frame,
+            kind,
+        }
     }
 
     #[test]
@@ -342,7 +432,15 @@ mod tests {
         let events = [
             ev(1, 0, 100, AutomationKind::Set(-3.0)),
             ev(2, 3, 150, AutomationKind::Set(440.0)),
-            ev(1, 0, 200, AutomationKind::RampTo { value: 99.0, frames: 100 }),
+            ev(
+                1,
+                0,
+                200,
+                AutomationKind::RampTo {
+                    value: 99.0,
+                    frames: 100,
+                },
+            ),
         ];
         let plan = AutomationPlan::compile(&events, &catalog()).unwrap();
         assert_eq!(plan.len(), 3);
@@ -352,7 +450,13 @@ mod tests {
         assert_eq!(frames, [100, 150, 200]);
         // 99 dB is clamped to the 12 dB maximum; the ramp starts from the previous event's value
         let r = plan.event(2);
-        assert_eq!(r.kind, AutomationKind::RampTo { value: 12.0, frames: 100 });
+        assert_eq!(
+            r.kind,
+            AutomationKind::RampTo {
+                value: 12.0,
+                frames: 100
+            }
+        );
         assert_eq!(r.from, -3.0);
         assert_eq!(plan.value_at(NodeId(1), 0, 250), Some(4.5));
         assert_eq!(plan.value_at(NodeId(1), 0, 99), None);
@@ -362,33 +466,90 @@ mod tests {
     #[test]
     fn unknown_targets_and_bad_values_are_refused_before_playback() {
         let c = catalog();
-        assert!(AutomationPlan::compile(&[ev(9, 0, 0, AutomationKind::Set(0.0))], &c).unwrap_err().contains("does not exist"));
+        assert!(
+            AutomationPlan::compile(&[ev(9, 0, 0, AutomationKind::Set(0.0))], &c)
+                .unwrap_err()
+                .contains("does not exist")
+        );
         assert!(AutomationPlan::compile(&[ev(1, 7, 0, AutomationKind::Set(0.0))], &c).is_err());
-        assert!(AutomationPlan::compile(&[ev(1, 0, 0, AutomationKind::Set(f32::NAN))], &c).unwrap_err().contains("non-finite"));
-        assert!(AutomationPlan::compile(&[ev(1, 0, 5, AutomationKind::Set(0.0)), ev(1, 0, 4, AutomationKind::Set(0.0))], &c).unwrap_err().contains("time order"));
+        assert!(
+            AutomationPlan::compile(&[ev(1, 0, 0, AutomationKind::Set(f32::NAN))], &c)
+                .unwrap_err()
+                .contains("non-finite")
+        );
+        assert!(AutomationPlan::compile(
+            &[
+                ev(1, 0, 5, AutomationKind::Set(0.0)),
+                ev(1, 0, 4, AutomationKind::Set(0.0))
+            ],
+            &c
+        )
+        .unwrap_err()
+        .contains("time order"));
         // edge parameters exist only for edges that exist
-        assert!(AutomationPlan::compile(&[ev(0, PARAM_EDGE_GAIN_BASE + 1, 0, AutomationKind::Set(-12.0))], &c).is_ok());
-        assert!(AutomationPlan::compile(&[ev(0, PARAM_EDGE_GAIN_BASE + 2, 0, AutomationKind::Set(-12.0))], &c).is_err());
+        assert!(AutomationPlan::compile(
+            &[ev(
+                0,
+                PARAM_EDGE_GAIN_BASE + 1,
+                0,
+                AutomationKind::Set(-12.0)
+            )],
+            &c
+        )
+        .is_ok());
+        assert!(AutomationPlan::compile(
+            &[ev(
+                0,
+                PARAM_EDGE_GAIN_BASE + 2,
+                0,
+                AutomationKind::Set(-12.0)
+            )],
+            &c
+        )
+        .is_err());
     }
 
     #[test]
     fn events_at_the_same_frame_keep_the_order_they_were_added() {
-        let events = [ev(1, 0, 10, AutomationKind::Set(-1.0)), ev(1, 0, 10, AutomationKind::Set(-2.0)), ev(2, 3, 10, AutomationKind::Set(500.0))];
+        let events = [
+            ev(1, 0, 10, AutomationKind::Set(-1.0)),
+            ev(1, 0, 10, AutomationKind::Set(-2.0)),
+            ev(2, 3, 10, AutomationKind::Set(500.0)),
+        ];
         let plan = AutomationPlan::compile(&events, &catalog()).unwrap();
         assert_eq!(plan.event(0).kind, AutomationKind::Set(-1.0));
         assert_eq!(plan.event(1).kind, AutomationKind::Set(-2.0));
-        assert_eq!(plan.value_at(NodeId(1), 0, 10), Some(-2.0), "the later event wins at the same frame");
+        assert_eq!(
+            plan.value_at(NodeId(1), 0, 10),
+            Some(-2.0),
+            "the later event wins at the same frame"
+        );
     }
 
     #[test]
     fn state_at_a_frame_covers_every_parameter() {
-        let events = [ev(1, 0, 10, AutomationKind::Set(-6.0)), ev(2, 3, 20, AutomationKind::RampTo { value: 2000.0, frames: 100 })];
+        let events = [
+            ev(1, 0, 10, AutomationKind::Set(-6.0)),
+            ev(
+                2,
+                3,
+                20,
+                AutomationKind::RampTo {
+                    value: 2000.0,
+                    frames: 100,
+                },
+            ),
+        ];
         let plan = AutomationPlan::compile(&events, &catalog()).unwrap();
         let mut seen = Vec::new();
         plan.for_each_state_at(70, |e, v| seen.push((e.node.0, e.param, v)));
         assert_eq!(seen.len(), 2);
         assert!(seen.contains(&(1, 0, -6.0)));
-        assert!(seen.iter().any(|&(n, p, v)| n == 2 && p == 3 && (v - 1500.0).abs() < 1e-3), "{seen:?}");
+        assert!(
+            seen.iter()
+                .any(|&(n, p, v)| n == 2 && p == 3 && (v - 1500.0).abs() < 1e-3),
+            "{seen:?}"
+        );
         assert_eq!(plan.first_at_or_after(15), 1);
     }
 }

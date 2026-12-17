@@ -48,10 +48,18 @@ pub struct PortId {
 
 impl PortId {
     pub const fn input(node: NodeId, index: u8) -> Self {
-        Self { node, dir: PortDir::In, index }
+        Self {
+            node,
+            dir: PortDir::In,
+            index,
+        }
     }
     pub const fn output(node: NodeId, index: u8) -> Self {
-        Self { node, dir: PortDir::Out, index }
+        Self {
+            node,
+            dir: PortDir::Out,
+            index,
+        }
     }
 }
 
@@ -100,19 +108,37 @@ pub struct ProcessConfig {
 }
 
 impl ProcessConfig {
-    pub fn new(sample_rate: SampleRate, max_block_frames: FrameCount, channels: ChannelCount) -> Self {
-        Self { sample_rate, max_block_frames, channels, format: SampleFormat::F32 }
+    pub fn new(
+        sample_rate: SampleRate,
+        max_block_frames: FrameCount,
+        channels: ChannelCount,
+    ) -> Self {
+        Self {
+            sample_rate,
+            max_block_frames,
+            channels,
+            format: SampleFormat::F32,
+        }
     }
 
     pub fn validate(&self) -> Result<(), GraphError> {
         if !(8_000..=768_000).contains(&self.sample_rate) {
-            return Err(GraphError::BadConfig(format!("sample rate {} Hz is outside 8 kHz to 768 kHz", self.sample_rate)));
+            return Err(GraphError::BadConfig(format!(
+                "sample rate {} Hz is outside 8 kHz to 768 kHz",
+                self.sample_rate
+            )));
         }
         if self.max_block_frames == 0 || self.max_block_frames > 1 << 20 {
-            return Err(GraphError::BadConfig(format!("block size {} is outside 1 to 1048576 frames", self.max_block_frames)));
+            return Err(GraphError::BadConfig(format!(
+                "block size {} is outside 1 to 1048576 frames",
+                self.max_block_frames
+            )));
         }
         if self.channels == 0 || self.channels > 256 {
-            return Err(GraphError::BadConfig(format!("{} channels is outside 1 to 256", self.channels)));
+            return Err(GraphError::BadConfig(format!(
+                "{} channels is outside 1 to 256",
+                self.channels
+            )));
         }
         Ok(())
     }
@@ -181,11 +207,19 @@ pub struct PortSpec {
 
 impl PortSpec {
     pub fn new(name: &str, format: PortFormat) -> Self {
-        Self { name: name.to_string(), format, kind: PortKind::Audio }
+        Self {
+            name: name.to_string(),
+            format,
+            kind: PortKind::Audio,
+        }
     }
 
     pub fn control(name: &str) -> Self {
-        Self { name: name.to_string(), format: PortFormat::Any, kind: PortKind::Control }
+        Self {
+            name: name.to_string(),
+            format: PortFormat::Any,
+            kind: PortKind::Control,
+        }
     }
 }
 
@@ -239,16 +273,33 @@ pub enum GraphError {
     UnknownPort(PortId),
     WrongDirection,
     /// `detail` names both ends and both formats in plain words.
-    IncompatibleFormats { from: PortId, to: PortId, detail: String },
-    KindMismatch { from: PortId, to: PortId, detail: String },
+    IncompatibleFormats {
+        from: PortId,
+        to: PortId,
+        detail: String,
+    },
+    KindMismatch {
+        from: PortId,
+        to: PortId,
+        detail: String,
+    },
     Cycle(Vec<NodeId>),
     SelfConnection(NodeId),
     TooManyNodes,
     DuplicateEdge(PortId, PortId),
     /// A node that can only run at another sample rate.
-    SampleRate { node: NodeId, kind: String, wants: SampleRate, graph: SampleRate },
+    SampleRate {
+        node: NodeId,
+        kind: String,
+        wants: SampleRate,
+        graph: SampleRate,
+    },
     /// A required input has nothing connected to it.
-    Unconnected { node: NodeId, kind: String, port: String },
+    Unconnected {
+        node: NodeId,
+        kind: String,
+        port: String,
+    },
     /// Preparing the graph for the render thread failed (channel counts, latency, processors, automation targets).
     Prepare(String),
 }
@@ -258,15 +309,42 @@ impl fmt::Display for GraphError {
         match self {
             Self::BadConfig(s) | Self::Prepare(s) => f.write_str(s),
             Self::UnknownNode(n) => write!(f, "node {} does not exist", n.0),
-            Self::UnknownPort(p) => write!(f, "node {} has no {:?} port {}", p.node.0, p.dir, p.index),
-            Self::WrongDirection => f.write_str("a connection must go from an output port to an input port"),
-            Self::IncompatibleFormats { detail, .. } | Self::KindMismatch { detail, .. } => f.write_str(detail),
-            Self::Cycle(n) => write!(f, "the graph loops through nodes {:?} without a feedback edge", n.iter().map(|x| x.0).collect::<Vec<_>>()),
+            Self::UnknownPort(p) => {
+                write!(f, "node {} has no {:?} port {}", p.node.0, p.dir, p.index)
+            }
+            Self::WrongDirection => {
+                f.write_str("a connection must go from an output port to an input port")
+            }
+            Self::IncompatibleFormats { detail, .. } | Self::KindMismatch { detail, .. } => {
+                f.write_str(detail)
+            }
+            Self::Cycle(n) => write!(
+                f,
+                "the graph loops through nodes {:?} without a feedback edge",
+                n.iter().map(|x| x.0).collect::<Vec<_>>()
+            ),
             Self::SelfConnection(n) => write!(f, "node {} is connected to itself", n.0),
             Self::TooManyNodes => f.write_str("a graph is limited to 4096 nodes"),
-            Self::DuplicateEdge(a, b) => write!(f, "node {} is already connected to node {} on those ports", a.node.0, b.node.0),
-            Self::SampleRate { node, kind, wants, graph } => write!(f, "'{kind}' (node {}) runs only at {wants} Hz but the graph runs at {graph} Hz", node.0),
-            Self::Unconnected { node, kind, port } => write!(f, "input '{port}' of '{kind}' (node {}) has nothing connected", node.0),
+            Self::DuplicateEdge(a, b) => write!(
+                f,
+                "node {} is already connected to node {} on those ports",
+                a.node.0, b.node.0
+            ),
+            Self::SampleRate {
+                node,
+                kind,
+                wants,
+                graph,
+            } => write!(
+                f,
+                "'{kind}' (node {}) runs only at {wants} Hz but the graph runs at {graph} Hz",
+                node.0
+            ),
+            Self::Unconnected { node, kind, port } => write!(
+                f,
+                "input '{port}' of '{kind}' (node {}) has nothing connected",
+                node.0
+            ),
         }
     }
 }
@@ -288,7 +366,13 @@ impl GraphBuilder {
         Self::default()
     }
 
-    pub fn add_node(&mut self, kind: &str, inputs: Vec<PortSpec>, outputs: Vec<PortSpec>, latency: LatencySamples) -> Result<NodeId, GraphError> {
+    pub fn add_node(
+        &mut self,
+        kind: &str,
+        inputs: Vec<PortSpec>,
+        outputs: Vec<PortSpec>,
+        latency: LatencySamples,
+    ) -> Result<NodeId, GraphError> {
         if self.nodes.len() >= MAX_NODES {
             return Err(GraphError::TooManyNodes);
         }
@@ -296,7 +380,19 @@ impl GraphBuilder {
         self.next += 1;
         self.nodes.insert(
             id,
-            NodeDesc { id, kind: kind.to_string(), inputs, outputs, latency, bypass: false, mute: false, solo: false, gain_db: 0.0, sample_rate: None, args: Vec::new() },
+            NodeDesc {
+                id,
+                kind: kind.to_string(),
+                inputs,
+                outputs,
+                latency,
+                bypass: false,
+                mute: false,
+                solo: false,
+                gain_db: 0.0,
+                sample_rate: None,
+                args: Vec::new(),
+            },
         );
         Ok(id)
     }
@@ -319,9 +415,18 @@ impl GraphBuilder {
     }
 
     fn port_spec(&self, p: PortId) -> Result<(&NodeDesc, &PortSpec), GraphError> {
-        let n = self.nodes.get(&p.node).ok_or(GraphError::UnknownNode(p.node))?;
-        let list = if p.dir == PortDir::In { &n.inputs } else { &n.outputs };
-        list.get(p.index as usize).map(|s| (n, s)).ok_or(GraphError::UnknownPort(p))
+        let n = self
+            .nodes
+            .get(&p.node)
+            .ok_or(GraphError::UnknownNode(p.node))?;
+        let list = if p.dir == PortDir::In {
+            &n.inputs
+        } else {
+            &n.outputs
+        };
+        list.get(p.index as usize)
+            .map(|s| (n, s))
+            .ok_or(GraphError::UnknownPort(p))
     }
 
     /// Connect an output port to an input port. Several edges into one input are summed (a bus); one output may
@@ -335,18 +440,37 @@ impl GraphBuilder {
         self.connect_with(from, to, true, 0.0)
     }
 
-    pub fn connect_with(&mut self, from: PortId, to: PortId, feedback: bool, gain_db: f32) -> Result<(), GraphError> {
+    pub fn connect_with(
+        &mut self,
+        from: PortId,
+        to: PortId,
+        feedback: bool,
+        gain_db: f32,
+    ) -> Result<(), GraphError> {
         self.connect_edge(from, to, feedback, gain_db, Tap::PostFader)
     }
 
     /// A send: a controllable copy of the source's signal into another path (usually a bus or an effect return).
     /// `tap` says whether the copy is taken before or after the source's fader. A send is an ordinary summing input
     /// on the destination, so a return is simply the output of the node that processed it, connected onward.
-    pub fn connect_send(&mut self, from: PortId, to: PortId, tap: Tap, gain_db: f32) -> Result<(), GraphError> {
+    pub fn connect_send(
+        &mut self,
+        from: PortId,
+        to: PortId,
+        tap: Tap,
+        gain_db: f32,
+    ) -> Result<(), GraphError> {
         self.connect_edge(from, to, false, gain_db, tap)
     }
 
-    fn connect_edge(&mut self, from: PortId, to: PortId, feedback: bool, gain_db: f32, tap: Tap) -> Result<(), GraphError> {
+    fn connect_edge(
+        &mut self,
+        from: PortId,
+        to: PortId,
+        feedback: bool,
+        gain_db: f32,
+        tap: Tap,
+    ) -> Result<(), GraphError> {
         if from.dir != PortDir::Out || to.dir != PortDir::In {
             return Err(GraphError::WrongDirection);
         }
@@ -354,9 +478,17 @@ impl GraphBuilder {
             return Err(GraphError::SelfConnection(from.node));
         }
         let ((fnode, fspec), (tnode, tspec)) = (self.port_spec(from)?, self.port_spec(to)?);
-        let describe = |n: &NodeDesc, s: &PortSpec, dir: &str| format!("{dir} '{}' of '{}' (node {})", s.name, n.kind, n.id.0);
+        let describe = |n: &NodeDesc, s: &PortSpec, dir: &str| {
+            format!("{dir} '{}' of '{}' (node {})", s.name, n.kind, n.id.0)
+        };
         if fspec.kind != tspec.kind {
-            let detail = format!("{} carries {:?} but {} takes {:?}", describe(fnode, fspec, "output"), fspec.kind, describe(tnode, tspec, "input"), tspec.kind);
+            let detail = format!(
+                "{} carries {:?} but {} takes {:?}",
+                describe(fnode, fspec, "output"),
+                fspec.kind,
+                describe(tnode, tspec, "input"),
+                tspec.kind
+            );
             return Err(GraphError::KindMismatch { from, to, detail });
         }
         if !PortFormat::feeds(fspec.format, tspec.format) {
@@ -372,7 +504,18 @@ impl GraphBuilder {
         if self.edges.iter().any(|e| e.from == from && e.to == to) {
             return Err(GraphError::DuplicateEdge(from, to));
         }
-        self.edges.push(Edge { from, to, feedback, gain_db: if gain_db.is_finite() { gain_db.clamp(-120.0, 24.0) } else { 0.0 }, tap, mute: false });
+        self.edges.push(Edge {
+            from,
+            to,
+            feedback,
+            gain_db: if gain_db.is_finite() {
+                gain_db.clamp(-120.0, 24.0)
+            } else {
+                0.0
+            },
+            tap,
+            mute: false,
+        });
         Ok(())
     }
 
@@ -387,7 +530,11 @@ impl GraphBuilder {
             if n == from {
                 return true;
             }
-            for e in self.edges.iter().filter(|e| !e.feedback && e.from.node == n) {
+            for e in self
+                .edges
+                .iter()
+                .filter(|e| !e.feedback && e.from.node == n)
+            {
                 if seen.insert(e.to.node) {
                     stack.push(e.to.node);
                 }
@@ -404,7 +551,11 @@ impl GraphBuilder {
 
     /// Validate and freeze. Fails if a loop is not closed by a feedback edge.
     pub fn snapshot(&self, version: u64) -> Result<GraphSnapshot, GraphError> {
-        let snap = GraphSnapshot { version, nodes: self.nodes.values().cloned().collect(), edges: self.edges.clone() };
+        let snap = GraphSnapshot {
+            version,
+            nodes: self.nodes.values().cloned().collect(),
+            edges: self.edges.clone(),
+        };
         snap.order()?; // proves there is no unbroken cycle
         Ok(snap)
     }
@@ -427,14 +578,26 @@ impl GraphSnapshot {
     fn order(&self) -> Result<Vec<NodeId>, GraphError> {
         let mut indeg: BTreeMap<NodeId, usize> = self.nodes.iter().map(|n| (n.id, 0)).collect();
         for e in self.edges.iter().filter(|e| !e.feedback) {
-            *indeg.get_mut(&e.to.node).ok_or(GraphError::UnknownNode(e.to.node))? += 1;
+            *indeg
+                .get_mut(&e.to.node)
+                .ok_or(GraphError::UnknownNode(e.to.node))? += 1;
         }
-        let mut ready: VecDeque<NodeId> = indeg.iter().filter(|(_, d)| **d == 0).map(|(n, _)| *n).collect();
+        let mut ready: VecDeque<NodeId> = indeg
+            .iter()
+            .filter(|(_, d)| **d == 0)
+            .map(|(n, _)| *n)
+            .collect();
         let mut out = Vec::with_capacity(self.nodes.len());
         while let Some(n) = ready.pop_front() {
             out.push(n);
-            for e in self.edges.iter().filter(|e| !e.feedback && e.from.node == n) {
-                let d = indeg.get_mut(&e.to.node).ok_or(GraphError::UnknownNode(e.to.node))?;
+            for e in self
+                .edges
+                .iter()
+                .filter(|e| !e.feedback && e.from.node == n)
+            {
+                let d = indeg
+                    .get_mut(&e.to.node)
+                    .ok_or(GraphError::UnknownNode(e.to.node))?;
                 *d -= 1;
                 if *d == 0 {
                     ready.push_back(e.to.node);
@@ -442,7 +605,11 @@ impl GraphSnapshot {
             }
         }
         if out.len() != self.nodes.len() {
-            let stuck: Vec<NodeId> = indeg.into_iter().filter(|(_, d)| *d > 0).map(|(n, _)| n).collect();
+            let stuck: Vec<NodeId> = indeg
+                .into_iter()
+                .filter(|(_, d)| *d > 0)
+                .map(|(n, _)| n)
+                .collect();
             return Err(GraphError::Cycle(stuck));
         }
         Ok(out)
@@ -483,7 +650,11 @@ impl GraphSnapshot {
         let mut seen = BTreeSet::new();
         let mut stack = vec![start];
         while let Some(n) = stack.pop() {
-            for e in self.edges.iter().filter(|e| !e.feedback && e.from.node == n) {
+            for e in self
+                .edges
+                .iter()
+                .filter(|e| !e.feedback && e.from.node == n)
+            {
                 if seen.insert(e.to.node) {
                     stack.push(e.to.node);
                 }
@@ -497,7 +668,11 @@ impl GraphSnapshot {
     /// still reach the output while the branches beside the soloed one go quiet.
     pub fn audible(&self) -> BTreeSet<NodeId> {
         let soloed: Vec<NodeId> = self.nodes.iter().filter(|n| n.solo).map(|n| n.id).collect();
-        let mut keep: BTreeSet<NodeId> = if soloed.is_empty() { self.nodes.iter().map(|n| n.id).collect() } else { self.solo_keep(&soloed) };
+        let mut keep: BTreeSet<NodeId> = if soloed.is_empty() {
+            self.nodes.iter().map(|n| n.id).collect()
+        } else {
+            self.solo_keep(&soloed)
+        };
         for n in self.nodes.iter().filter(|n| n.mute) {
             keep.remove(&n.id);
         }
@@ -522,11 +697,19 @@ impl GraphSnapshot {
         for n in &self.nodes {
             if let Some(r) = n.sample_rate {
                 if r != config.sample_rate {
-                    return Err(GraphError::SampleRate { node: n.id, kind: n.kind.clone(), wants: r, graph: config.sample_rate });
+                    return Err(GraphError::SampleRate {
+                        node: n.id,
+                        kind: n.kind.clone(),
+                        wants: r,
+                        graph: config.sample_rate,
+                    });
                 }
             }
             if !n.gain_db.is_finite() {
-                return Err(GraphError::BadConfig(format!("'{}' (node {}) has a non-finite gain", n.kind, n.id.0)));
+                return Err(GraphError::BadConfig(format!(
+                    "'{}' (node {}) has a non-finite gain",
+                    n.kind, n.id.0
+                )));
             }
         }
         let order = self.order()?;
@@ -543,21 +726,30 @@ impl GraphSnapshot {
                 .unwrap_or(0);
             input_align.insert(*id, latest_in);
             // a bypassed node passes its input through with no delay
-            arrival.insert(*id, latest_in + if node.bypass { 0 } else { node.latency.0 });
+            arrival.insert(
+                *id,
+                latest_in + if node.bypass { 0 } else { node.latency.0 },
+            );
         }
         let compensation = self
             .edges
             .iter()
             .enumerate()
             .filter(|(_, e)| !e.feedback)
-            .map(|(i, e)| EdgeDelay { edge: i, frames: input_align[&e.to.node] - arrival[&e.from.node] })
+            .map(|(i, e)| EdgeDelay {
+                edge: i,
+                frames: input_align[&e.to.node] - arrival[&e.from.node],
+            })
             .filter(|d| d.frames > 0)
             .collect();
         let total = arrival.values().copied().max().unwrap_or(0);
         Ok(Schedule {
             version: self.version,
             order,
-            arrival: arrival.into_iter().map(|(n, l)| (n, LatencySamples(l))).collect(),
+            arrival: arrival
+                .into_iter()
+                .map(|(n, l)| (n, LatencySamples(l)))
+                .collect(),
             compensation,
             audible: self.audible(),
             total_latency: LatencySamples(total),
@@ -573,13 +765,22 @@ impl GraphSnapshot {
         for (id, n) in &new {
             match old.get(id) {
                 None => plan.add.push(*id),
-                Some(o) if o.kind != n.kind || o.inputs != n.inputs || o.outputs != n.outputs || o.args != n.args => {
+                Some(o)
+                    if o.kind != n.kind
+                        || o.inputs != n.inputs
+                        || o.outputs != n.outputs
+                        || o.args != n.args =>
+                {
                     plan.replace.push(*id); // a different processor under the same id: build a new one
                 }
                 Some(_) => plan.keep.push(*id),
             }
         }
-        plan.remove = old.keys().filter(|id| !new.contains_key(id)).copied().collect();
+        plan.remove = old
+            .keys()
+            .filter(|id| !new.contains_key(id))
+            .copied()
+            .collect();
         plan.rewired = self.edges != next.edges;
         plan
     }
@@ -709,7 +910,11 @@ pub fn value_at(events: &[AutomationEvent], initial: f32, frame: u64) -> f32 {
         match e.kind {
             AutomationKind::Set(x) => v = x,
             AutomationKind::RampTo { value, frames } => {
-                let t = if frames == 0 { 1.0 } else { ((frame - e.frame) as f32 / frames as f32).min(1.0) };
+                let t = if frames == 0 {
+                    1.0
+                } else {
+                    ((frame - e.frame) as f32 / frames as f32).min(1.0)
+                };
                 v += (value - v) * t;
                 if t >= 1.0 {
                     v = value;
@@ -735,7 +940,13 @@ pub struct Reclaimer<T> {
 
 pub fn reclaimer<T>(capacity: usize) -> (RetireSender<T>, Reclaimer<T>) {
     let (tx, rx) = rtrb::RingBuffer::new(capacity.max(1));
-    (RetireSender { tx, dropped_on_full: 0 }, Reclaimer { rx })
+    (
+        RetireSender {
+            tx,
+            dropped_on_full: 0,
+        },
+        Reclaimer { rx },
+    )
 }
 
 impl<T> RetireSender<T> {
@@ -776,10 +987,17 @@ mod tests {
         vec![PortSpec::new(name, f)]
     }
     fn node(g: &mut GraphBuilder, kind: &str, lat: u32) -> NodeId {
-        g.add_node(kind, p("in", stereo()), p("out", stereo()), LatencySamples(lat)).unwrap()
+        g.add_node(
+            kind,
+            p("in", stereo()),
+            p("out", stereo()),
+            LatencySamples(lat),
+        )
+        .unwrap()
     }
     fn link(g: &mut GraphBuilder, a: NodeId, b: NodeId) {
-        g.connect(PortId::output(a, 0), PortId::input(b, 0)).unwrap();
+        g.connect(PortId::output(a, 0), PortId::input(b, 0))
+            .unwrap();
     }
     fn cfg() -> ProcessConfig {
         ProcessConfig::new(48000, 512, 2)
@@ -788,7 +1006,11 @@ mod tests {
     #[test]
     fn a_serial_chain_is_ordered_and_its_latencies_add_up() {
         let mut g = GraphBuilder::new();
-        let (a, b, c) = (node(&mut g, "src", 0), node(&mut g, "eq", 0), node(&mut g, "limiter", 72));
+        let (a, b, c) = (
+            node(&mut g, "src", 0),
+            node(&mut g, "eq", 0),
+            node(&mut g, "limiter", 72),
+        );
         link(&mut g, a, b);
         link(&mut g, b, c);
         let s = g.snapshot(1).unwrap().compile(&cfg()).unwrap();
@@ -827,27 +1049,48 @@ mod tests {
         let (a, b) = (node(&mut g, "src", 0), node(&mut g, "limiter", 72));
         link(&mut g, a, b);
         g.node_mut(b).unwrap().bypass = true;
-        assert_eq!(g.snapshot(1).unwrap().compile(&cfg()).unwrap().total_latency, LatencySamples(0));
+        assert_eq!(
+            g.snapshot(1)
+                .unwrap()
+                .compile(&cfg())
+                .unwrap()
+                .total_latency,
+            LatencySamples(0)
+        );
     }
 
     #[test]
     fn loops_are_refused_unless_closed_by_a_feedback_edge() {
         let mut g = GraphBuilder::new();
-        let (a, b, c) = (node(&mut g, "src", 0), node(&mut g, "delay", 0), node(&mut g, "out", 0));
+        let (a, b, c) = (
+            node(&mut g, "src", 0),
+            node(&mut g, "delay", 0),
+            node(&mut g, "out", 0),
+        );
         link(&mut g, a, b);
         link(&mut g, b, c);
-        g.connect(PortId::output(c, 0), PortId::input(b, 0)).unwrap(); // closes b -> c -> b
+        g.connect(PortId::output(c, 0), PortId::input(b, 0))
+            .unwrap(); // closes b -> c -> b
         match g.snapshot(1) {
             Err(GraphError::Cycle(nodes)) => assert!(nodes.contains(&b) && nodes.contains(&c)),
             other => panic!("expected a cycle, got {other:?}"),
         }
         let mut g = GraphBuilder::new();
-        let (a, b, c) = (node(&mut g, "src", 0), node(&mut g, "delay", 0), node(&mut g, "out", 0));
+        let (a, b, c) = (
+            node(&mut g, "src", 0),
+            node(&mut g, "delay", 0),
+            node(&mut g, "out", 0),
+        );
         link(&mut g, a, b);
         link(&mut g, b, c);
-        g.connect_feedback(PortId::output(c, 0), PortId::input(b, 0)).unwrap();
+        g.connect_feedback(PortId::output(c, 0), PortId::input(b, 0))
+            .unwrap();
         let s = g.snapshot(1).unwrap().compile(&cfg()).unwrap();
-        assert_eq!(s.order, vec![a, b, c], "the feedback edge does not constrain the order");
+        assert_eq!(
+            s.order,
+            vec![a, b, c],
+            "the feedback edge does not constrain the order"
+        );
     }
 
     #[test]
@@ -855,22 +1098,77 @@ mod tests {
         let mut g = GraphBuilder::new();
         let a = node(&mut g, "a", 0);
         let b = node(&mut g, "b", 0);
-        let five1 = g.add_node("up", p("in", stereo()), p("out", PortFormat::Layout(ChannelLayout::Surround51)), LatencySamples(0)).unwrap();
-        let any = g.add_node("meter", p("in", PortFormat::Any), vec![], LatencySamples(0)).unwrap();
-        let array = g.add_node("array", p("in", stereo()), p("out", PortFormat::Channels(12)), LatencySamples(0)).unwrap();
-        assert_eq!(g.connect(PortId::input(a, 0), PortId::input(b, 0)), Err(GraphError::WrongDirection));
-        assert_eq!(g.connect(PortId::output(a, 0), PortId::output(b, 0)), Err(GraphError::WrongDirection));
-        assert!(matches!(g.connect(PortId::output(a, 3), PortId::input(b, 0)), Err(GraphError::UnknownPort(_))));
-        assert!(matches!(g.connect(PortId::output(NodeId(99), 0), PortId::input(b, 0)), Err(GraphError::UnknownNode(_))));
-        assert_eq!(g.connect(PortId::output(a, 0), PortId::input(a, 0)), Err(GraphError::SelfConnection(a)));
-        assert!(matches!(g.connect(PortId::output(five1, 0), PortId::input(b, 0)), Err(GraphError::IncompatibleFormats { .. })), "5.1 cannot feed a stereo input");
-        g.connect(PortId::output(five1, 0), PortId::input(any, 0)).unwrap();
-        g.connect(PortId::output(array, 0), PortId::input(any, 0)).unwrap();
-        g.connect(PortId::output(a, 0), PortId::input(b, 0)).unwrap();
-        assert!(matches!(g.connect(PortId::output(a, 0), PortId::input(b, 0)), Err(GraphError::DuplicateEdge(..))));
-        assert!(!PortFormat::feeds(PortFormat::Channels(12), PortFormat::Channels(8)));
-        assert!(!PortFormat::feeds(PortFormat::Channels(2), PortFormat::Layout(ChannelLayout::Stereo)), "a bare 2-channel bus is not silently stereo: it needs a conversion node");
-        assert!(PortFormat::feeds(PortFormat::Channels(2), PortFormat::Channels(2)));
+        let five1 = g
+            .add_node(
+                "up",
+                p("in", stereo()),
+                p("out", PortFormat::Layout(ChannelLayout::Surround51)),
+                LatencySamples(0),
+            )
+            .unwrap();
+        let any = g
+            .add_node("meter", p("in", PortFormat::Any), vec![], LatencySamples(0))
+            .unwrap();
+        let array = g
+            .add_node(
+                "array",
+                p("in", stereo()),
+                p("out", PortFormat::Channels(12)),
+                LatencySamples(0),
+            )
+            .unwrap();
+        assert_eq!(
+            g.connect(PortId::input(a, 0), PortId::input(b, 0)),
+            Err(GraphError::WrongDirection)
+        );
+        assert_eq!(
+            g.connect(PortId::output(a, 0), PortId::output(b, 0)),
+            Err(GraphError::WrongDirection)
+        );
+        assert!(matches!(
+            g.connect(PortId::output(a, 3), PortId::input(b, 0)),
+            Err(GraphError::UnknownPort(_))
+        ));
+        assert!(matches!(
+            g.connect(PortId::output(NodeId(99), 0), PortId::input(b, 0)),
+            Err(GraphError::UnknownNode(_))
+        ));
+        assert_eq!(
+            g.connect(PortId::output(a, 0), PortId::input(a, 0)),
+            Err(GraphError::SelfConnection(a))
+        );
+        assert!(
+            matches!(
+                g.connect(PortId::output(five1, 0), PortId::input(b, 0)),
+                Err(GraphError::IncompatibleFormats { .. })
+            ),
+            "5.1 cannot feed a stereo input"
+        );
+        g.connect(PortId::output(five1, 0), PortId::input(any, 0))
+            .unwrap();
+        g.connect(PortId::output(array, 0), PortId::input(any, 0))
+            .unwrap();
+        g.connect(PortId::output(a, 0), PortId::input(b, 0))
+            .unwrap();
+        assert!(matches!(
+            g.connect(PortId::output(a, 0), PortId::input(b, 0)),
+            Err(GraphError::DuplicateEdge(..))
+        ));
+        assert!(!PortFormat::feeds(
+            PortFormat::Channels(12),
+            PortFormat::Channels(8)
+        ));
+        assert!(
+            !PortFormat::feeds(
+                PortFormat::Channels(2),
+                PortFormat::Layout(ChannelLayout::Stereo)
+            ),
+            "a bare 2-channel bus is not silently stereo: it needs a conversion node"
+        );
+        assert!(PortFormat::feeds(
+            PortFormat::Channels(2),
+            PortFormat::Channels(2)
+        ));
     }
 
     #[test]
@@ -888,11 +1186,17 @@ mod tests {
         let all: BTreeSet<_> = [src, a, b, mix, out].into_iter().collect();
         assert_eq!(g.snapshot(1).unwrap().audible(), all);
         g.node_mut(b).unwrap().mute = true;
-        assert_eq!(g.snapshot(1).unwrap().audible(), all.iter().copied().filter(|n| *n != b).collect());
+        assert_eq!(
+            g.snapshot(1).unwrap().audible(),
+            all.iter().copied().filter(|n| *n != b).collect()
+        );
         g.node_mut(b).unwrap().mute = false;
         g.node_mut(a).unwrap().solo = true;
         let aud = g.snapshot(1).unwrap().audible();
-        assert!(aud.contains(&a) && aud.contains(&src) && aud.contains(&mix) && aud.contains(&out), "the path through the soloed node stays");
+        assert!(
+            aud.contains(&a) && aud.contains(&src) && aud.contains(&mix) && aud.contains(&out),
+            "the path through the soloed node stays"
+        );
         assert!(!aud.contains(&b), "the sibling branch goes quiet");
         g.node_mut(b).unwrap().solo = true; // two solos: both branches stay
         assert_eq!(g.snapshot(1).unwrap().audible(), all);
@@ -903,18 +1207,32 @@ mod tests {
     #[test]
     fn a_diff_says_what_a_safe_swap_must_build_keep_and_retire() {
         let mut g = GraphBuilder::new();
-        let (a, b, c) = (node(&mut g, "src", 0), node(&mut g, "eq", 0), node(&mut g, "out", 0));
+        let (a, b, c) = (
+            node(&mut g, "src", 0),
+            node(&mut g, "eq", 0),
+            node(&mut g, "out", 0),
+        );
         link(&mut g, a, b);
         link(&mut g, b, c);
         let v1 = g.snapshot(1).unwrap();
         // identical graph: nothing to do
         let same = v1.diff(&g.snapshot(2).unwrap());
-        assert_eq!((same.keep.len(), same.add.len(), same.remove.len(), same.rewired), (3, 0, 0, false));
+        assert_eq!(
+            (
+                same.keep.len(),
+                same.add.len(),
+                same.remove.len(),
+                same.rewired
+            ),
+            (3, 0, 0, false)
+        );
         assert!(!same.needs_new_processors());
         // insert a compressor between eq and out
         let comp = node(&mut g, "comp", 32);
         g.remove_node(c).unwrap();
-        let out2 = g.add_node("out", p("in", stereo()), vec![], LatencySamples(0)).unwrap();
+        let out2 = g
+            .add_node("out", p("in", stereo()), vec![], LatencySamples(0))
+            .unwrap();
         link(&mut g, b, comp);
         link(&mut g, comp, out2);
         let plan = v1.diff(&g.snapshot(3).unwrap());
@@ -929,9 +1247,19 @@ mod tests {
         let n = NodeId(1);
         let mut lane = AutomationLane::new();
         for (frame, v) in [(700u64, 3.0f32), (100, 1.0), (512, 2.0), (512, 2.5)] {
-            assert!(lane.push(AutomationEvent { node: n, param: 0, frame, kind: AutomationKind::Set(v) }));
+            assert!(lane.push(AutomationEvent {
+                node: n,
+                param: 0,
+                frame,
+                kind: AutomationKind::Set(v)
+            }));
         }
-        assert!(!lane.push(AutomationEvent { node: n, param: 0, frame: 1, kind: AutomationKind::Set(f32::NAN) }));
+        assert!(!lane.push(AutomationEvent {
+            node: n,
+            param: 0,
+            frame: 1,
+            kind: AutomationKind::Set(f32::NAN)
+        }));
         let mut seen = Vec::new();
         for block in 0..3u64 {
             let (s, e) = (block * 512, block * 512 + 512);
@@ -940,11 +1268,22 @@ mod tests {
                 seen.push((ev.frame, ev.kind));
             }
         }
-        assert_eq!(seen.iter().map(|x| x.0).collect::<Vec<_>>(), vec![100, 512, 512, 700]);
-        assert_eq!(seen[1].1, AutomationKind::Set(2.0), "events at one frame keep their insertion order");
+        assert_eq!(
+            seen.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![100, 512, 512, 700]
+        );
+        assert_eq!(
+            seen[1].1,
+            AutomationKind::Set(2.0),
+            "events at one frame keep their insertion order"
+        );
         assert!(lane.due(0, 1024).is_empty(), "each event is delivered once");
         lane.seek(500);
-        assert_eq!(lane.due(500, 1000).len(), 3, "after a seek the later events come again");
+        assert_eq!(
+            lane.due(500, 1000).len(),
+            3,
+            "after a seek the later events come again"
+        );
         lane.seek(0);
         assert_eq!(lane.due(0, 10_000).len(), 4);
     }
@@ -953,8 +1292,21 @@ mod tests {
     fn value_at_steps_and_ramps() {
         let n = NodeId(1);
         let ev = [
-            AutomationEvent { node: n, param: 0, frame: 100, kind: AutomationKind::Set(1.0) },
-            AutomationEvent { node: n, param: 0, frame: 200, kind: AutomationKind::RampTo { value: 3.0, frames: 100 } },
+            AutomationEvent {
+                node: n,
+                param: 0,
+                frame: 100,
+                kind: AutomationKind::Set(1.0),
+            },
+            AutomationEvent {
+                node: n,
+                param: 0,
+                frame: 200,
+                kind: AutomationKind::RampTo {
+                    value: 3.0,
+                    frames: 100,
+                },
+            },
         ];
         assert_eq!(value_at(&ev, 0.5, 50), 0.5);
         assert_eq!(value_at(&ev, 0.5, 100), 1.0);
@@ -965,11 +1317,31 @@ mod tests {
     #[test]
     fn the_config_rejects_absurd_values() {
         assert!(ProcessConfig::new(48000, 512, 2).validate().is_ok());
-        for bad in [ProcessConfig::new(100, 512, 2), ProcessConfig::new(48000, 0, 2), ProcessConfig::new(48000, 512, 0), ProcessConfig::new(48000, 512, 1000), ProcessConfig::new(9_000_000, 512, 2)] {
-            assert!(matches!(bad.validate(), Err(GraphError::BadConfig(_))), "{bad:?}");
+        for bad in [
+            ProcessConfig::new(100, 512, 2),
+            ProcessConfig::new(48000, 0, 2),
+            ProcessConfig::new(48000, 512, 0),
+            ProcessConfig::new(48000, 512, 1000),
+            ProcessConfig::new(9_000_000, 512, 2),
+        ] {
+            assert!(
+                matches!(bad.validate(), Err(GraphError::BadConfig(_))),
+                "{bad:?}"
+            );
         }
-        assert!(GraphBuilder::new().snapshot(1).unwrap().compile(&ProcessConfig::new(1, 1, 1)).is_err());
-        assert_eq!((SampleFormat::I24.bits(), SampleFormat::F32.is_float(), SampleFormat::I32.is_float()), (24, true, false));
+        assert!(GraphBuilder::new()
+            .snapshot(1)
+            .unwrap()
+            .compile(&ProcessConfig::new(1, 1, 1))
+            .is_err());
+        assert_eq!(
+            (
+                SampleFormat::I24.bits(),
+                SampleFormat::F32.is_float(),
+                SampleFormat::I32.is_float()
+            ),
+            (24, true, false)
+        );
     }
 
     #[test]
@@ -988,7 +1360,10 @@ mod tests {
         assert!(tx.retire(Noisy(drops.clone())).is_ok());
         assert_eq!(drops.load(Ordering::SeqCst), 0, "retiring frees nothing");
         let rejected = tx.retire(Noisy(drops.clone()));
-        assert!(rejected.is_err(), "a full queue hands the object back instead of dropping it");
+        assert!(
+            rejected.is_err(),
+            "a full queue hands the object back instead of dropping it"
+        );
         assert_eq!(drops.load(Ordering::SeqCst), 0);
         assert_eq!(tx.full_count(), 1);
         assert_eq!(rc.collect(), 2);

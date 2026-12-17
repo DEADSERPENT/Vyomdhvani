@@ -63,7 +63,11 @@ pub enum Update {
     /// New mute and solo state, in node order.
     Masks(Box<[NodeMask]>),
     /// Set a parameter now.
-    Param { node: NodeId, param: u16, value: f32 },
+    Param {
+        node: NodeId,
+        param: u16,
+        value: f32,
+    },
     /// Move the timeline.
     Seek(u64),
 }
@@ -121,8 +125,16 @@ pub fn channel(updates: usize, retired: usize) -> (Arc<ControlEnd>, RenderEnd) {
     let (ptx, prx) = RingBuffer::new(updates.max(2));
     let (rtx, rrx) = RingBuffer::new(retired.max(4));
     (
-        Arc::new(ControlEnd { to_render: Mutex::new(ptx), from_render: Mutex::new(rrx), published: AtomicU64::new(0), reclaimed: AtomicU64::new(0) }),
-        RenderEnd { from_control: prx, to_control: rtx },
+        Arc::new(ControlEnd {
+            to_render: Mutex::new(ptx),
+            from_render: Mutex::new(rrx),
+            published: AtomicU64::new(0),
+            reclaimed: AtomicU64::new(0),
+        }),
+        RenderEnd {
+            from_control: prx,
+            to_control: rtx,
+        },
     )
 }
 
@@ -150,14 +162,35 @@ pub struct GraphRunner {
 }
 
 impl GraphRunner {
-    pub fn new(initial: Box<Executor>, end: RenderEnd, telem: Option<EventSender>) -> Result<Self, GraphError> {
+    pub fn new(
+        initial: Box<Executor>,
+        end: RenderEnd,
+        telem: Option<EventSender>,
+    ) -> Result<Self, GraphError> {
         let sig = initial.io_signature().clone();
         if sig.inputs.len() > MAX_IO || sig.outputs.len() > MAX_IO {
-            return Err(GraphError::Prepare(format!("a runner supports at most {MAX_IO} inputs and outputs")));
+            return Err(GraphError::Prepare(format!(
+                "a runner supports at most {MAX_IO} inputs and outputs"
+            )));
         }
         let config = *initial.config();
-        let fade_bufs = sig.outputs.iter().map(|&c| vec![0.0; config.max_block_frames * c]).collect();
-        Ok(Self { active: initial, fading: None, end, sig, config, fade_bufs, pending: None, stalled: false, telem, budget_per_frame_ns: 1e9 / config.sample_rate as f64 })
+        let fade_bufs = sig
+            .outputs
+            .iter()
+            .map(|&c| vec![0.0; config.max_block_frames * c])
+            .collect();
+        Ok(Self {
+            active: initial,
+            fading: None,
+            end,
+            sig,
+            config,
+            fade_bufs,
+            pending: None,
+            stalled: false,
+            telem,
+            budget_per_frame_ns: 1e9 / config.sample_rate as f64,
+        })
     }
 
     pub fn io_signature(&self) -> IoSignature {
@@ -219,13 +252,19 @@ impl GraphRunner {
                 break;
             }
             self.stalled = false;
-            let Ok(u) = self.end.from_control.pop() else { break };
+            let Ok(u) = self.end.from_control.pop() else {
+                break;
+            };
             match u {
                 Update::Graph(mut g) => {
                     // several graphs queued: the older ones were superseded before they were heard, so hand them
                     // straight back and adopt the newest
-                    while matches!(self.end.from_control.peek(), Ok(Update::Graph(_))) && self.end.to_control.slots() >= 2 {
-                        let Ok(Update::Graph(next)) = self.end.from_control.pop() else { break };
+                    while matches!(self.end.from_control.peek(), Ok(Update::Graph(_)))
+                        && self.end.to_control.slots() >= 2
+                    {
+                        let Ok(Update::Graph(next)) = self.end.from_control.pop() else {
+                            break;
+                        };
                         self.retire(Update::Graph(std::mem::replace(&mut g, next)));
                     }
                     self.adopt(g)
@@ -261,7 +300,11 @@ impl GraphRunner {
             self.retire(Update::Graph(prev.old));
         }
         let total = ((SWAP_CROSSFADE_MS * 0.001 * self.config.sample_rate as f64) as usize).max(1);
-        self.fading = Some(Fade { old, left: total, total });
+        self.fading = Some(Fade {
+            old,
+            left: total,
+            total,
+        });
         let took = started.elapsed().as_nanos().min(u32::MAX as u128) as u32;
         let latency = self.active.latency().0;
         if let Some(t) = self.telem.as_mut() {
@@ -284,7 +327,16 @@ impl GraphRunner {
                 in_s[k] = b.get(at * ch..(at + len) * ch).unwrap_or(&[]);
             }
             let ins = &in_s[..inputs.len().min(MAX_IO)];
-            let mut out_s: [&mut [f32]; MAX_IO] = [&mut [], &mut [], &mut [], &mut [], &mut [], &mut [], &mut [], &mut []];
+            let mut out_s: [&mut [f32]; MAX_IO] = [
+                &mut [],
+                &mut [],
+                &mut [],
+                &mut [],
+                &mut [],
+                &mut [],
+                &mut [],
+                &mut [],
+            ];
             let nout = outputs.len().min(MAX_IO);
             for (k, b) in outputs.iter_mut().enumerate().take(MAX_IO) {
                 let ch = self.sig.outputs.get(k).copied().unwrap_or(1);
@@ -294,7 +346,16 @@ impl GraphRunner {
             self.active.process(ins, &mut out_s[..nout], len);
 
             if let Some(f) = &mut self.fading {
-                let mut fb: [&mut [f32]; MAX_IO] = [&mut [], &mut [], &mut [], &mut [], &mut [], &mut [], &mut [], &mut []];
+                let mut fb: [&mut [f32]; MAX_IO] = [
+                    &mut [],
+                    &mut [],
+                    &mut [],
+                    &mut [],
+                    &mut [],
+                    &mut [],
+                    &mut [],
+                    &mut [],
+                ];
                 for (k, b) in self.fade_bufs.iter_mut().enumerate() {
                     let n = len * self.sig.outputs[k];
                     fb[k] = &mut b[..n];
@@ -362,10 +423,14 @@ pub struct CompileOutcome {
 
 /// Compile a request into a runnable graph on the calling thread. This is what the compiler thread runs; offline
 /// callers (export) use it directly.
-pub fn compile_now(req: &CompileRequest, factory: &dyn ProcessorFactory) -> Result<Executor, GraphError> {
+pub fn compile_now(
+    req: &CompileRequest,
+    factory: &dyn ProcessorFactory,
+) -> Result<Executor, GraphError> {
     let mut exec = Executor::prepare(&req.snapshot, &req.config, factory, req.options)?;
     if !req.automation.is_empty() {
-        let plan = AutomationPlan::compile(&req.automation, &exec.catalog()).map_err(GraphError::Prepare)?;
+        let plan = AutomationPlan::compile(&req.automation, &exec.catalog())
+            .map_err(GraphError::Prepare)?;
         exec.set_plan(Some(Box::new(plan)));
     }
     exec.warm_up();
@@ -394,16 +459,31 @@ pub struct GraphCompiler {
 
 impl GraphCompiler {
     /// `expected` is the running graph's `IoSignature`; a graph that differs is refused before it is published.
-    pub fn start(control: Arc<ControlEnd>, factory: Arc<dyn ProcessorFactory>, expected: Option<IoSignature>, telem: Option<EventSender>) -> Self {
+    pub fn start(
+        control: Arc<ControlEnd>,
+        factory: Arc<dyn ProcessorFactory>,
+        expected: Option<IoSignature>,
+        telem: Option<EventSender>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<Msg>();
         let (otx, outcomes) = mpsc::channel();
-        let shared = Arc::new(CompilerShared { submitted: AtomicU64::new(0), resolved: AtomicU64::new(0), last_error: Mutex::new(None) });
+        let shared = Arc::new(CompilerShared {
+            submitted: AtomicU64::new(0),
+            resolved: AtomicU64::new(0),
+            last_error: Mutex::new(None),
+        });
         let (sh, ctl) = (shared.clone(), control.clone());
         let worker = std::thread::Builder::new()
             .name("graph-compiler".into())
             .spawn(move || compiler_loop(rx, otx, sh, ctl, factory, expected, telem))
             .expect("spawn graph compiler");
-        Self { tx, shared, outcomes, control, worker: Some(worker) }
+        Self {
+            tx,
+            shared,
+            outcomes,
+            control,
+            worker: Some(worker),
+        }
     }
 
     /// Queue a request. Returns immediately. If a newer request arrives before this one starts, this one is skipped.
@@ -420,13 +500,19 @@ impl GraphCompiler {
     }
 
     pub fn last_error(&self) -> Option<String> {
-        self.shared.last_error.lock().expect("compiler error slot").clone()
+        self.shared
+            .last_error
+            .lock()
+            .expect("compiler error slot")
+            .clone()
     }
 
     /// Wait until every submitted request has been compiled, skipped or has failed.
     pub fn wait_idle(&self, timeout: Duration) -> bool {
         let end = Instant::now() + timeout;
-        while self.shared.resolved.load(Ordering::Acquire) < self.shared.submitted.load(Ordering::Acquire) {
+        while self.shared.resolved.load(Ordering::Acquire)
+            < self.shared.submitted.load(Ordering::Acquire)
+        {
             if Instant::now() > end {
                 return false;
             }
@@ -492,11 +578,19 @@ fn compiler_loop(
         let version = req.snapshot.version;
         let nodes = req.snapshot.nodes.len() as u32;
         // a panic in a processor factory must not take the compiler, or the running graph, down with it
-        let built = catch_unwind(AssertUnwindSafe(|| compile_now(&req, factory.as_ref()))).unwrap_or_else(|_| Err(GraphError::Prepare("a processor panicked while the graph was being built".into())));
+        let built = catch_unwind(AssertUnwindSafe(|| compile_now(&req, factory.as_ref())))
+            .unwrap_or_else(|_| {
+                Err(GraphError::Prepare(
+                    "a processor panicked while the graph was being built".into(),
+                ))
+            });
         let result: Result<(), String> = match built {
             Ok(exec) => {
                 if expected.as_ref().is_some_and(|s| s != exec.io_signature()) {
-                    Err("the new graph has different inputs or outputs from the running one".to_string())
+                    Err(
+                        "the new graph has different inputs or outputs from the running one"
+                            .to_string(),
+                    )
                 } else {
                     publish_with_retry(&control, Update::Graph(Box::new(exec)))
                 }
@@ -506,7 +600,11 @@ fn compiler_loop(
         let took = started.elapsed();
         if let Some(t) = telem.as_mut() {
             match &result {
-                Ok(()) => t.graph_compiled(version, took.as_micros().min(u32::MAX as u128) as u32, nodes),
+                Ok(()) => t.graph_compiled(
+                    version,
+                    took.as_micros().min(u32::MAX as u128) as u32,
+                    nodes,
+                ),
                 Err(_) => t.compile_failed(version),
             }
         }
@@ -514,7 +612,11 @@ fn compiler_loop(
             Ok(()) => *shared.last_error.lock().expect("compiler error slot") = None,
             Err(e) => *shared.last_error.lock().expect("compiler error slot") = Some(e.clone()),
         }
-        let _ = otx.send(CompileOutcome { version, result, took });
+        let _ = otx.send(CompileOutcome {
+            version,
+            result,
+            took,
+        });
         shared.resolved.fetch_add(1, Ordering::AcqRel);
         control.reclaim();
     }

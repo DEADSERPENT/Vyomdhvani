@@ -3,7 +3,8 @@ name = "spatial-engine"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 audio-types.workspace = true
@@ -12,3 +13,6 @@ audio-upmix.workspace = true
 audio-hrtf.workspace = true
 ambisonics.workspace = true
 audio-dsp.workspace = true
+
+[lints]
+workspace = true

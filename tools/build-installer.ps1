@@ -8,6 +8,9 @@ $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $root
 
+# One copy of the splash artwork: the application's. The setup window uses the same file, copied in at build time.
+Copy-Item frontend\public\splash-art.js setup\ui\art.js -Force
+
 Write-Host "1/4 application and MSI"
 Push-Location app; npm run build; if ($LASTEXITCODE) { throw "app build failed" }; Pop-Location
 

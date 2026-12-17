@@ -140,14 +140,60 @@ impl FxSettings {
     /// Everything off: the rack is bit-exact bypass.
     pub const OFF: FxSettings = FxSettings {
         order: DEFAULT_ORDER,
-        filters: FilterSettings { hp_enabled: false, hp_hz: 80.0, lp_enabled: false, lp_hz: 16000.0 },
-        comp: CompSettings { enabled: false, threshold_db: -18.0, ratio: 3.0, attack_ms: 10.0, release_ms: 120.0, knee_db: 6.0, makeup_db: 0.0 },
-        sat: SatSettings { enabled: false, drive_db: 6.0, mix: 1.0 },
-        width: WidthSettings { enabled: false, width: 1.0, mid_db: 0.0, side_db: 0.0 },
-        crossfeed: CrossfeedSettings { enabled: false, level_db: -6.0, cutoff_hz: 700.0 },
-        modulation: ModSettings { enabled: false, kind: ModKind::Chorus, rate_hz: 0.8, depth: 0.5, feedback: 0.2, mix: 0.5 },
-        delay: DelaySettings { enabled: false, time_ms: 350.0, feedback: 0.35, mix: 0.25, ping_pong: false },
-        reverb: ReverbSettings { enabled: false, decay_secs: 1.8, damping: 0.5, predelay_ms: 20.0, early: 0.5, mix: 0.2 },
+        filters: FilterSettings {
+            hp_enabled: false,
+            hp_hz: 80.0,
+            lp_enabled: false,
+            lp_hz: 16000.0,
+        },
+        comp: CompSettings {
+            enabled: false,
+            threshold_db: -18.0,
+            ratio: 3.0,
+            attack_ms: 10.0,
+            release_ms: 120.0,
+            knee_db: 6.0,
+            makeup_db: 0.0,
+        },
+        sat: SatSettings {
+            enabled: false,
+            drive_db: 6.0,
+            mix: 1.0,
+        },
+        width: WidthSettings {
+            enabled: false,
+            width: 1.0,
+            mid_db: 0.0,
+            side_db: 0.0,
+        },
+        crossfeed: CrossfeedSettings {
+            enabled: false,
+            level_db: -6.0,
+            cutoff_hz: 700.0,
+        },
+        modulation: ModSettings {
+            enabled: false,
+            kind: ModKind::Chorus,
+            rate_hz: 0.8,
+            depth: 0.5,
+            feedback: 0.2,
+            mix: 0.5,
+        },
+        delay: DelaySettings {
+            enabled: false,
+            time_ms: 350.0,
+            feedback: 0.35,
+            mix: 0.25,
+            ping_pong: false,
+        },
+        reverb: ReverbSettings {
+            enabled: false,
+            decay_secs: 1.8,
+            damping: 0.5,
+            predelay_ms: 20.0,
+            early: 0.5,
+            mix: 0.2,
+        },
     };
 
     pub fn any_enabled(&self) -> bool {
@@ -173,7 +219,11 @@ impl Default for FxSettings {
 
 #[inline]
 fn flush(x: f64) -> f64 {
-    if x.abs() < 1e-30 || !x.is_finite() { 0.0 } else { x }
+    if x.abs() < 1e-30 || !x.is_finite() {
+        0.0
+    } else {
+        x
+    }
 }
 
 /// Ring buffer of interleaved-free per-channel history with fractional (linear) reads.
@@ -185,7 +235,10 @@ struct Ring {
 
 impl Ring {
     fn new(len: usize) -> Self {
-        Self { buf: vec![0.0; len.max(4)], pos: 0 }
+        Self {
+            buf: vec![0.0; len.max(4)],
+            pos: 0,
+        }
     }
     #[inline]
     fn push(&mut self, x: f64) {
@@ -223,7 +276,11 @@ struct Slot<T: Effect> {
 
 impl<T: Effect> Slot<T> {
     fn new(fx: T, rate: u32) -> Self {
-        Self { fx, en: Smoothed::new(0.0, rate, TOGGLE_FADE_SECS), dirty: false }
+        Self {
+            fx,
+            en: Smoothed::new(0.0, rate, TOGGLE_FADE_SECS),
+            dirty: false,
+        }
     }
 
     fn set_enabled(&mut self, on: bool) {
@@ -281,11 +338,22 @@ struct Filters {
 
 impl Filters {
     fn new(rate: u32, ch: usize) -> Self {
-        Self { ch, rate: rate as f64, hp: None, lp: None, hp_state: vec![Biquad::default(); ch], lp_state: vec![Biquad::default(); ch] }
+        Self {
+            ch,
+            rate: rate as f64,
+            hp: None,
+            lp: None,
+            hp_state: vec![Biquad::default(); ch],
+            lp_state: vec![Biquad::default(); ch],
+        }
     }
     fn set(&mut self, s: &FilterSettings) {
-        self.hp = s.hp_enabled.then(|| BiquadCoeffs::highpass(self.rate, s.hp_hz as f64));
-        self.lp = s.lp_enabled.then(|| BiquadCoeffs::lowpass(self.rate, s.lp_hz as f64));
+        self.hp = s
+            .hp_enabled
+            .then(|| BiquadCoeffs::highpass(self.rate, s.hp_hz as f64));
+        self.lp = s
+            .lp_enabled
+            .then(|| BiquadCoeffs::lowpass(self.rate, s.lp_hz as f64));
     }
 }
 
@@ -330,7 +398,19 @@ pub struct Compressor {
 
 impl Compressor {
     pub fn new(rate: u32, ch: usize) -> Self {
-        let mut c = Self { ch, rate: rate as f64, threshold: -18.0, ratio: 3.0, knee: 6.0, makeup: 0.0, att: 0.0, rel: 0.0, env_rel: 0.0, env: 0.0, gr_db: 0.0 };
+        let mut c = Self {
+            ch,
+            rate: rate as f64,
+            threshold: -18.0,
+            ratio: 3.0,
+            knee: 6.0,
+            makeup: 0.0,
+            att: 0.0,
+            rel: 0.0,
+            env_rel: 0.0,
+            env: 0.0,
+            gr_db: 0.0,
+        };
         c.set(&FxSettings::OFF.comp);
         c
     }
@@ -385,9 +465,17 @@ impl Effect for Compressor {
             // Linked detector: loudest channel, instant attack, release-shaped decay.
             let peak = frame.iter().fold(0.0f64, |m, s| m.max((*s as f64).abs()));
             self.env = peak.max(self.env * self.env_rel);
-            let level_db = if self.env > 1e-9 { 20.0 * self.env.log10() } else { -180.0 };
+            let level_db = if self.env > 1e-9 {
+                20.0 * self.env.log10()
+            } else {
+                -180.0
+            };
             let target = self.reduction_db(level_db);
-            let coef = if target < self.gr_db { self.att } else { self.rel };
+            let coef = if target < self.gr_db {
+                self.att
+            } else {
+                self.rel
+            };
             self.gr_db = flush(self.gr_db + (target - self.gr_db) * coef);
             let g = db_to_lin(self.gr_db + self.makeup);
             for s in frame {
@@ -433,7 +521,7 @@ impl Effect for Width {
         if self.ch != 2 {
             return;
         }
-        for f in buf.chunks_exact_mut(2) {
+        for f in buf.as_chunks_mut::<2>().0 {
             let (l, r) = (f[0] as f64, f[1] as f64);
             let m = (l + r) * 0.5 * self.mid;
             let s = (l - r) * 0.5 * self.side;
@@ -484,7 +572,7 @@ impl Effect for Crossfeed {
             return;
         }
         let norm = 1.0 / (1.0 + self.c); // low frequencies of a mono signal stay at unity
-        for f in buf.chunks_exact_mut(2) {
+        for f in buf.as_chunks_mut::<2>().0 {
             let (l, r) = (f[0] as f64, f[1] as f64);
             self.dl.push(l);
             self.dr.push(r);
@@ -530,7 +618,9 @@ impl Modulation {
             feedback: 0.0,
             mix: 0.5,
             phase: 0.0,
-            rings: (0..ch).map(|_| Ring::new((0.08 * rate as f64) as usize + 8)).collect(),
+            rings: (0..ch)
+                .map(|_| Ring::new((0.08 * rate as f64) as usize + 8))
+                .collect(),
             fb: vec![0.0; ch],
             ap_x: vec![[0.0; 4]; ch],
             ap_y: vec![[0.0; 4]; ch],
@@ -555,7 +645,11 @@ impl Effect for Modulation {
                 let x = *s as f64;
                 let wet = match self.kind {
                     ModKind::Chorus | ModKind::Flanger => {
-                        let (base_ms, span_ms, fb) = if self.kind == ModKind::Chorus { (17.0, 8.0, 0.0) } else { (2.5, 2.2, self.feedback) };
+                        let (base_ms, span_ms, fb) = if self.kind == ModKind::Chorus {
+                            (17.0, 8.0, 0.0)
+                        } else {
+                            (2.5, 2.2, self.feedback)
+                        };
                         let delay = (base_ms + lfo * span_ms * self.depth) * 1e-3 * self.rate;
                         let input = x + self.fb[c] * fb;
                         self.rings[c].push(input);
@@ -614,7 +708,9 @@ impl Delay {
             feedback: 0.35,
             mix: 0.25,
             ping_pong: false,
-            rings: (0..ch).map(|_| Ring::new((MAX_DELAY_SECS * rate as f64) as usize + 8)).collect(),
+            rings: (0..ch)
+                .map(|_| Ring::new((MAX_DELAY_SECS * rate as f64) as usize + 8))
+                .collect(),
             damp: vec![0.0; ch],
         }
     }
@@ -639,8 +735,16 @@ impl Effect for Delay {
                 let x = frame[c] as f64;
                 // One-pole darkening in the feedback path keeps repeats natural.
                 self.damp[c] += (taps[c] - self.damp[c]) * 0.55;
-                let fed = if self.ping_pong { self.damp[1 - c] } else { self.damp[c] };
-                let write = if self.ping_pong && c == 1 { x * 0.0 + fed * self.feedback } else { x + fed * self.feedback };
+                let fed = if self.ping_pong {
+                    self.damp[1 - c]
+                } else {
+                    self.damp[c]
+                };
+                let write = if self.ping_pong && c == 1 {
+                    x * 0.0 + fed * self.feedback
+                } else {
+                    x + fed * self.feedback
+                };
                 self.rings[c].push(flush(write));
                 frame[c] = flush(x + taps[c] * self.mix) as f32;
             }
@@ -693,7 +797,10 @@ impl AllPass {
 }
 
 /// Early-reflection tap times in milliseconds, different per ear so the first echoes decorrelate.
-const EARLY_TAPS_MS: [[f64; 8]; 2] = [[7.0, 11.0, 17.0, 23.0, 31.0, 41.0, 53.0, 67.0], [9.0, 13.0, 19.0, 29.0, 37.0, 47.0, 59.0, 71.0]];
+const EARLY_TAPS_MS: [[f64; 8]; 2] = [
+    [7.0, 11.0, 17.0, 23.0, 31.0, 41.0, 53.0, 67.0],
+    [9.0, 13.0, 19.0, 29.0, 37.0, 47.0, 59.0, 71.0],
+];
 const EARLY_GAINS: [f64; 8] = [0.9, 0.8, 0.7, 0.62, 0.52, 0.42, 0.34, 0.26];
 
 struct Reverb {
@@ -713,16 +820,42 @@ struct Reverb {
 impl Reverb {
     fn new(rate: u32, ch: usize) -> Self {
         let scale = rate as f64 / 44100.0;
-        let len = |n: usize, c: usize| ((n + STEREO_SPREAD * (c % 2)) as f64 * scale).round() as usize;
-        let combs = (0..ch).map(|c| COMB_TUNING.iter().map(|&n| Comb { buf: vec![0.0; len(n, c)], pos: 0, store: 0.0 }).collect()).collect();
-        let aps = (0..ch).map(|c| ALLPASS_TUNING.iter().map(|&n| AllPass { buf: vec![0.0; len(n, c)], pos: 0 }).collect()).collect();
+        let len =
+            |n: usize, c: usize| ((n + STEREO_SPREAD * (c % 2)) as f64 * scale).round() as usize;
+        let combs = (0..ch)
+            .map(|c| {
+                COMB_TUNING
+                    .iter()
+                    .map(|&n| Comb {
+                        buf: vec![0.0; len(n, c)],
+                        pos: 0,
+                        store: 0.0,
+                    })
+                    .collect()
+            })
+            .collect();
+        let aps = (0..ch)
+            .map(|c| {
+                ALLPASS_TUNING
+                    .iter()
+                    .map(|&n| AllPass {
+                        buf: vec![0.0; len(n, c)],
+                        pos: 0,
+                    })
+                    .collect()
+            })
+            .collect();
         Self {
             ch,
             rate: rate as f64,
             combs,
             aps,
-            pre: (0..ch).map(|_| Ring::new((0.2 * rate as f64) as usize + 8)).collect(),
-            early_ring: (0..ch).map(|_| Ring::new((0.1 * rate as f64) as usize + 8)).collect(),
+            pre: (0..ch)
+                .map(|_| Ring::new((0.2 * rate as f64) as usize + 8))
+                .collect(),
+            early_ring: (0..ch)
+                .map(|_| Ring::new((0.1 * rate as f64) as usize + 8))
+                .collect(),
             feedbacks: vec![0.84; COMB_TUNING.len()],
             damp: 0.2,
             predelay: 0.02 * rate as f64,
@@ -750,7 +883,11 @@ impl Effect for Reverb {
             for (c, s) in frame.iter_mut().enumerate() {
                 let x = *s as f64;
                 self.pre[c].push(x);
-                let delayed = if self.predelay >= 1.0 { self.pre[c].read(self.predelay) } else { x };
+                let delayed = if self.predelay >= 1.0 {
+                    self.pre[c].read(self.predelay)
+                } else {
+                    x
+                };
                 self.early_ring[c].push(delayed);
                 let input = delayed * 0.015;
                 let mut acc = 0.0;
@@ -820,8 +957,21 @@ impl FxChain {
             settings: FxSettings::OFF,
             filters: Slot::new(Filters::new(r, channels), r),
             comp: Slot::new(Compressor::new(r, channels), r),
-            sat: Slot::new(Saturation { drive: 2.0, mix: 1.0 }, r),
-            width: Slot::new(Width { ch: channels, mid: 1.0, side: 1.0 }, r),
+            sat: Slot::new(
+                Saturation {
+                    drive: 2.0,
+                    mix: 1.0,
+                },
+                r,
+            ),
+            width: Slot::new(
+                Width {
+                    ch: channels,
+                    mid: 1.0,
+                    side: 1.0,
+                },
+                r,
+            ),
             crossfeed: Slot::new(Crossfeed::new(r, channels), r),
             modulation: Slot::new(Modulation::new(r, channels), r),
             delay: Slot::new(Delay::new(r, channels), r),
@@ -843,18 +993,24 @@ impl FxChain {
     /// Apply new settings. Allocation-free; safe to call from the render thread.
     pub fn set(&mut self, s: &FxSettings) {
         self.settings = *s;
-        let wanted = if valid_order(&s.order) { s.order } else { DEFAULT_ORDER };
+        let wanted = if valid_order(&s.order) {
+            s.order
+        } else {
+            DEFAULT_ORDER
+        };
         self.settings.order = wanted;
         self.pending = (wanted != self.order).then_some(wanted);
         self.filters.fx.set(&s.filters);
-        self.filters.set_enabled(s.filters.hp_enabled || s.filters.lp_enabled);
+        self.filters
+            .set_enabled(s.filters.hp_enabled || s.filters.lp_enabled);
         self.comp.fx.set(&s.comp);
         self.comp.set_enabled(s.comp.enabled);
         self.sat.fx.drive = db_to_lin((s.sat.drive_db as f64).clamp(0.0, 36.0));
         self.sat.fx.mix = (s.sat.mix as f64).clamp(0.0, 1.0);
         self.sat.set_enabled(s.sat.enabled);
         self.width.fx.mid = db_to_lin((s.width.mid_db as f64).clamp(-24.0, 12.0));
-        self.width.fx.side = db_to_lin((s.width.side_db as f64).clamp(-24.0, 12.0)) * (s.width.width as f64).clamp(0.0, 2.0);
+        self.width.fx.side = db_to_lin((s.width.side_db as f64).clamp(-24.0, 12.0))
+            * (s.width.width as f64).clamp(0.0, 2.0);
         self.width.set_enabled(s.width.enabled);
         self.crossfeed.fx.set(&s.crossfeed);
         self.crossfeed.set_enabled(s.crossfeed.enabled);
@@ -903,7 +1059,11 @@ impl FxChain {
             if self.pending.is_some() || self.duck < 1.0 {
                 let down = self.pending.is_some();
                 for frame in piece.chunks_mut(ch) {
-                    self.duck = if down { (self.duck - self.duck_step).max(0.0) } else { (self.duck + self.duck_step).min(1.0) };
+                    self.duck = if down {
+                        (self.duck - self.duck_step).max(0.0)
+                    } else {
+                        (self.duck + self.duck_step).min(1.0)
+                    };
                     for v in frame {
                         *v *= self.duck;
                     }
@@ -923,7 +1083,14 @@ impl FxChain {
     }
 
     fn is_settled_off(&self) -> bool {
-        !self.filters.dirty && !self.comp.dirty && !self.sat.dirty && !self.width.dirty && !self.crossfeed.dirty && !self.modulation.dirty && !self.delay.dirty && !self.reverb.dirty
+        !self.filters.dirty
+            && !self.comp.dirty
+            && !self.sat.dirty
+            && !self.width.dirty
+            && !self.crossfeed.dirty
+            && !self.modulation.dirty
+            && !self.delay.dirty
+            && !self.reverb.dirty
     }
 
     pub fn reset(&mut self) {
@@ -995,12 +1162,25 @@ mod tests {
     #[test]
     fn compressor_reduces_by_the_static_curve_in_steady_state() {
         // 1 kHz at -10 dBFS peak, threshold -20, ratio 4:1, hard knee: 7.5 dB of reduction.
-        let s = on(|s| s.comp = CompSettings { enabled: true, threshold_db: -20.0, ratio: 4.0, attack_ms: 5.0, release_ms: 80.0, knee_db: 0.0, makeup_db: 0.0 });
+        let s = on(|s| {
+            s.comp = CompSettings {
+                enabled: true,
+                threshold_db: -20.0,
+                ratio: 4.0,
+                attack_ms: 5.0,
+                release_ms: 80.0,
+                knee_db: 0.0,
+                makeup_db: 0.0,
+            }
+        });
         let input = sine(1000.0, db_amp(-10.0), 2.0, 2);
         let out = run(s, &input, 2, 256);
         let tail = &out[out.len() / 2..];
         let reduction = db(peak(&input[input.len() / 2..])) - db(peak(tail));
-        assert!((reduction - 7.5).abs() < 0.3, "reduction {reduction:.2} dB, expected 7.5");
+        assert!(
+            (reduction - 7.5).abs() < 0.3,
+            "reduction {reduction:.2} dB, expected 7.5"
+        );
     }
 
     fn db_amp(d: f64) -> f64 {
@@ -1011,22 +1191,50 @@ mod tests {
     fn the_gain_computer_is_finite_and_continuous_at_the_threshold_for_every_knee() {
         for knee in [0.0f64, 0.5, 6.0, 24.0] {
             let mut c = Compressor::new(48000, 1);
-            c.set(&CompSettings { enabled: true, threshold_db: -20.0, ratio: 4.0, attack_ms: 5.0, release_ms: 80.0, knee_db: knee as f32, makeup_db: 0.0 });
+            c.set(&CompSettings {
+                enabled: true,
+                threshold_db: -20.0,
+                ratio: 4.0,
+                attack_ms: 5.0,
+                release_ms: 80.0,
+                knee_db: knee as f32,
+                makeup_db: 0.0,
+            });
             let mut prev = c.reduction_db(-60.0);
             for i in 0..=1200 {
                 let level = -60.0 + i as f64 * 0.05; // steps through exactly -20.0 on the grid
                 let r = c.reduction_db(level);
-                assert!(r.is_finite() && r <= 0.0, "knee {knee}: reduction {r} at {level} dB");
-                assert!((r - prev).abs() < 0.2, "knee {knee}: jump of {} at {level} dB", r - prev);
+                assert!(
+                    r.is_finite() && r <= 0.0,
+                    "knee {knee}: reduction {r} at {level} dB"
+                );
+                assert!(
+                    (r - prev).abs() < 0.2,
+                    "knee {knee}: jump of {} at {level} dB",
+                    r - prev
+                );
                 prev = r;
             }
-            assert!(c.reduction_db(-20.0).is_finite(), "knee {knee} at the threshold itself");
+            assert!(
+                c.reduction_db(-20.0).is_finite(),
+                "knee {knee} at the threshold itself"
+            );
         }
     }
 
     #[test]
     fn compressor_leaves_signals_below_threshold_alone_and_applies_makeup() {
-        let s = on(|s| s.comp = CompSettings { enabled: true, threshold_db: -10.0, ratio: 4.0, attack_ms: 5.0, release_ms: 80.0, knee_db: 0.0, makeup_db: 6.0 });
+        let s = on(|s| {
+            s.comp = CompSettings {
+                enabled: true,
+                threshold_db: -10.0,
+                ratio: 4.0,
+                attack_ms: 5.0,
+                release_ms: 80.0,
+                knee_db: 0.0,
+                makeup_db: 6.0,
+            }
+        });
         let input = sine(1000.0, db_amp(-30.0), 1.0, 2);
         let out = run(s, &input, 2, 256);
         let gain = db(rms(&out[out.len() / 2..])) - db(rms(&input[input.len() / 2..]));
@@ -1035,7 +1243,17 @@ mod tests {
 
     #[test]
     fn compressor_attack_is_gradual_and_release_recovers() {
-        let s = on(|s| s.comp = CompSettings { enabled: true, threshold_db: -30.0, ratio: 10.0, attack_ms: 20.0, release_ms: 200.0, knee_db: 0.0, makeup_db: 0.0 });
+        let s = on(|s| {
+            s.comp = CompSettings {
+                enabled: true,
+                threshold_db: -30.0,
+                ratio: 10.0,
+                attack_ms: 20.0,
+                release_ms: 200.0,
+                knee_db: 0.0,
+                makeup_db: 0.0,
+            }
+        });
         let mut fx = FxChain::new(RATE, 2, 4096);
         fx.set(&s);
         let mut warm = vec![0.0f32; 28800];
@@ -1046,7 +1264,11 @@ mod tests {
         assert!(gr_loud < -10.0, "gain reduction while loud: {gr_loud}");
         let mut quiet = vec![0.0f32; 96000 * 2];
         fx.process(&mut quiet);
-        assert!(fx.compressor_gain_reduction_db() > -0.5, "released: {}", fx.compressor_gain_reduction_db());
+        assert!(
+            fx.compressor_gain_reduction_db() > -0.5,
+            "released: {}",
+            fx.compressor_gain_reduction_db()
+        );
     }
 
     #[test]
@@ -1057,19 +1279,78 @@ mod tests {
             let r = (TAU * 500.0 * i as f64 / RATE as f64).sin() as f32 * 0.4;
             input.extend_from_slice(&[l, r]);
         }
-        let mono = run(on(|s| s.width = WidthSettings { enabled: true, width: 0.0, mid_db: 0.0, side_db: 0.0 }), &input, 2, 480);
-        assert!(mono.chunks_exact(2).all(|f| (f[0] - f[1]).abs() < 1e-6));
-        let same = run(on(|s| s.width = WidthSettings { enabled: true, width: 1.0, mid_db: 0.0, side_db: 0.0 }), &input, 2, 480);
+        let mono = run(
+            on(|s| {
+                s.width = WidthSettings {
+                    enabled: true,
+                    width: 0.0,
+                    mid_db: 0.0,
+                    side_db: 0.0,
+                }
+            }),
+            &input,
+            2,
+            480,
+        );
+        assert!(mono
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|f| (f[0] - f[1]).abs() < 1e-6));
+        let same = run(
+            on(|s| {
+                s.width = WidthSettings {
+                    enabled: true,
+                    width: 1.0,
+                    mid_db: 0.0,
+                    side_db: 0.0,
+                }
+            }),
+            &input,
+            2,
+            480,
+        );
         assert!(input.iter().zip(&same).all(|(a, b)| (a - b).abs() < 1e-6));
-        let wide = run(on(|s| s.width = WidthSettings { enabled: true, width: 2.0, mid_db: 0.0, side_db: 0.0 }), &input, 2, 480);
-        let side = |v: &[f32]| rms(&v.chunks_exact(2).map(|f| (f[0] - f[1]) * 0.5).collect::<Vec<_>>());
+        let wide = run(
+            on(|s| {
+                s.width = WidthSettings {
+                    enabled: true,
+                    width: 2.0,
+                    mid_db: 0.0,
+                    side_db: 0.0,
+                }
+            }),
+            &input,
+            2,
+            480,
+        );
+        let side = |v: &[f32]| {
+            rms(&v
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|f| (f[0] - f[1]) * 0.5)
+                .collect::<Vec<_>>())
+        };
         assert!((side(&wide) / side(&input) - 2.0).abs() < 1e-3);
     }
 
     #[test]
     fn mid_and_side_gains_apply_independently() {
         let mono_in = sine(440.0, 0.3, 0.2, 2); // pure mid
-        let out = run(on(|s| s.width = WidthSettings { enabled: true, width: 1.0, mid_db: -6.0, side_db: 12.0 }), &mono_in, 2, 480);
+        let out = run(
+            on(|s| {
+                s.width = WidthSettings {
+                    enabled: true,
+                    width: 1.0,
+                    mid_db: -6.0,
+                    side_db: 12.0,
+                }
+            }),
+            &mono_in,
+            2,
+            480,
+        );
         let g = db(rms(&out)) - db(rms(&mono_in));
         assert!((g + 6.0).abs() < 0.01, "mid -6 dB: {g}");
     }
@@ -1077,8 +1358,22 @@ mod tests {
     #[test]
     fn saturation_adds_harmonics_stays_bounded_and_has_no_dc() {
         let input = sine(500.0, 0.9, 1.0, 1);
-        let out = run(on(|s| s.sat = SatSettings { enabled: true, drive_db: 18.0, mix: 1.0 }), &input, 1, 480);
-        assert!(peak(&out) <= 1.0 / db_amp(18.0) * 1.0001 + 1e-9, "bounded by 1/drive");
+        let out = run(
+            on(|s| {
+                s.sat = SatSettings {
+                    enabled: true,
+                    drive_db: 18.0,
+                    mix: 1.0,
+                }
+            }),
+            &input,
+            1,
+            480,
+        );
+        assert!(
+            peak(&out) <= 1.0 / db_amp(18.0) * 1.0001 + 1e-9,
+            "bounded by 1/drive"
+        );
         let dc = out.iter().map(|x| *x as f64).sum::<f64>() / out.len() as f64;
         assert!(dc.abs() < 1e-4, "dc {dc}");
         // Third harmonic present (odd-symmetric waveshaper).
@@ -1093,7 +1388,18 @@ mod tests {
         };
         let tail = &out[12000..36000];
         assert!(bin(tail, 1500.0) > 0.01, "third harmonic missing");
-        let clean = run(on(|s| s.sat = SatSettings { enabled: true, drive_db: 18.0, mix: 0.0 }), &input, 1, 480);
+        let clean = run(
+            on(|s| {
+                s.sat = SatSettings {
+                    enabled: true,
+                    drive_db: 18.0,
+                    mix: 0.0,
+                }
+            }),
+            &input,
+            1,
+            480,
+        );
         assert_eq!(clean, input);
     }
 
@@ -1101,13 +1407,25 @@ mod tests {
     fn delay_repeats_at_the_set_time_with_decaying_feedback() {
         let mut imp = vec![0.0f32; RATE as usize];
         imp[0] = 1.0;
-        let s = on(|s| s.delay = DelaySettings { enabled: true, time_ms: 100.0, feedback: 0.5, mix: 1.0, ping_pong: false });
+        let s = on(|s| {
+            s.delay = DelaySettings {
+                enabled: true,
+                time_ms: 100.0,
+                feedback: 0.5,
+                mix: 1.0,
+                ping_pong: false,
+            }
+        });
         let mut fx = FxChain::new(RATE, 1, 1024);
         fx.set(&s);
         let mut warm = vec![0.0f32; 14400];
         fx.process(&mut warm);
         fx.process(&mut imp);
-        let at = |t_ms: f64| imp[(t_ms * 48.0) as usize - 3..(t_ms * 48.0) as usize + 4].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let at = |t_ms: f64| {
+            imp[(t_ms * 48.0) as usize - 3..(t_ms * 48.0) as usize + 4]
+                .iter()
+                .fold(0.0f32, |m, v| m.max(v.abs()))
+        };
         let (e1, e2) = (at(100.0), at(200.0));
         assert!(e1 > 0.2 && e2 > 0.02 && e2 < e1, "echoes {e1} then {e2}");
         assert!(at(50.0) < 1e-6, "nothing between the repeats");
@@ -1117,7 +1435,16 @@ mod tests {
     fn reverb_has_a_decaying_tail_and_zero_mix_is_dry() {
         let mut imp = vec![0.0f32; RATE as usize * 4];
         imp[0] = 1.0;
-        let s = on(|s| s.reverb = ReverbSettings { enabled: true, decay_secs: 2.0, damping: 0.4, predelay_ms: 0.0, early: 0.5, mix: 1.0 });
+        let s = on(|s| {
+            s.reverb = ReverbSettings {
+                enabled: true,
+                decay_secs: 2.0,
+                damping: 0.4,
+                predelay_ms: 0.0,
+                early: 0.5,
+                mix: 1.0,
+            }
+        });
         let mut fx = FxChain::new(RATE, 1, 4096);
         fx.set(&s);
         let mut warm = vec![0.0f32; 14400];
@@ -1127,7 +1454,21 @@ mod tests {
         assert!(e(30, 130) > 0.0001, "tail exists");
         assert!(e(1000, 1100) < e(30, 130), "tail decays");
         assert!(e(3000, 3100) < e(1000, 1100), "keeps decaying");
-        let dry = run(on(|s| s.reverb = ReverbSettings { enabled: true, decay_secs: 2.0, damping: 0.4, predelay_ms: 0.0, early: 0.5, mix: 0.0 }), &sine(440.0, 0.3, 0.5, 1), 1, 480);
+        let dry = run(
+            on(|s| {
+                s.reverb = ReverbSettings {
+                    enabled: true,
+                    decay_secs: 2.0,
+                    damping: 0.4,
+                    predelay_ms: 0.0,
+                    early: 0.5,
+                    mix: 0.0,
+                }
+            }),
+            &sine(440.0, 0.3, 0.5, 1),
+            1,
+            480,
+        );
         assert_eq!(dry, sine(440.0, 0.3, 0.5, 1));
     }
 
@@ -1151,7 +1492,16 @@ mod tests {
         for target in [0.6f64, 1.2, 2.0, 3.5] {
             let mut imp = vec![0.0f32; (RATE as f64 * (target * 3.0 + 1.0)) as usize];
             imp[0] = 1.0;
-            let s = on(|s| s.reverb = ReverbSettings { enabled: true, decay_secs: target as f32, damping: 0.0, predelay_ms: 0.0, early: 0.0, mix: 1.0 });
+            let s = on(|s| {
+                s.reverb = ReverbSettings {
+                    enabled: true,
+                    decay_secs: target as f32,
+                    damping: 0.0,
+                    predelay_ms: 0.0,
+                    early: 0.0,
+                    mix: 1.0,
+                }
+            });
             let mut fx = FxChain::new(RATE, 1, 4096);
             fx.set(&s);
             let mut warm = vec![0.0f32; 14400];
@@ -1159,7 +1509,10 @@ mod tests {
             fx.process(&mut imp);
             let rt = measure_rt60(&imp, RATE as f64).expect("decays");
             println!("requested RT60 {target:.1} s -> measured {rt:.2} s");
-            assert!((rt / target - 1.0).abs() < 0.25, "requested {target} s, measured {rt:.2} s");
+            assert!(
+                (rt / target - 1.0).abs() < 0.25,
+                "requested {target} s, measured {rt:.2} s"
+            );
         }
     }
 
@@ -1168,7 +1521,16 @@ mod tests {
         let rt = |damping: f32| {
             let mut imp = vec![0.0f32; RATE as usize * 4];
             imp[0] = 1.0;
-            let s = on(|s| s.reverb = ReverbSettings { enabled: true, decay_secs: 2.0, damping, predelay_ms: 0.0, early: 0.0, mix: 1.0 });
+            let s = on(|s| {
+                s.reverb = ReverbSettings {
+                    enabled: true,
+                    decay_secs: 2.0,
+                    damping,
+                    predelay_ms: 0.0,
+                    early: 0.0,
+                    mix: 1.0,
+                }
+            });
             let mut fx = FxChain::new(RATE, 1, 4096);
             fx.set(&s);
             let mut warm = vec![0.0f32; 14400];
@@ -1181,7 +1543,16 @@ mod tests {
         let early_energy = |early: f32| {
             let mut imp = vec![0.0f32; RATE as usize / 2];
             imp[0] = 1.0;
-            let s = on(|s| s.reverb = ReverbSettings { enabled: true, decay_secs: 0.5, damping: 0.5, predelay_ms: 0.0, early, mix: 1.0 });
+            let s = on(|s| {
+                s.reverb = ReverbSettings {
+                    enabled: true,
+                    decay_secs: 0.5,
+                    damping: 0.5,
+                    predelay_ms: 0.0,
+                    early,
+                    mix: 1.0,
+                }
+            });
             let mut fx = FxChain::new(RATE, 1, 4096);
             fx.set(&s);
             let mut warm = vec![0.0f32; 14400];
@@ -1190,35 +1561,82 @@ mod tests {
             rms(&imp[..(0.024 * RATE as f64) as usize])
         };
         // Before the diffuse tail starts (about 25 ms) only the early reflections are present.
-        assert!(early_energy(1.0) > 0.005, "early reflections arrive within 24 ms");
-        assert!(early_energy(0.0) < 1e-6, "no early reflections without the control");
+        assert!(
+            early_energy(1.0) > 0.005,
+            "early reflections arrive within 24 ms"
+        );
+        assert!(
+            early_energy(0.0) < 1e-6,
+            "no early reflections without the control"
+        );
     }
 
     #[test]
     fn crossfeed_feeds_the_opposite_ear_and_keeps_mono_low_end_level() {
         let mut left_only = Vec::new();
         for i in 0..9600 {
-            left_only.extend_from_slice(&[(TAU * 100.0 * i as f64 / RATE as f64).sin() as f32 * 0.5, 0.0]);
+            left_only.extend_from_slice(&[
+                (TAU * 100.0 * i as f64 / RATE as f64).sin() as f32 * 0.5,
+                0.0,
+            ]);
         }
-        let s = on(|s| s.crossfeed = CrossfeedSettings { enabled: true, level_db: -6.0, cutoff_hz: 700.0 });
+        let s = on(|s| {
+            s.crossfeed = CrossfeedSettings {
+                enabled: true,
+                level_db: -6.0,
+                cutoff_hz: 700.0,
+            }
+        });
         let out = run(s, &left_only, 2, 480);
-        let (l, r): (Vec<f32>, Vec<f32>) = out[9600..].chunks_exact(2).map(|f| (f[0], f[1])).unzip();
+        let (l, r): (Vec<f32>, Vec<f32>) = out[9600..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|f| (f[0], f[1]))
+            .unzip();
         let c = db_amp(-6.0);
         let expect_ratio = c; // right/left at low frequency
-        assert!((rms(&r) / rms(&l) - expect_ratio).abs() < 0.03, "ratio {}", rms(&r) / rms(&l));
+        assert!(
+            (rms(&r) / rms(&l) - expect_ratio).abs() < 0.03,
+            "ratio {}",
+            rms(&r) / rms(&l)
+        );
         let mono = sine(100.0, 0.5, 0.5, 2);
         let m = run(s, &mono, 2, 480);
-        assert!((rms(&m[24000..]) / rms(&mono[24000..]) - 1.0).abs() < 0.02, "mono low end unchanged");
+        assert!(
+            (rms(&m[24000..]) / rms(&mono[24000..]) - 1.0).abs() < 0.02,
+            "mono low end unchanged"
+        );
     }
 
     #[test]
     fn filters_cut_the_right_side() {
-        let s = on(|s| s.filters = FilterSettings { hp_enabled: true, hp_hz: 1000.0, lp_enabled: false, lp_hz: 16000.0 });
+        let s = on(|s| {
+            s.filters = FilterSettings {
+                hp_enabled: true,
+                hp_hz: 1000.0,
+                lp_enabled: false,
+                lp_hz: 16000.0,
+            }
+        });
         let low = run(s, &sine(100.0, 0.5, 0.5, 1), 1, 480);
-        assert!(db(rms(&low[12000..])) < db(0.5 / 2f64.sqrt()) - 30.0, "100 Hz must be well down");
-        let s = on(|s| s.filters = FilterSettings { hp_enabled: false, hp_hz: 80.0, lp_enabled: true, lp_hz: 1000.0 });
+        assert!(
+            db(rms(&low[12000..])) < db(0.5 / 2f64.sqrt()) - 30.0,
+            "100 Hz must be well down"
+        );
+        let s = on(|s| {
+            s.filters = FilterSettings {
+                hp_enabled: false,
+                hp_hz: 80.0,
+                lp_enabled: true,
+                lp_hz: 1000.0,
+            }
+        });
         let high = run(s, &sine(10000.0, 0.5, 0.5, 1), 1, 480);
-        assert!(db(rms(&high[12000..])) < db(0.5 / 2f64.sqrt()) - 30.0, "10 kHz must be well down");
+        assert!(
+            db(rms(&high[12000..])) < db(0.5 / 2f64.sqrt()) - 30.0,
+            "10 kHz must be well down"
+        );
         let pass = run(s, &sine(100.0, 0.5, 0.5, 1), 1, 480);
         assert!((rms(&pass[12000..]) / (0.5 / 2f64.sqrt()) - 1.0).abs() < 0.01);
     }
@@ -1227,10 +1645,23 @@ mod tests {
     fn modulation_effects_move_the_signal_and_mix_zero_is_dry() {
         let input = sine(800.0, 0.4, 1.0, 2);
         for kind in [ModKind::Chorus, ModKind::Flanger, ModKind::Phaser] {
-            let m = |mix| ModSettings { enabled: true, kind, rate_hz: 1.0, depth: 0.8, feedback: 0.3, mix };
+            let m = |mix| ModSettings {
+                enabled: true,
+                kind,
+                rate_hz: 1.0,
+                depth: 0.8,
+                feedback: 0.3,
+                mix,
+            };
             let wet = run(on(|s| s.modulation = m(0.6)), &input, 2, 480);
-            assert!(wet.iter().all(|v| v.is_finite() && v.abs() < 2.0), "{kind:?} bounded");
-            assert!(wet.iter().zip(&input).any(|(a, b)| (a - b).abs() > 0.05), "{kind:?} changes the signal");
+            assert!(
+                wet.iter().all(|v| v.is_finite() && v.abs() < 2.0),
+                "{kind:?} bounded"
+            );
+            assert!(
+                wet.iter().zip(&input).any(|(a, b)| (a - b).abs() > 0.05),
+                "{kind:?} changes the signal"
+            );
             let dry = run(on(|s| s.modulation = m(0.0)), &input, 2, 480);
             assert_eq!(dry, input, "{kind:?} mix 0");
         }
@@ -1247,14 +1678,26 @@ mod tests {
         // Saturation and a 500 Hz high-pass do not commute: the order has to change the measured level.
         let input = sine(200.0, 0.5, 1.0, 1);
         let mut s = FxSettings::OFF;
-        s.filters = FilterSettings { hp_enabled: true, hp_hz: 500.0, lp_enabled: false, lp_hz: 16000.0 };
-        s.sat = SatSettings { enabled: true, drive_db: 18.0, mix: 1.0 };
+        s.filters = FilterSettings {
+            hp_enabled: true,
+            hp_hz: 500.0,
+            lp_enabled: false,
+            lp_hz: 16000.0,
+        };
+        s.sat = SatSettings {
+            enabled: true,
+            drive_db: 18.0,
+            mix: 1.0,
+        };
         s.order = order_with(2, 0); // saturate, then filter
         let sat_first = run(s, &input, 1, 480);
         s.order = order_with(0, 2); // filter, then saturate
         let hp_first = run(s, &input, 1, 480);
         let (a, b) = (rms(&sat_first[24000..]), rms(&hp_first[24000..]));
-        assert!(db(a / b).abs() > 2.0, "stage order had no effect: {a} vs {b}");
+        assert!(
+            db(a / b).abs() > 2.0,
+            "stage order had no effect: {a} vs {b}"
+        );
     }
 
     #[test]
@@ -1276,7 +1719,12 @@ mod tests {
         s.sat.enabled = true;
         s.filters.hp_enabled = true;
         let reference = run(s, &input, 1, 480);
-        for bad in [[0u8, 0, 1, 2, 3, 4, 5, 6], [8, 1, 2, 3, 4, 5, 6, 7], [255; STAGES], [1, 2, 3, 4, 5, 6, 7, 7]] {
+        for bad in [
+            [0u8, 0, 1, 2, 3, 4, 5, 6],
+            [8, 1, 2, 3, 4, 5, 6, 7],
+            [255; STAGES],
+            [1, 2, 3, 4, 5, 6, 7, 7],
+        ] {
             assert!(!valid_order(&bad));
             s.order = bad;
             assert_eq!(run(s, &input, 1, 480), reference, "{bad:?}");
@@ -1288,8 +1736,17 @@ mod tests {
     fn reordering_while_playing_does_not_click() {
         let mut fx = FxChain::new(RATE, 1, 1024);
         let mut s = FxSettings::OFF;
-        s.filters = FilterSettings { hp_enabled: true, hp_hz: 100.0, lp_enabled: false, lp_hz: 16000.0 };
-        s.sat = SatSettings { enabled: true, drive_db: 6.0, mix: 1.0 };
+        s.filters = FilterSettings {
+            hp_enabled: true,
+            hp_hz: 100.0,
+            lp_enabled: false,
+            lp_hz: 16000.0,
+        };
+        s.sat = SatSettings {
+            enabled: true,
+            drive_db: 6.0,
+            mix: 1.0,
+        };
         fx.set(&s);
         let input = sine(220.0, 0.4, 1.5, 1);
         let mut out = input.clone();
@@ -1335,14 +1792,60 @@ mod tests {
     #[test]
     fn hostile_input_and_extreme_settings_stay_finite() {
         let mut s = FxSettings::OFF;
-        s.filters = FilterSettings { hp_enabled: true, hp_hz: 20000.0, lp_enabled: true, lp_hz: 10.0 };
-        s.comp = CompSettings { enabled: true, threshold_db: -80.0, ratio: 1000.0, attack_ms: 0.0, release_ms: 0.0, knee_db: 100.0, makeup_db: 40.0 };
-        s.sat = SatSettings { enabled: true, drive_db: 99.0, mix: 5.0 };
-        s.width = WidthSettings { enabled: true, width: 9.0, mid_db: 99.0, side_db: -99.0 };
-        s.crossfeed = CrossfeedSettings { enabled: true, level_db: 20.0, cutoff_hz: 1.0 };
-        s.modulation = ModSettings { enabled: true, kind: ModKind::Flanger, rate_hz: 500.0, depth: 9.0, feedback: 5.0, mix: 9.0 };
-        s.delay = DelaySettings { enabled: true, time_ms: 99999.0, feedback: 9.0, mix: 9.0, ping_pong: true };
-        s.reverb = ReverbSettings { enabled: true, decay_secs: 99.0, damping: -9.0, predelay_ms: 9999.0, early: 9.0, mix: 9.0 };
+        s.filters = FilterSettings {
+            hp_enabled: true,
+            hp_hz: 20000.0,
+            lp_enabled: true,
+            lp_hz: 10.0,
+        };
+        s.comp = CompSettings {
+            enabled: true,
+            threshold_db: -80.0,
+            ratio: 1000.0,
+            attack_ms: 0.0,
+            release_ms: 0.0,
+            knee_db: 100.0,
+            makeup_db: 40.0,
+        };
+        s.sat = SatSettings {
+            enabled: true,
+            drive_db: 99.0,
+            mix: 5.0,
+        };
+        s.width = WidthSettings {
+            enabled: true,
+            width: 9.0,
+            mid_db: 99.0,
+            side_db: -99.0,
+        };
+        s.crossfeed = CrossfeedSettings {
+            enabled: true,
+            level_db: 20.0,
+            cutoff_hz: 1.0,
+        };
+        s.modulation = ModSettings {
+            enabled: true,
+            kind: ModKind::Flanger,
+            rate_hz: 500.0,
+            depth: 9.0,
+            feedback: 5.0,
+            mix: 9.0,
+        };
+        s.delay = DelaySettings {
+            enabled: true,
+            time_ms: 99999.0,
+            feedback: 9.0,
+            mix: 9.0,
+            ping_pong: true,
+        };
+        s.reverb = ReverbSettings {
+            enabled: true,
+            decay_secs: 99.0,
+            damping: -9.0,
+            predelay_ms: 9999.0,
+            early: 9.0,
+            mix: 9.0,
+        };
         let mut input = sine(100.0, 1.0, 3.0, 2);
         input[10] = f32::NAN;
         input[11] = f32::INFINITY;
@@ -1355,7 +1858,12 @@ mod tests {
     fn surround_layouts_pass_through_the_stereo_only_effects() {
         let input = sine(440.0, 0.3, 0.5, 6);
         let mut s = FxSettings::OFF;
-        s.width = WidthSettings { enabled: true, width: 0.0, mid_db: 0.0, side_db: 0.0 };
+        s.width = WidthSettings {
+            enabled: true,
+            width: 0.0,
+            mid_db: 0.0,
+            side_db: 0.0,
+        };
         s.crossfeed.enabled = true;
         assert_eq!(run(s, &input, 6, 480), input);
     }
@@ -1364,7 +1872,13 @@ mod tests {
     fn disabling_an_effect_clears_its_tail() {
         let mut fx = FxChain::new(RATE, 1, 1024);
         let mut s = FxSettings::OFF;
-        s.delay = DelaySettings { enabled: true, time_ms: 500.0, feedback: 0.9, mix: 1.0, ping_pong: false };
+        s.delay = DelaySettings {
+            enabled: true,
+            time_ms: 500.0,
+            feedback: 0.9,
+            mix: 1.0,
+            ping_pong: false,
+        };
         fx.set(&s);
         let mut burst = sine(300.0, 0.8, 0.3, 1);
         fx.process(&mut burst);
@@ -1376,6 +1890,10 @@ mod tests {
         fx.set(&s);
         let mut silence = vec![0.0f32; 48000];
         fx.process(&mut silence);
-        assert!(peak(&silence[2400..]) < 1e-6, "stale echo leaked after re-enable: {}", peak(&silence[2400..]));
+        assert!(
+            peak(&silence[2400..]) < 1e-6,
+            "stale echo leaked after re-enable: {}",
+            peak(&silence[2400..])
+        );
     }
 }

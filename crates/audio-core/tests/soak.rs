@@ -30,7 +30,14 @@ use std::time::{Duration, Instant};
 fn rich(version: u64, trim: f32, rate: u32) -> GraphSnapshot {
     let mut g = GraphBuilder::new();
     let i = g.add_input(stereo()).unwrap();
-    let eq = g.add_eq(&[EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 3.0, q: 1.0 }]).unwrap();
+    let eq = g
+        .add_eq(&[EqBand {
+            kind: BandKind::Peaking,
+            freq: 1000.0,
+            gain_db: 3.0,
+            q: 1.0,
+        }])
+        .unwrap();
     let fx = g.add_fx().unwrap();
     let a = g.add_gain(trim).unwrap();
     let d = g.add_delay(64).unwrap();
@@ -40,10 +47,28 @@ fn rich(version: u64, trim: f32, rate: u32) -> GraphSnapshot {
     let mix = g.add_bus(-1.0, false).unwrap();
     let lim = g.add_limiter(rate, -1.0).unwrap();
     let o = g.add_output(stereo()).unwrap();
-    for (x, y) in [(i, eq), (eq, fx), (fx, a), (fx, d), (d, sg), (a, mix), (sg, mix), (rev, rd), (rd, mix), (mix, lim), (lim, o)] {
+    for (x, y) in [
+        (i, eq),
+        (eq, fx),
+        (fx, a),
+        (fx, d),
+        (d, sg),
+        (a, mix),
+        (sg, mix),
+        (rev, rd),
+        (rd, mix),
+        (mix, lim),
+        (lim, o),
+    ] {
         link(&mut g, x, y);
     }
-    g.connect_send(PortId::output(a, 0), PortId::input(rev, 0), Tap::PreFader, -6.0).unwrap();
+    g.connect_send(
+        PortId::output(a, 0),
+        PortId::input(rev, 0),
+        Tap::PreFader,
+        -6.0,
+    )
+    .unwrap();
     g.snapshot(version).unwrap()
 }
 
@@ -81,19 +106,31 @@ fn factory_for(snap: &GraphSnapshot) -> Arc<BuiltinFactory> {
 /// next round. Returns (name, sample rate, interleaved samples).
 fn scan_test_audio() -> Vec<(String, u32, Vec<f32>)> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Test Audio");
-    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
-    let mut files: Vec<_> = rd.flatten().map(|f| f.path()).filter(|p| p.is_file()).collect();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    let mut files: Vec<_> = rd
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| p.is_file())
+        .collect();
     files.sort();
     let mut out = Vec::new();
     for p in files {
-        let Ok((buf, _)) = audio_decode::decode_file(&p) else { continue };
+        let Ok((buf, _)) = audio_decode::decode_file(&p) else {
+            continue;
+        };
         let samples = match buf.spec.channels {
             2 => buf.samples,
             1 => buf.samples.iter().flat_map(|s| [*s, *s]).collect(),
             _ => continue, // surround files are covered by the routing tests
         };
         if samples.len() >= buf.spec.sample_rate as usize * 2 * 2 {
-            out.push((p.file_name().unwrap().to_string_lossy().into_owned(), buf.spec.sample_rate, samples));
+            out.push((
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                buf.spec.sample_rate,
+                samples,
+            ));
         }
     }
     out
@@ -116,15 +153,25 @@ fn soak_segment(rate: u32, samples: &[f32], secs: f64, telem: &Telemetry) -> Seg
     let first = rich(0, 0.0, rate);
     let factory = factory_for(&first);
     let (ctl, rend) = channel(32, 32);
-    let exec = Box::new(Executor::prepare(&first, &config, factory.as_ref(), PrepareOptions::default()).unwrap());
+    let exec = Box::new(
+        Executor::prepare(&first, &config, factory.as_ref(), PrepareOptions::default()).unwrap(),
+    );
     let cat = exec.catalog();
     let a = first.nodes.iter().find(|n| n.kind == "gain").unwrap().id;
     let mut runner = GraphRunner::new(exec, rend, Some(telem.sender())).unwrap();
-    let compiler = GraphCompiler::start(ctl.clone(), factory.clone(), Some(runner.io_signature()), Some(telem.sender()));
+    let compiler = GraphCompiler::start(
+        ctl.clone(),
+        factory.clone(),
+        Some(runner.io_signature()),
+        Some(telem.sender()),
+    );
 
     let stop = Arc::new(AtomicBool::new(false));
     // milliseconds between graph edits: 2 is a stress (500 rebuilds a second), 50 is still far beyond what a person does
-    let edit_ms: u64 = std::env::var("VYOM_SOAK_EDIT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+    let edit_ms: u64 = std::env::var("VYOM_SOAK_EDIT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
     let editor = {
         let (stop, ctl) = (stop.clone(), ctl.clone());
         std::thread::spawn(move || {
@@ -138,13 +185,30 @@ fn soak_segment(rate: u32, samples: &[f32], secs: f64, telem: &Telemetry) -> Seg
                 }
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 let trim = -((seed >> 24) as f32) / 16.0; // 0 to -16 dB
-                compiler.submit(CompileRequest { snapshot: rich(v, trim, rate), config, options: PrepareOptions::default(), automation: vec![] });
+                compiler.submit(CompileRequest {
+                    snapshot: rich(v, trim, rate),
+                    config,
+                    options: PrepareOptions::default(),
+                    automation: vec![],
+                });
                 // and a fresh automation plan, a parameter set and a mute toggle, through the lock-free updates
-                let ev = [AutomationEvent { node: a, param: 0, frame: 0, kind: AutomationKind::RampTo { value: trim, frames: 4800 } }];
+                let ev = [AutomationEvent {
+                    node: a,
+                    param: 0,
+                    frame: 0,
+                    kind: AutomationKind::RampTo {
+                        value: trim,
+                        frames: 4800,
+                    },
+                }];
                 if let Ok(plan) = AutomationPlan::compile(&ev, &cat) {
                     let _ = ctl.publish(Update::Plan(Some(Box::new(plan))));
                 }
-                let _ = ctl.publish(Update::Param { node: a, param: PARAM_NODE_MUTE, value: (v % 7 == 0) as u8 as f32 });
+                let _ = ctl.publish(Update::Param {
+                    node: a,
+                    param: PARAM_NODE_MUTE,
+                    value: v.is_multiple_of(7) as u8 as f32,
+                });
                 v += 1;
                 std::thread::sleep(Duration::from_millis(edit_ms));
             }
@@ -166,12 +230,26 @@ fn soak_segment(rate: u32, samples: &[f32], secs: f64, telem: &Telemetry) -> Seg
             let on_swap = telem.counters().swaps.load(Ordering::Relaxed) != swaps_before;
             st.late += 1;
             st.late_on_adoption += on_swap as u64;
-            println!("soak: late block {b}: {:.1} ms{}", t0.elapsed().as_secs_f64() * 1e3, if on_swap { " (a graph was adopted in it)" } else { "" });
+            println!(
+                "soak: late block {b}: {:.1} ms{}",
+                t0.elapsed().as_secs_f64() * 1e3,
+                if on_swap {
+                    " (a graph was adopted in it)"
+                } else {
+                    ""
+                }
+            );
         }
         pos += step;
-        for f in out.chunks_exact(2) {
-            assert!(f[0].is_finite() && f[1].is_finite(), "non-finite output at block {b}");
-            assert!(f[0].abs() <= 1.0 && f[1].abs() <= 1.0, "output beyond full scale at block {b}");
+        for f in out.as_chunks::<2>().0 {
+            assert!(
+                f[0].is_finite() && f[1].is_finite(),
+                "non-finite output at block {b}"
+            );
+            assert!(
+                f[0].abs() <= 1.0 && f[1].abs() <= 1.0,
+                "output beyond full scale at block {b}"
+            );
             st.worst_step = st.worst_step.max((f[0] - prev).abs());
             prev = f[0];
         }
@@ -181,6 +259,11 @@ fn soak_segment(rate: u32, samples: &[f32], secs: f64, telem: &Telemetry) -> Seg
     let (compiler, edits) = editor.join().unwrap();
     st.edits = edits;
     assert!(compiler.wait_idle(Duration::from_secs(10)));
+    while let Some(o) = compiler.try_outcome() {
+        if let Err(e) = o.result {
+            println!("soak: compile of version {} failed: {e}", o.version);
+        }
+    }
     drop(compiler);
     ctl.reclaim();
     st
@@ -189,23 +272,36 @@ fn soak_segment(rate: u32, samples: &[f32], secs: f64, telem: &Telemetry) -> Seg
 #[test]
 #[ignore = "long run: two hours of audio by default"]
 fn soak_two_hours_of_audio_with_continuous_graph_and_automation_changes() {
-    let audio_secs: f64 = std::env::var("VYOM_SOAK_AUDIO_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(7200.0);
+    let audio_secs: f64 = std::env::var("VYOM_SOAK_AUDIO_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7200.0);
     // with VYOM_SOAK_WALL_SECS the run goes on for that much wall-clock time instead, rescanning Test Audio every round
-    let wall_limit: Option<f64> = std::env::var("VYOM_SOAK_WALL_SECS").ok().and_then(|v| v.parse().ok());
+    let wall_limit: Option<f64> = std::env::var("VYOM_SOAK_WALL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok());
     let granted = render_thread_class();
     println!("soak: render thread scheduling class granted: {granted}");
     let telem = Telemetry::start(4096);
     let started = Instant::now();
-    let (mut played, mut rounds, mut blocks, mut edits, mut worst) = (0.0f64, 0u32, 0u64, 0u64, 0f32);
+    let (mut played, mut rounds, mut blocks, mut edits, mut worst) =
+        (0.0f64, 0u32, 0u64, 0u64, 0f32);
     let (mut late, mut late_on_adoption) = (0u64, 0u64);
     let mut seen: Vec<String> = Vec::new();
     let mut fallback_noise = false;
     loop {
         let songs = scan_test_audio();
         let source: Vec<(String, u32, Vec<f32>)> = if songs.is_empty() {
-            assert!(std::env::var_os("VYOM_REQUIRE_TEST_AUDIO").is_none_or(|v| v != "1"), "Test Audio required but no usable song is there");
+            assert!(
+                std::env::var_os("VYOM_REQUIRE_TEST_AUDIO").is_none_or(|v| v != "1"),
+                "Test Audio required but no usable song is there"
+            );
             fallback_noise = true;
-            vec![("pink noise".into(), SR, diag::pink_noise(SR, 10.0, 0.5, 2).samples)]
+            vec![(
+                "pink noise".into(),
+                SR,
+                diag::pink_noise(SR, 10.0, 0.5, 2).samples,
+            )]
         } else {
             songs
         };
@@ -242,7 +338,10 @@ fn soak_two_hours_of_audio_with_continuous_graph_and_automation_changes() {
     let wall = started.elapsed();
     telem.flush();
     let r = telem.report();
-    println!("{}", r.to_text().lines().take(10).collect::<Vec<_>>().join("\n"));
+    println!(
+        "{}",
+        r.to_text().lines().take(10).collect::<Vec<_>>().join("\n")
+    );
     println!(
         "soak: {played:.0} s of audio over {rounds} round(s) of {} song(s){}, {blocks} blocks, {:.1} s wall ({:.0}x real time), {edits} graph edits, {} swaps, loudest sample step {worst:.3}",
         seen.len(),
@@ -251,10 +350,16 @@ fn soak_two_hours_of_audio_with_continuous_graph_and_automation_changes() {
         played / wall.as_secs_f64(),
         r.swaps
     );
-    assert!(r.swaps > 10 || std::env::var_os("VYOM_SOAK_NO_EDITS").is_some(), "the run must actually swap graphs");
+    assert!(
+        r.swaps > 10 || std::env::var_os("VYOM_SOAK_NO_EDITS").is_some(),
+        "the run must actually swap graphs"
+    );
     assert_eq!(r.swaps_rejected, 0);
     assert_eq!(r.compile_failures, 0);
-    assert_eq!(r.dropped_critical, 0, "no critical diagnostic event was lost");
+    assert_eq!(
+        r.dropped_critical, 0,
+        "no critical diagnostic event was lost"
+    );
     assert_eq!(r.underruns, 0);
     // the budget for a 256-frame block at 48 kHz is 5.3 ms; running at many times real time, a miss means a real stall
     // Late blocks. An ordinary Windows thread, even in the Pro Audio class, is occasionally descheduled for milliseconds
@@ -263,7 +368,10 @@ fn soak_two_hours_of_audio_with_continuous_graph_and_automation_changes() {
     // rate of late blocks stays negligible. The count and the worst case are printed either way.
     println!("soak: {late} late block(s), {late_on_adoption} of them with a graph adopted in the same block; worst block {:.1} ms", r.block_max_us / 1000.0);
     assert_eq!(late_on_adoption, 0, "a graph adoption made a block late");
-    assert!((late as f64) <= blocks as f64 * 2e-5, "{late} late blocks of {blocks} is more than 1 in 50000");
+    assert!(
+        (late as f64) <= blocks as f64 * 2e-5,
+        "{late} late blocks of {blocks} is more than 1 in 50000"
+    );
 }
 
 /// Time `blocks` calls of `f`, returning (mean, p50, p99, max) in microseconds.
@@ -275,7 +383,12 @@ fn time_blocks(blocks: usize, mut f: impl FnMut()) -> (f64, f64, f64, f64) {
         v.push(t.elapsed().as_nanos() as f64 / 1000.0);
     }
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    (v.iter().sum::<f64>() / blocks as f64, v[blocks / 2], v[blocks * 99 / 100], v[blocks - 1])
+    (
+        v.iter().sum::<f64>() / blocks as f64,
+        v[blocks / 2],
+        v[blocks * 99 / 100],
+        v[blocks - 1],
+    )
 }
 
 #[test]
@@ -287,14 +400,31 @@ fn bench_serial_engine_against_the_graph_engine() {
     let mut out = vec![0.0f32; block * 2];
     let n = 4000;
     println!("block {block} frames at {SR} Hz = {budget_us:.0} us budget; {n} blocks each");
-    println!("{:<46}{:>9}{:>9}{:>9}{:>9}{:>9}", "", "mean us", "p50", "p99", "max", "% budget");
-    let row = |name: &str, t: (f64, f64, f64, f64)| println!("{name:<46}{:>9.1}{:>9.1}{:>9.1}{:>9.1}{:>8.1}%", t.0, t.1, t.2, t.3, t.0 / budget_us * 100.0);
+    println!(
+        "{:<46}{:>9}{:>9}{:>9}{:>9}{:>9}",
+        "", "mean us", "p50", "p99", "max", "% budget"
+    );
+    let row = |name: &str, t: (f64, f64, f64, f64)| {
+        println!(
+            "{name:<46}{:>9.1}{:>9.1}{:>9.1}{:>9.1}{:>8.1}%",
+            t.0,
+            t.1,
+            t.2,
+            t.3,
+            t.0 / budget_us * 100.0
+        )
+    };
 
     // the same chain in both engines: eq -> rack -> gain -> limiter
     let mut cfg_s = GraphConfig::new(Mode::Bypass);
     cfg_s.params.gain_db = 2.0;
     cfg_s.params.fx = effects();
-    cfg_s.params.eq = EqSettings::from_bands(&[EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 3.0, q: 1.0 }]);
+    cfg_s.params.eq = EqSettings::from_bands(&[EqBand {
+        kind: BandKind::Peaking,
+        freq: 1000.0,
+        gain_db: 3.0,
+        q: 1.0,
+    }]);
     let mut serial = Graph::new(SR, 2, ChannelLayout::Stereo, cfg_s, block).unwrap();
     let mut pos = 0;
     row(
@@ -307,7 +437,14 @@ fn bench_serial_engine_against_the_graph_engine() {
 
     let mut g = GraphBuilder::new();
     let i = g.add_input(stereo()).unwrap();
-    let eq = g.add_eq(&[EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 3.0, q: 1.0 }]).unwrap();
+    let eq = g
+        .add_eq(&[EqBand {
+            kind: BandKind::Peaking,
+            freq: 1000.0,
+            gain_db: 3.0,
+            q: 1.0,
+        }])
+        .unwrap();
     let fx = g.add_fx().unwrap();
     let gain = g.add_smoothed_gain(2.0).unwrap();
     let lim = g.add_limiter(SR, -1.0).unwrap();
@@ -316,7 +453,13 @@ fn bench_serial_engine_against_the_graph_engine() {
         link(&mut g, x, y);
     }
     let snap = g.snapshot(1).unwrap();
-    let mut ex = Executor::prepare(&snap, &cfg(block), &BuiltinFactory::new().with_fx(fx, effects()), PrepareOptions::default()).unwrap();
+    let mut ex = Executor::prepare(
+        &snap,
+        &cfg(block),
+        &BuiltinFactory::new().with_fx(fx, effects()),
+        PrepareOptions::default(),
+    )
+    .unwrap();
     let mut pos = 0;
     row(
         "graph engine, same serial chain",
@@ -328,7 +471,8 @@ fn bench_serial_engine_against_the_graph_engine() {
 
     let snap = rich(1, -3.0, SR);
     let f = factory_for(&snap);
-    let mut ex = Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default()).unwrap();
+    let mut ex =
+        Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default()).unwrap();
     let mut pos = 0;
     row(
         "graph engine, parallel branches + send + return",
@@ -341,7 +485,9 @@ fn bench_serial_engine_against_the_graph_engine() {
     // through the runner, including telemetry and an in-flight crossfade
     let (ctl, rend) = channel(8, 8);
     let telem = Telemetry::start(1024);
-    let ex = Box::new(Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default()).unwrap());
+    let ex = Box::new(
+        Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default()).unwrap(),
+    );
     let mut runner = GraphRunner::new(ex, rend, Some(telem.sender())).unwrap();
     let mut pos = 0;
     let mut swapped = 0usize;
@@ -349,7 +495,8 @@ fn bench_serial_engine_against_the_graph_engine() {
     for k in 0..n {
         if k % 40 == 0 {
             // prepared outside the timed section, exactly as the compiler thread does it
-            let e = Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default()).unwrap();
+            let e = Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default())
+                .unwrap();
             if ctl.publish(Update::Graph(Box::new(e))).is_ok() {
                 swapped += 1;
             }
@@ -361,7 +508,15 @@ fn bench_serial_engine_against_the_graph_engine() {
         pos = (pos + block * 2) % (input.len() - block * 2);
     }
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    row("runner + telemetry, a graph swap every 40 blocks", (times.iter().sum::<f64>() / n as f64, times[n / 2], times[n * 99 / 100], times[n - 1]));
+    row(
+        "runner + telemetry, a graph swap every 40 blocks",
+        (
+            times.iter().sum::<f64>() / n as f64,
+            times[n / 2],
+            times[n * 99 / 100],
+            times[n - 1],
+        ),
+    );
     telem.flush();
     let r = telem.report();
     println!("published {swapped} graphs; adopted {}; slowest adoption on the render thread {:.1} us; compile times are off-thread", r.swaps, r.swap_max_us);
@@ -378,7 +533,11 @@ fn where_do_the_stalls_come_from() {
     if std::env::var_os("VYOM_STALL_PRO_AUDIO").is_some() {
         println!("Pro Audio class granted: {}", render_thread_class());
     }
-    let secs: u64 = std::env::var("VYOM_STALL_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    let secs: u64 = std::env::var("VYOM_STALL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(40);
+    #[allow(clippy::type_complexity)]
     let measure = |name: &str, mut f: Box<dyn FnMut(&[f32], &mut [f32])>| {
         let mut out = vec![0.0f32; block * 2];
         let (mut n, mut miss, mut worst, mut pos) = (0u64, 0u64, Duration::ZERO, 0usize);
@@ -397,7 +556,11 @@ fn where_do_the_stalls_come_from() {
             }
             worst = worst.max(d);
         }
-        println!("{name:<28} {n:>9} blocks  {miss:>4} over the {:.1} ms budget  worst {:.1} ms", budget.as_secs_f64() * 1e3, worst.as_secs_f64() * 1e3);
+        println!(
+            "{name:<28} {n:>9} blocks  {miss:>4} over the {:.1} ms budget  worst {:.1} ms",
+            budget.as_secs_f64() * 1e3,
+            worst.as_secs_f64() * 1e3
+        );
     };
     measure("trivial copy", Box::new(|i, o| o.copy_from_slice(i)));
     let mut cfg_s = GraphConfig::new(Mode::Bypass);
@@ -406,6 +569,10 @@ fn where_do_the_stalls_come_from() {
     measure("serial engine", Box::new(move |i, o| serial.process(i, o)));
     let snap = rich(1, -3.0, SR);
     let f = factory_for(&snap);
-    let mut ex = Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default()).unwrap();
-    measure("graph engine (rich graph)", Box::new(move |i, o| ex.process_one(i, o)));
+    let mut ex =
+        Executor::prepare(&snap, &cfg(block), f.as_ref(), PrepareOptions::default()).unwrap();
+    measure(
+        "graph engine (rich graph)",
+        Box::new(move |i, o| ex.process_one(i, o)),
+    );
 }

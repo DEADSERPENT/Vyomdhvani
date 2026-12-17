@@ -22,7 +22,12 @@ pub struct OrbitParams {
 
 impl Default for OrbitParams {
     fn default() -> Self {
-        Self { period_secs: 20.0, mix: 0.5, depth: 0.5, phase0: 0.0 }
+        Self {
+            period_secs: 20.0,
+            mix: 0.5,
+            depth: 0.5,
+            phase0: 0.0,
+        }
     }
 }
 
@@ -85,7 +90,7 @@ impl OrbitProcessor {
 
     /// Process interleaved stereo in place.
     pub fn process(&mut self, interleaved: &mut [f32]) {
-        for f in interleaved.chunks_exact_mut(2) {
+        for f in interleaved.as_chunks_mut::<2>().0 {
             self.cur_period += (self.target.period_secs as f64 - self.cur_period) * self.smooth;
             self.cur_mix += (self.target.mix as f64 - self.cur_mix) * self.smooth;
             self.cur_depth += (self.target.depth as f64 - self.cur_depth) * self.smooth;
@@ -112,7 +117,10 @@ impl OrbitProcessor {
 /// Offline convenience: render a whole stereo buffer.
 pub fn render_orbit(input: &AudioBuffer, params: OrbitParams) -> Result<AudioBuffer, String> {
     if input.spec.channels != 2 {
-        return Err(format!("orbit requires stereo input, got {} channels", input.spec.channels));
+        return Err(format!(
+            "orbit requires stereo input, got {} channels",
+            input.spec.channels
+        ));
     }
     let mut out = input.clone();
     OrbitProcessor::new(input.spec.sample_rate, params).process(&mut out.samples);
@@ -127,7 +135,9 @@ mod tests {
     fn test_signal(n: usize) -> AudioBuffer {
         AudioBuffer {
             spec: AudioSpec::new(48000, ChannelLayout::Stereo),
-            samples: (0..n * 2).map(|i| ((i / 2) as f32 * 0.05).sin() * 0.5).collect(),
+            samples: (0..n * 2)
+                .map(|i| ((i / 2) as f32 * 0.05).sin() * 0.5)
+                .collect(),
         }
     }
 
@@ -148,7 +158,14 @@ mod tests {
     #[test]
     fn zero_mix_is_bit_identical() {
         let input = test_signal(4800);
-        let out = render_orbit(&input, OrbitParams { mix: 0.0, ..Default::default() }).unwrap();
+        let out = render_orbit(
+            &input,
+            OrbitParams {
+                mix: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(input.samples, out.samples);
     }
 
@@ -164,11 +181,21 @@ mod tests {
     #[test]
     fn param_jump_has_no_discontinuity() {
         let input = test_signal(48000);
-        let mut p = OrbitProcessor::new(48000, OrbitParams { mix: 0.0, ..Default::default() });
+        let mut p = OrbitProcessor::new(
+            48000,
+            OrbitParams {
+                mix: 0.0,
+                ..Default::default()
+            },
+        );
         let mut buf = input.samples.clone();
         let (a, b) = buf.split_at_mut(48000);
         p.process(a);
-        p.set_params(OrbitParams { mix: 1.0, depth: 1.0, ..Default::default() });
+        p.set_params(OrbitParams {
+            mix: 1.0,
+            depth: 1.0,
+            ..Default::default()
+        });
         p.process(b);
         let seam = (buf[48000] - buf[47998]).abs();
         assert!(seam < 0.1, "seam step {seam}");
@@ -176,7 +203,10 @@ mod tests {
 
     #[test]
     fn rejects_non_stereo() {
-        let b = AudioBuffer { spec: AudioSpec::new(48000, ChannelLayout::Mono), samples: vec![0.0; 10] };
+        let b = AudioBuffer {
+            spec: AudioSpec::new(48000, ChannelLayout::Mono),
+            samples: vec![0.0; 10],
+        };
         assert!(render_orbit(&b, OrbitParams::default()).is_err());
     }
 }

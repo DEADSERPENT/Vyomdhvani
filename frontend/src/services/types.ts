@@ -76,6 +76,8 @@ export interface Venue {
   measuredRt60Secs: number;
   eq: number[];
   fx: Fx;
+  /** Output gain the venue sets, dB. */
+  gainDb: number;
   bestOn: string;
 }
 

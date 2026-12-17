@@ -1,5 +1,5 @@
-use audio_engine::{Engine, SinkKind};
 use crate::output_policy::Policy;
+use audio_engine::{Engine, SinkKind};
 use audio_output_wasapi::{DeviceWatcher, VolumeController};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
@@ -37,7 +37,9 @@ impl AppState {
     pub fn new() -> Self {
         // The engine's own output stage stays at unity: the level at the speakers is the Windows
         // volume, and the engine's gain/limiter are sound-design tools.
-        let mut engine = Engine::new(SinkKind::Device(std::env::var("VYOM_DEVICE").ok().filter(|d| !d.is_empty())));
+        let mut engine = Engine::new(SinkKind::Device(
+            std::env::var("VYOM_DEVICE").ok().filter(|d| !d.is_empty()),
+        ));
         engine.set_volume(1.0);
         Self {
             // VYOM_DEVICE=<name substring> starts on that endpoint (test and kiosk use).

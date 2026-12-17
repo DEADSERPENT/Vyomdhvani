@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use windows::Win32::Media::Audio::{
-    eCapture, eRender, IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    eCapture, eRender, IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_SILENT,
+    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
 };
 use windows::Win32::System::Com::{CoTaskMemFree, CLSCTX_ALL};
 
@@ -37,12 +38,15 @@ pub struct CaptureData {
 
 impl CaptureData {
     pub fn frames(&self) -> usize {
-        if self.channels == 0 { 0 } else { self.samples.len() / self.channels }
+        self.samples.len().checked_div(self.channels).unwrap_or(0)
     }
 
     /// Performance-counter time (100 ns) of capture frame `frame`, from the packet that holds it.
     pub fn qpc_of_frame(&self, frame: usize) -> Option<u64> {
-        let i = self.packets.partition_point(|p| p.0 <= frame).checked_sub(1)?;
+        let i = self
+            .packets
+            .partition_point(|p| p.0 <= frame)
+            .checked_sub(1)?;
         let (start, qpc) = self.packets[i];
         Some(qpc + ((frame - start) as f64 * 1e7 / self.sample_rate as f64) as u64)
     }
@@ -64,7 +68,11 @@ pub struct CaptureHandle {
 impl CaptureHandle {
     /// Copy of everything captured so far.
     pub fn snapshot(&self) -> CaptureData {
-        self.shared.data.lock().map(|d| d.clone()).unwrap_or_default()
+        self.shared
+            .data
+            .lock()
+            .map(|d| d.clone())
+            .unwrap_or_default()
     }
     pub fn error(&self) -> Option<String> {
         self.shared.error.lock().ok().and_then(|e| e.clone())
@@ -89,7 +97,11 @@ impl Drop for CaptureHandle {
 
 /// Start capturing. Uses the endpoint's mix format (float32 in practice).
 pub fn open_capture(source: CaptureSource) -> Result<CaptureHandle> {
-    let shared = Arc::new(Shared { stop: AtomicBool::new(false), data: Mutex::new(CaptureData::default()), error: Mutex::new(None) });
+    let shared = Arc::new(Shared {
+        stop: AtomicBool::new(false),
+        data: Mutex::new(CaptureData::default()),
+        error: Mutex::new(None),
+    });
     let (tx, rx) = std::sync::mpsc::channel::<Result<(FormatInfo, String)>>();
     let ts = shared.clone();
     let join = std::thread::Builder::new()
@@ -104,16 +116,27 @@ pub fn open_capture(source: CaptureSource) -> Result<CaptureHandle> {
         })
         .map_err(|e| WasapiError(format!("could not spawn capture thread: {e}")))?;
     match rx.recv() {
-        Ok(Ok((format, device_name))) => Ok(CaptureHandle { format, device_name, shared, join: Some(join) }),
+        Ok(Ok((format, device_name))) => Ok(CaptureHandle {
+            format,
+            device_name,
+            shared,
+            join: Some(join),
+        }),
         Ok(Err(e)) => {
             let _ = join.join();
             Err(e)
         }
-        Err(_) => Err(WasapiError("capture thread exited during initialisation".into())),
+        Err(_) => Err(WasapiError(
+            "capture thread exited during initialisation".into(),
+        )),
     }
 }
 
-fn run(source: CaptureSource, shared: &Shared, tx: &std::sync::mpsc::Sender<Result<(FormatInfo, String)>>) -> Result<()> {
+fn run(
+    source: CaptureSource,
+    shared: &Shared,
+    tx: &std::sync::mpsc::Sender<Result<(FormatInfo, String)>>,
+) -> Result<()> {
     let _com = ComGuard::new()?;
     let (selector, flow, flags) = match &source {
         CaptureSource::Loopback(s) => (s.as_deref(), eRender, AUDCLNT_STREAMFLAGS_LOOPBACK),
@@ -124,11 +147,25 @@ fn run(source: CaptureSource, shared: &Shared, tx: &std::sync::mpsc::Sender<Resu
     let client: IAudioClient = unsafe { dev.Activate(CLSCTX_ALL, None)? };
     let mix_ptr = unsafe { client.GetMixFormat()? };
     let format = unsafe { parse_format(mix_ptr) };
-    if !matches!((format.is_float, format.bits), (true, 32) | (false, 16) | (false, 32)) {
+    if !matches!(
+        (format.is_float, format.bits),
+        (true, 32) | (false, 16) | (false, 32)
+    ) {
         unsafe { CoTaskMemFree(Some(mix_ptr as *const _)) };
-        return Err(WasapiError(format!("capture format {format} is not supported (need float32, 16-bit or 32-bit PCM)")));
+        return Err(WasapiError(format!(
+            "capture format {format} is not supported (need float32, 16-bit or 32-bit PCM)"
+        )));
     }
-    let init = unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 10_000_000, 0, mix_ptr, None) };
+    let init = unsafe {
+        client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            flags,
+            10_000_000,
+            0,
+            mix_ptr,
+            None,
+        )
+    };
     unsafe { CoTaskMemFree(Some(mix_ptr as *const _)) };
     init?;
     let cap: IAudioCaptureClient = unsafe { client.GetService()? };
@@ -159,9 +196,20 @@ fn run(source: CaptureSource, shared: &Shared, tx: &std::sync::mpsc::Sender<Resu
                 } else {
                     unsafe {
                         match (format.is_float, format.bits) {
-                            (true, _) => d.samples.extend_from_slice(std::slice::from_raw_parts(p as *const f32, total)),
-                            (false, 16) => d.samples.extend(std::slice::from_raw_parts(p as *const i16, total).iter().map(|&v| v as f32 / 32768.0)),
-                            _ => d.samples.extend(std::slice::from_raw_parts(p as *const i32, total).iter().map(|&v| v as f32 / 2147483648.0)),
+                            (true, _) => d.samples.extend_from_slice(std::slice::from_raw_parts(
+                                p as *const f32,
+                                total,
+                            )),
+                            (false, 16) => d.samples.extend(
+                                std::slice::from_raw_parts(p as *const i16, total)
+                                    .iter()
+                                    .map(|&v| v as f32 / 32768.0),
+                            ),
+                            _ => d.samples.extend(
+                                std::slice::from_raw_parts(p as *const i32, total)
+                                    .iter()
+                                    .map(|&v| v as f32 / 2147483648.0),
+                            ),
                         }
                     }
                 }
@@ -186,5 +234,9 @@ pub fn qpc_now_100ns() -> u64 {
         let _ = QueryPerformanceCounter(&mut c);
         let _ = QueryPerformanceFrequency(&mut f);
     }
-    if f <= 0 { 0 } else { (c as u128 * 10_000_000 / f as u128) as u64 }
+    if f <= 0 {
+        0
+    } else {
+        (c as u128 * 10_000_000 / f as u128) as u64
+    }
 }

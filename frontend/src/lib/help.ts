@@ -1,6 +1,3 @@
-// The Guide: the explanations that used to sit inside the working screens. The screens keep a short
-// line and link here. Written for engineers and sound designers; each topic says what the control does
-// and where its limits are.
 
 export interface HelpTopic {
   id: string;
@@ -16,9 +13,10 @@ export const HELP: HelpTopic[] = [
     group: "Start",
     title: "How Vyomdhvani works",
     body: [
-      "One processing graph runs everything: equaliser, effects rack, spatial stage, bass management, output gain and a true-peak limiter. Live playback and offline export run the same code, so what you hear is what is written.",
-      "Nothing leaves this machine: there is no account, no cloud and no telemetry.",
-      "The header shows the signal path as the engine reports it: the source format, the processing, the output device, and the layout actually rendered.",
+      "Vyomdhvani uses a shared audio-processing engine for live playback and offline rendering. Its processing graph includes the equaliser, effects rack, spatial stage, bass management, output gain and true-peak limiter. The live and export paths share the same DSP stages, although output routing depends on the selected spatial mode and available playback layout.",
+      "The application is designed to operate without an account or cloud service. Settings, the library list and the play queue are stored on this machine. Diagnostic reports are prepared locally and are copied only when you request them.",
+      "The header shows the signal path reported by the engine: the source format, active processing stages, output device and output layout. The displayed output describes the format negotiated with the audio engine; it does not guarantee that every physical speaker is connected or reproducing sound.",
+      "Custom speaker arrays are rendered during export. Live playback uses the supported standard output layouts and is limited by the channel capabilities of the selected audio device.",
     ],
   },
   {
@@ -26,8 +24,8 @@ export const HELP: HelpTopic[] = [
     group: "Spatial",
     title: "Orbit (8D)",
     body: [
-      "“8D” is an effect label, not an eight-channel format. A circular trajectory drives an equal-power pan of the mid signal while the side signal stays in place.",
-      "The marker on the arc is the actual stereo position. It works on speakers and headphones and is a stereo pan, not binaural rendering.",
+      "“8D” is an effect label, not an eight-channel audio format. A circular trajectory drives an equal-power pan of the mid signal while the side signal stays in place.",
+      "The marker on the arc represents the current stereo position. Orbit works on speakers and headphones. It is a stereo panning effect, not binaural rendering, and it does not create discrete surround channels.",
     ],
   },
   {
@@ -35,10 +33,10 @@ export const HELP: HelpTopic[] = [
     group: "Spatial",
     title: "Stereo to 5.1 / 7.1 upmix",
     body: [
-      "An algorithmic distribution of the two existing channels to 5.1 or 7.1 (separate side and back speakers). It cannot recover discrete surround recordings.",
-      "The centre is extracted only from correlated, centred content. Surrounds come from the decorrelated difference signal and mute on phase-inverted input.",
-      "The LFE stays silent unless you enable the synthetic feed (the mid signal low-passed at 120 Hz). Bass management is separate and moves low frequencies from the main channels to the LFE at 80 Hz.",
-      "A stereo or Bluetooth endpoint accepts 5.1 and downmixes it. Run the channel test on the Devices page to confirm every channel reaches a real speaker.",
+      "The upmixer distributes the two existing stereo channels across a 5.1 or 7.1 output layout, including separate side and back speakers. It derives additional speaker feeds from the stereo signal; it cannot recover discrete surround recordings that are not present in the source.",
+      "The centre is extracted from correlated, centred content. Surround feeds are derived from the decorrelated difference signal and are muted for phase-inverted input.",
+      "The LFE channel remains silent unless you enable the synthetic LFE feed, which uses the mid signal low-passed at 120 Hz. Bass management is a separate function: it redirects low frequencies from the main channels to the LFE at 80 Hz.",
+      "A stereo endpoint cannot reproduce discrete 5.1 or 7.1 speaker outputs. Windows may accept a multichannel stream and downmix it to the available output layout. Run the channel test on the Devices page to check which physical speakers actually receive each channel.",
     ],
   },
   {
@@ -46,9 +44,9 @@ export const HELP: HelpTopic[] = [
     group: "Spatial",
     title: "HRTF orbit and virtual surround (headphones)",
     body: [
-      "HRTF orbit circles the mid signal around the listener through a head-related transfer function (Steam Audio), including behind you, while the side signal stays in place. Headphones only.",
-      "Virtual 5.1 / 7.1 upmixes stereo (5.1 and 7.1 sources go in directly) and renders every speaker feed through the HRTF as its own source at its own angle, then sums them. It is not a rotation of the whole programme.",
-      "A generic HRTF is not personalised, so externalisation varies between listeners. Both modes add 128 frames of latency, compensated across every mode.",
+      "HRTF orbit moves the mid signal around the listener through a head-related transfer function (Steam Audio), including positions behind the listener, while the side signal stays in place. This mode is intended for headphones.",
+      "Virtual 5.1 / 7.1 converts stereo into virtual surround. Native 5.1 and 7.1 sources can also be used directly. Each speaker feed is rendered through the HRTF as an independent source at its own angle, then summed. This is not a rotation of the entire programme.",
+      "The supplied generic HRTF is not personalised to an individual listener, so the perception of externalisation and directional accuracy varies. Both modes add 128 frames of processing latency, which is compensated across the supported modes. The time represented by 128 frames depends on the sample rate.",
     ],
   },
   {
@@ -56,10 +54,10 @@ export const HELP: HelpTopic[] = [
     group: "Spatial",
     title: "Objects: placing each channel in 3D",
     body: [
-      "Objects mode treats every channel of the file as its own source. A stereo file gives two sources, a 5.1 or 7.1 file gives six or eight (channel 4 is the LFE, which has no direction). Each source has an azimuth (0° is straight ahead, positive to the right), an elevation, a gain and a mute. Drag a source on the pad, or set its values exactly with the sliders or the arrow keys.",
-      "Headphones render each source through the HRTF as a point source at its own direction. 5.1 and 7.1 speakers pan each source between the nearest speakers (VBAP), with the total power kept constant, so a source never gets louder or quieter as it moves. The LFE source feeds the LFE channel.",
-      "The listener turn swings the whole scene the way turning your head would: turn right and every source moves to your left.",
-      "Live playback and export run the same graph with the same settings, so what you hear is what is written. A moving source glides over 10 ms and never clicks. Objects mode takes files of 1, 2, 6 or 8 channels. Automating movement over time is not part of this version.",
+      "Objects mode treats every channel of the file as its own source. A stereo file gives two sources; a 5.1 or 7.1 file gives six or eight. In the one-based channel numbering used here, channel 4 of a multichannel source is the LFE and has no directional position. Each directional source has an azimuth (0° is straight ahead, positive angles are to the right), elevation, gain and mute control. Drag a source on the pad, or enter exact values with the sliders or arrow keys.",
+      "On headphones, each source is rendered through the HRTF as a point source at its own direction. With 5.1 and 7.1 speaker outputs, each source is panned between the nearest speakers using vector-base amplitude panning (VBAP). The panning gains are power-normalised so movement between speakers does not intentionally change the source's total power. The LFE source feeds the LFE channel.",
+      "The listener-turn control rotates the scene relative to the listener, as if turning your head. Turning right makes the sources appear to move to your left.",
+      "Live playback and export use the same processing graph and object-position settings. A moving source is smoothed over 10 ms to reduce abrupt changes and clicks. Objects mode accepts files with 1, 2, 6 or 8 channels. Automating source movement over time is not part of this version.",
     ],
   },
   {
@@ -67,9 +65,9 @@ export const HELP: HelpTopic[] = [
     group: "Spatial",
     title: "Loading a SOFA HRTF",
     body: [
-      "Load SOFA accepts SimpleFreeFieldHRIR files (AES69). The file is inspected first: convention, sample rate, measurement positions, coverage and licence. A file that is unsupported or malformed is refused with the reason, and the previous HRTF stays in use.",
-      "Measurements are converted to the app's coordinate frame (azimuth clockwise from the front). Holes in the coverage, such as no measurements below about −40° elevation, are reported.",
-      "The chosen HRTF applies to live playback and to export, and is remembered between sessions. Check the licence of any file before redistributing audio rendered with it.",
+      "Load SOFA accepts supported SimpleFreeFieldHRIR files conforming to the AES69 SOFA convention. The file is inspected for its convention, sample rate, measurement positions and coverage. Available descriptive and licence metadata is displayed where present, but the application cannot independently verify ownership, licence validity or usage rights.",
+      "Unsupported or malformed files are refused with an explanation, and the previously selected HRTF remains in use. Measurements are converted to the application's coordinate frame, with azimuth measured clockwise from the front. Gaps in measurement coverage, such as missing measurements below approximately −40° elevation, are reported.",
+      "The selected HRTF is used for live playback and export and is remembered between sessions. Check the source dataset's terms before redistributing the HRTF file or audio produced using it, particularly where the dataset specifies restrictions on derived material.",
     ],
   },
   {
@@ -77,13 +75,13 @@ export const HELP: HelpTopic[] = [
     group: "Spatial",
     title: "Speaker arrays (any size)",
     body: [
-      "Turn on Custom speaker array to design a layout of any size, up to 256 speakers. Start from a preset (stereo up to 22.2, an Atmos-style 7.1.4 or 9.1.6, a cube) or a ring or dome of any size, then place each speaker by dragging it in the listening field or typing exact azimuth, elevation and distance.",
-      "Every speaker is assigned to an output channel, with its own trim and delay. Align sets each speaker's delay so every speaker's sound reaches the listener at the same time, from its distance (speed of sound 343 m/s). Several speakers can share an output; they then carry the same signal. The editor warns about shared outputs, speakers in the same direction and layouts with no speaker in front.",
-      "Export renders the processing graph first (equaliser, effects, gain), then pans the result to the array with vector-base amplitude panning (VBAP): a flat ring pans between the two neighbouring speakers, and a layout with height pans inside the triangle of three. Gains are power-normalised, so a source keeps its loudness wherever it sits. A final true-peak limiter holds the ceiling at the speakers. Each source channel is placed at its standard direction (ITU-R BS.775); the LFE goes to the subwoofers.",
-      "Bass management high-passes the main speakers at 80 Hz and sends the low end of every channel to the subwoofers. A subwoofer has no direction; it is placed near the floor for show.",
-      "The result is a WAV file with one channel per output and no standard speaker mask (direct out, numbered by output). FLAC is limited to 8 channels and standard layouts, so arrays export as WAV. Loudness is not reported for an array: BS.1770 weighting is defined for standard layouts.",
-      "Limits: the array renders on export. Live playback uses the standard layouts, and live output is limited by how many channels the audio device offers. VBAP places phantom sources between speakers; it does not model the room, and it cannot add height to a source that has none. The 22.2 and Atmos-style presets use common published angles and are starting points: edit them to match the room.",
-      "Save writes the layout to a file you can reopen or share; Open reads one back after checking it.",
+      "Turn on Custom speaker array to design a layout of up to 256 speakers. Start from a preset, including layouts from stereo up to 22.2, Atmos-style 7.1.4 or 9.1.6, and cube configurations. You can also create a ring or dome of a chosen size. Place each speaker by dragging it in the listening field or entering exact azimuth, elevation and distance values.",
+      "Every speaker is assigned to an output channel and has its own trim and delay. Align calculates a delay for each speaker from its distance so that sound from the speakers reaches the listening position at approximately the same time, using a speed of sound of 343 m/s. Multiple speakers can share one output; they then carry the same signal. The editor warns about shared outputs, speakers in the same direction and layouts with no speaker in front.",
+      "During export, the processing graph runs first: equaliser, effects and gain. The result is then distributed across the array using vector-base amplitude panning (VBAP). A flat ring pans between neighbouring speakers; a layout with height pans within speaker triangles. Gains are power-normalised so a source maintains its intended power as it moves. A final true-peak limiter controls the output ceiling. Source channels are placed at their standard directions using ITU-R BS.775 positions; the LFE is routed to the configured subwoofers.",
+      "Bass management high-passes the main speakers at 80 Hz and sends the low-frequency content of each channel to the subwoofers. A subwoofer has no directional position in the panning field; its displayed position is illustrative.",
+      "A custom array exports as a WAV file with one channel per configured output and no standard speaker mask. Channels are numbered by output. FLAC is limited to eight channels and supported standard layouts, so custom arrays export as WAV. Loudness is not reported for custom arrays because the BS.1770 channel weighting used by the application is defined for supported standard layouts.",
+      "Custom arrays are rendered during export. Live playback uses the standard layouts and is limited by the number of channels offered by the selected audio device. VBAP creates phantom sources between speakers; it does not model the room, and it cannot add height to a source that has no height information. The 22.2 and Atmos-style presets use common published angles as starting points. Adjust them to match the actual speaker positions in your room.",
+      "Save writes the current layout to a file that you can reopen or share. Open loads a saved layout after checking its contents and values.",
     ],
   },
   {
@@ -91,9 +89,9 @@ export const HELP: HelpTopic[] = [
     group: "Spatial",
     title: "The listening field",
     body: [
-      "The 3D view is a visualisation. The audio engine does all processing; the field draws what it reports.",
-      "Speaker glow, wavefront rings and particle streams follow the real per-channel levels. The orbit ball sits at the processor's real phase. The head's ears light with the real left and right output level.",
-      "Click a speaker for its exact azimuth, elevation, distance, output mask and live level. Speaker positions are the standard placement for the layout (ITU-R BS.775). The head is a stylised scan drawn larger than life.",
+      "The 3D listening field is a visualisation of the audio engine's state. It does not perform audio processing; the engine processes the signal and the field displays the information reported by it.",
+      "Speaker glow, wavefront rings and particle streams follow the reported per-channel levels. The orbit marker follows the processor's reported position. The listener's ears respond to the reported left and right output levels.",
+      "Select a speaker to inspect its azimuth, elevation, distance, output mask and live level. Speaker positions follow the selected layout's configured placement. Standard layouts use their defined speaker positions, including ITU-R BS.775 positions where applicable. The listener head is a stylised visual model and is not drawn to physical scale.",
     ],
   },
   {
@@ -101,12 +99,12 @@ export const HELP: HelpTopic[] = [
     group: "Processing",
     title: "Equaliser and output stage",
     body: [
-      "Seven bands (low shelf, five bells, high shelf). The response curve is computed from the same filters the engine runs. Drag a node for frequency and gain, scroll for Q, double-click to zero a band.",
-      "The limiter is a true-peak limiter with 1.5 ms lookahead and 4× oversampled detection. Switched off it is a true bypass with no added latency. Exports report their measured true peak.",
-      "Output gain is applied before the limiter. Compare processed and original at matched loudness; a louder signal is not a better one.",
-      "The spectrum behind the curve is measured by the engine while it plays: the outline is the source before processing, the fill is the final output. Scales run from 0 dBFS at the top, where a full-scale sine reads 0 dB.",
-      "Solo plays only what a band acts on, a band-pass at its frequency and Q, for finding a resonance by ear. Power bypasses one band and keeps its settings.",
-      "Auto-gain lowers the output by the loudness the EQ adds, estimated on K-weighted pink noise, so a boost does not win a comparison by being louder. It is an estimate for broadband music; the A/B control on the Bench measures the real difference on your programme.",
+      "The equaliser has seven bands: a low shelf, five bell filters and a high shelf. The response curve is calculated from the same filters used by the engine. Drag a node to adjust frequency and gain, scroll to adjust Q, or double-click a node to reset its band.",
+      "The limiter is a true-peak limiter with 1.5 ms lookahead and 4× oversampled detection. When switched off, it is bypassed and adds no limiter latency. Export reports include measured true-peak information for the rendered signal.",
+      "Output gain is applied before the limiter. When comparing processed and original audio, match their loudness. A louder signal is not necessarily a better-sounding signal.",
+      "The spectrum behind the equaliser curve is measured by the engine during playback. The outline represents the source before processing; the fill represents the final output. The vertical scale runs from 0 dBFS at the top, where a full-scale sine wave reads 0 dBFS.",
+      "Solo plays the frequency region affected by a band using a band-pass filter at that band's frequency and Q. Use it to identify resonances by ear. Power bypasses an individual band while retaining its settings.",
+      "Auto-gain estimates the loudness change introduced by the equaliser using K-weighted pink noise, then adjusts output gain to compensate. It is an estimate for broadband material, not a measurement of your specific programme. The A/B control on the Bench measures the actual difference on the selected programme.",
     ],
   },
   {
@@ -114,16 +112,16 @@ export const HELP: HelpTopic[] = [
     group: "Processing",
     title: "Effects rack",
     body: [
-      "Compressor: feed-forward, no lookahead, so it adds no latency. One detector across all channels keeps the stereo image steady.",
-      "Filters: 2nd-order Butterworth, 12 dB per octave. High-pass and low-pass switch separately.",
-      "Saturation: a tanh waveshaper with unity small-signal gain. It adds odd harmonics and no DC; more drive lowers the peak level rather than raising it.",
-      "Stereo width: width scales the side signal; mid and side gains trim the two parts independently. Stereo material only.",
-      "Crossfeed: for headphones, feeds a low-passed copy of each channel to the opposite ear so hard-panned material sounds less isolated.",
-      "Modulation: chorus, flanger and phaser share one stage.",
-      "Delay: up to 2 seconds. The feedback path is darkened so repeats sit behind the source.",
-      "Reverb: early reflections plus a diffuse tail. Decay is the time for the tail to fall 60 dB at low frequencies (RT60); damping makes high frequencies die sooner. Reverb adds level, so match loudness before comparing.",
-      "Venues are room characters built from these processors. Each venue's reverb time is measured from the rendered impulse response. They describe a room's character; they are not recordings or simulations of named buildings. A venue does not change the spatial mode.",
-      "Processing order: equaliser, then the eight effects in the order shown in the Signal chain panel (default: filters, compressor, saturation, width, crossfeed, modulation, delay, reverb), then the spatial stage, bass management, gain and limiter. Move an effect with its arrows; order changes the sound, for example saturation before or after a filter. Bypass turns one effect off and keeps its settings. Playback ducks for a few milliseconds when the order changes so it never clicks.",
+      "Compressor: feed-forward compression with no lookahead, so the compressor itself adds no lookahead latency. One detector controls all channels to help keep the stereo image stable.",
+      "Filters: second-order Butterworth filters with a 12 dB-per-octave slope. High-pass and low-pass filtering can be enabled separately.",
+      "Saturation: a tanh waveshaper with unity small-signal gain. It adds odd harmonics and does not intentionally introduce a DC offset. Increasing drive changes the waveform and can reduce peak level rather than simply making the signal louder.",
+      "Stereo width: width scales the side signal. Mid and side gains independently adjust the two components. This effect is intended for stereo material.",
+      "Crossfeed: designed for headphones, crossfeed sends a low-passed copy of each channel to the opposite ear. This can make hard-panned material sound less isolated.",
+      "Modulation: chorus, flanger and phaser share one processing stage. Their parameters determine the modulation behaviour.",
+      "Delay: provides delay times up to two seconds. The feedback path is darkened so successive repeats sit behind the original signal.",
+      "Reverb: combines early reflections with a diffuse tail. Decay describes the time for the tail to fall by 60 dB at low frequencies (RT60). Damping makes high frequencies decay sooner. Reverb can increase signal level, so match loudness when comparing it with the bypassed signal.",
+      "Venues are room-character presets built from the available processors. Each venue's reverb time is measured from its rendered impulse response. These presets describe an acoustic character; they are not recordings or physical simulations of named buildings. Selecting a venue does not change the spatial mode.",
+      "Processing order: equaliser, followed by the eight effects in the order shown in the Signal chain panel, then spatial processing, bass management, output gain and limiter. The default effects order is filters, compressor, saturation, width, crossfeed, modulation, delay and reverb. Use the move controls to change the order. Order matters: for example, saturation before a filter produces a different result from saturation after it. Bypass turns an effect off without discarding its settings. Playback is briefly ducked during order changes to reduce transition artefacts.",
     ],
   },
   {
@@ -131,10 +129,10 @@ export const HELP: HelpTopic[] = [
     group: "Devices",
     title: "Output devices",
     body: [
-      "Follow Windows output moves with the Windows default and, with the switch on, moves to newly connected outputs such as Bluetooth, USB or HDMI audio. Pinning a device keeps playback on it. If a pinned output disconnects, the app falls back to the Windows default.",
-      "If a saved output is no longer present (unplugged, disabled, or its ID changed after a driver update), the app follows the Windows default and says so on the Devices page.",
-      "The probe shows what the Windows audio engine accepts for each layout. “Accepted” means the engine takes that format, not that the speakers exist: a stereo endpoint accepts 5.1 and downmixes it.",
-      "Periods are what the driver reports, not measured round-trip latency. Low-latency shared mode requests the smallest engine period the driver offers (IAudioClient3); many drivers expose one fixed period, in which case the setting has no effect.",
+      "Follow Windows output follows the Windows default device. When enabled, the application can move to newly connected outputs such as USB, HDMI or Bluetooth devices. Pinning a device keeps playback on that device. If a pinned output disconnects, the application falls back to the Windows default.",
+      "If a saved output is no longer available because it was unplugged, disabled or assigned a different device ID after a driver update, the application follows the Windows default and reports the change on the Devices page.",
+      "The device probe shows the formats accepted by the Windows audio engine for each layout. “Accepted” means the engine accepts the format; it does not confirm that the physical speakers exist or that each channel reaches a separate speaker. A stereo endpoint may accept a multichannel stream and downmix it.",
+      "Reported periods are values provided by the audio driver; they are not measured round-trip latency. Low-latency shared mode requests the smallest engine period offered by the driver through IAudioClient3. Some drivers expose only one fixed period, in which case changing this setting has no effect.",
     ],
   },
   {
@@ -142,9 +140,9 @@ export const HELP: HelpTopic[] = [
     group: "Devices",
     title: "Channel test",
     body: [
-      "Each channel plays alone for 2 s at −30 dBFS with its own tone: FL 400, FR 500, FC 600, BL 700, BR 800, SL 900, SR 1000 Hz. The LFE is an 80 Hz tone limited to 1 s.",
-      "Start with the volume low. You should hear exactly one speaker at a time, in order. The test opens its own stream, separate from playback.",
-      "Click a speaker pad to play only that channel. When the tone ends the page asks whether you heard it, and keeps a mark per speaker. The app can play a tone to an endpoint; only you can confirm that a speaker sounded.",
+      "Each channel plays on its own for two seconds at −30 dBFS with a dedicated tone: FL 400 Hz, FR 500 Hz, FC 600 Hz, BL 700 Hz, BR 800 Hz, SL 900 Hz and SR 1000 Hz. The LFE test uses an 80 Hz tone limited to one second.",
+      "Start with the listening volume low. You should hear one speaker at a time, in sequence. The channel test opens its own audio stream, separate from normal playback.",
+      "Select a speaker on the channel-test pad to play only that channel. When the tone ends, the page asks whether you heard it and records your response for that speaker. The application can send a test tone to an output channel; only you can confirm that a physical speaker actually reproduced it.",
     ],
   },
   {
@@ -152,13 +150,13 @@ export const HELP: HelpTopic[] = [
     group: "Export",
     title: "Export formats and reports",
     body: [
-      "Each file is written to a temporary name, validated by reading it back (rate, bit depth, channels, channel mask, length), then renamed. The source is never overwritten.",
-      "WAV 16 and 24-bit get TPDF dither when reduced from float. WAV 32-bit integer is not dithered. WAV 32-bit float is a high-precision render format with large headroom; it does not restore detail a lossy source has already lost.",
-      "FLAC 16 and 24-bit are lossless at that depth and are verified by decoding the file back sample for sample. FLAC carries up to 8 channels.",
-      "Reports give integrated loudness (BS.1770-4), loudness range, sample peak and true peak, measured on the rendered signal before format reduction. A true peak above the limiter ceiling after export means sample-rate conversion or format reduction added peaks; lower the ceiling and re-render.",
-      "Stems write the processed output as one mono WAV per output channel, plus a stems.json manifest, into a new folder. Every stem has the same length and starts at sample 0, so placing them at the same position in Reaper, Nuendo or a Wwise or FMOD project keeps them aligned; their sum is the multichannel render. A custom speaker array exports one stem per output, named after its speaker.",
-      "Import stems reverses it: choose a stems.json or the mono files in channel order. They must be mono, share one sample rate and be exactly the same length, otherwise the import is refused instead of guessing at alignment. The set is assembled into a multichannel float WAV beside the stems (named after the source, ending _assembled_Nch) and opened. The engine opens 1, 2, 6 or 8 channels, so a custom array with another count can be exported as stems for a DAW but not opened here. Stems out and back in reproduce the render exactly; the test checks every sample.",
-      "A session file (.vydsession, Ctrl+S and Ctrl+O) stores the queue, spatial mode, EQ, effects and their order, gain, limiter, speaker array and HRTF choice. It holds settings and file paths, never audio. Files are checked on opening; anything out of range is refused.",
+      "Each export is written to a temporary filename and validated by reading it back. Validation checks the sample rate, bit depth, channel count, channel mask, and duration before the file is renamed to its final name. The source file is never overwritten.",
+      "WAV 16-bit and 24-bit exports use TPDF dither when reducing from floating-point audio. WAV 32-bit integer is not dithered. WAV 32-bit float is a high-precision render format with additional headroom; it cannot restore detail that a lossy source has already discarded.",
+      "FLAC 16-bit and 24-bit exports are lossless at the selected bit depth. The application verifies them by decoding the exported file and comparing the decoded samples. FLAC supports up to eight channels.",
+      "Reports include integrated loudness (BS.1770-4), loudness range, sample peak and true peak measured on the rendered signal before format reduction. These measurements describe that render stage; they are not a substitute for measuring the final exported file after bit-depth conversion. Conversion can change the final sample and true-peak measurements, so verify the exported file separately when a delivery ceiling is critical.",
+      "Stems export the processed output as one mono WAV per output channel, together with a stems.json manifest, in a new folder. Every stem has the same length and starts at sample zero. Placing them at the same timeline position in Reaper, Nuendo, Wwise or FMOD keeps them aligned. Their channels can then be routed and summed to reconstruct the multichannel render. A custom speaker array exports one stem per configured output, named after its speaker.",
+      "Import stems reverses the process. Select a stems.json manifest or the mono files in channel order. All files must be mono, share one sample rate and have exactly the same length. Otherwise, the import is refused rather than guessing at alignment. The set is assembled into a multichannel floating-point WAV beside the stems, named after the source with an _assembled_Nch suffix, and opened in the application. The engine accepts 1, 2, 6 or 8 channels, so a custom array with another channel count can be exported as stems for a DAW but cannot be opened here as one multichannel file. The stem round-trip test checks the reconstructed samples against the original render.",
+      "A session file (.vydsession, Ctrl+S and Ctrl+O) stores the queue, spatial mode, equaliser, effects and their order, gain, limiter, speaker array and HRTF selection. It stores settings and file paths, not audio. Files and values are checked when a session is opened; unsupported or out-of-range values are refused.",
     ],
   },
   {
@@ -166,11 +164,12 @@ export const HELP: HelpTopic[] = [
     group: "Reference",
     title: "Licences and credits",
     body: [
-      "Vyomdhvani is copyright 2026 Deadserpent Studios. All rights reserved.",
-      "Binaural rendering uses Steam Audio 4.8.1 (Valve Corporation), under its own licence agreement. Decoding uses Symphonia and the pure-Rust Opus decoder (MPL-2.0). The interface uses Tauri, React and Three.js (MIT), and the Instrument Serif and Martian Mono typefaces (SIL Open Font Licence 1.1).",
-      "The listener head in the Spatial field is derived from “Infinite, 3D Head Scan” by Lee Perry-Smith (www.triplegangers.com, Infinite Realities), licensed under Creative Commons Attribution 3.0 Unported. It was cropped, scaled and re-exported.",
-      "Measured HRTF data offered in the Spatial page comes from the MIT Media Lab KEMAR set (Gardner and Martin, 1995; provided without usage restrictions) and the CIPIC database (The Regents of the University of California; any purpose with the copyright notice kept).",
-      "The full per-package list, with versions and licences, is in docs/third-party-notices.md and is produced by the release licence audit.",
+      "Vyomdhvani is copyright 2026 Deadserpent Studios. All rights reserved. The application also includes third-party software, datasets, fonts and artwork, which remain subject to their respective copyright notices and licence terms.",
+      "Binaural rendering uses Steam Audio 4.8.1 from Valve Corporation, distributed under the Apache License, Version 2.0. Steam Audio includes additional third-party components with their own copyright notices and licence terms. These are listed in the accompanying Steam Audio third-party notices.",
+      "The application uses open-source software including Symphonia, the pure-Rust Opus decoder, Tauri, React and Three.js. Individual packages can have different licence expressions and conditions. Their package names, versions, available licence texts and notices are documented in the generated third-party dependency inventory. Consult that inventory rather than assuming that all components use the same licence.",
+      "The Instrument Serif and Martian Mono typefaces are distributed under the SIL Open Font License 1.1. The listener head in the Spatial field is derived from “Infinite, 3D Head Scan” by Lee Perry-Smith (Triple Gangers / Infinite Realities), licensed under Creative Commons Attribution 3.0 Unported. The model was cropped, scaled and re-exported.",
+      "The bundled HRTF measurement data includes the MIT Media Lab KEMAR dataset (Gardner and Martin, 1995) and CIPIC Subject 003 from the University of California, Davis. The KEMAR dataset is provided without usage restrictions and requests academic citation. The CIPIC terms permit use and redistribution subject to retaining the copyright notice and disclaimer; the dataset also requests written acknowledgement for commercial products. See the bundled HRTF data notice for the applicable terms and source references.",
+      "The full third-party notices, including package versions, licence expressions and available licence texts, are available in the application's Third-party notices viewer. The release inventory is generated from the locked Windows release dependency graph and the frontend production dependency graph. It is an inventory of licence evidence, not a legal compliance certification.",
     ],
   },
   {
@@ -178,10 +177,10 @@ export const HELP: HelpTopic[] = [
     group: "Reference",
     title: "Measurements",
     body: [
-      "Loudness follows ITU-R BS.1770-4 and EBU R128 with gating; loudness range follows EBU Tech 3342. Results agree with ffmpeg's ebur128 filter within 0.03 LU on the test tracks.",
-      "Peak meters show sample peak. True peak (4× oversampled) is reported by the analysis and by export.",
-      "Input peak is the source before any processing. Headroom is measured to the limiter ceiling, or to full scale when the limiter is off. The clip counter counts output samples at or beyond full scale since the track was loaded.",
-      "A/B on the Bench compares the processed signal with the original at the same loudness. The engine renders up to 45 s of the programme both ways, measures each with the BS.1770 meter and raises or lowers the original by the difference (limited to 24 dB). Changing anything while on B returns to A first. The spatial mode is the same in both; only the EQ, effects and gain differ.",
+      "Loudness measurement follows ITU-R BS.1770-4, with gating, and loudness range follows EBU Tech 3342. The application's test tracks agree with the ffmpeg ebur128 filter within 0.03 LU under the tested conditions. The implemented BS.1770 revision is identified here so that measurements are not mistaken for a different revision.",
+      "Peak meters show sample peak. True peak is estimated using 4× oversampling and is reported by analysis and export measurements. Sample peak and true peak are different measurements: the reconstructed waveform between samples can exceed the largest stored sample value.",
+      "Input peak is the source peak before processing. Headroom is measured relative to the limiter ceiling, or to full scale when the limiter is off. The clip counter counts output samples at or beyond full scale since the track was loaded.",
+      "A/B on the Bench compares the processed signal with the original at matched loudness. The engine renders up to 45 seconds of the programme both ways, measures each using the BS.1770 meter and adjusts the original by the difference, limited to 24 dB. Changing a setting while on B returns to A first. The spatial mode remains the same in both paths; only the equaliser, effects and gain differ.",
     ],
   },
   {
@@ -189,9 +188,9 @@ export const HELP: HelpTopic[] = [
     group: "Reference",
     title: "Library",
     body: [
-      "The library remembers where audio files are and what they contain. Add a folder to scan it (up to 4 levels of subfolders and 2000 files, never following shortcuts or junctions) or add files one at a time. Properties are read from the file headers; nothing is decoded, copied or uploaded.",
-      "Play opens a file, Queue adds it to the play queue, Remove forgets it (the file is not touched). A file with an audio extension that cannot be read as audio is skipped and counted, because the content, not the extension, decides.",
-      "The play queue is on the right. Previous and next on the transport move through it, and a track that finishes goes on to the next.",
+      "The library remembers where audio files are and information read from their headers. Add a folder to scan it, up to four levels of subfolders and 2,000 files, or add files individually. The scan does not follow shortcuts or directory junctions. Properties are read from file headers; files are not decoded, copied or uploaded during the scan.",
+      "Play opens a file, Queue adds it to the play queue, and Remove forgets the library entry without touching the original file. A file with an audio extension that cannot be read as audio is skipped and counted. The file's contents, not its extension, determine whether it is recognised as audio.",
+      "The play queue is shown on the right. Previous and Next on the transport move through the queue, and a track that finishes advances to the next queued track.",
     ],
   },
   {
@@ -199,9 +198,9 @@ export const HELP: HelpTopic[] = [
     group: "Reference",
     title: "Mastering lab",
     body: [
-      "Loudness follows ITU-R BS.1770-4 with gating, measured on the source file. Choose a delivery target (streaming, broadcast, a loud master) to see how far the programme is from it and the gain that would reach it. Targets are conventions; a service may change its own.",
-      "Checks: true peak against the target's ceiling, clipped samples, crest factor (peak to average), DC offset, left-right balance, stereo correlation, and silence at the start, end and in the middle. Each finding says what it checked and uses a word (OK, Check, Fix, Info) as well as colour.",
-      "The vectorscope and spectrogram show the live output after the limiter, so they reflect the EQ, effects and spatial mode. The vectorscope plots mid against side: a mono signal is a vertical line, wide stereo spreads sideways. Correlation near +1 is mono-compatible; below 0 means left and right cancel when summed. The spectrogram runs time left to right and frequency upward, 20 Hz to 20 kHz.",
+      "Loudness is measured using ITU-R BS.1770-4 with gating, on the source file. Choose a delivery target, such as streaming, broadcast or a loud master, to see how the programme compares with that reference and what gain change would reach it. Targets are reference conventions; individual services and broadcasters may apply different or updated requirements.",
+      "The checks include true peak against the selected target ceiling, clipped samples, crest factor (peak relative to average level), DC offset, left-right balance, stereo correlation and silence at the beginning, end and middle of the programme. Each finding explains what was checked and uses a status word—OK, Check, Fix or Info—in addition to colour.",
+      "The vectorscope and spectrogram show the live output after the limiter, so they reflect the equaliser, effects and spatial mode. The vectorscope plots mid against side: a mono signal appears as a vertical line, while wider stereo material spreads horizontally. Correlation near +1 indicates strong mono compatibility; a value below 0 indicates that some left and right content cancels when summed. The spectrogram displays time from left to right and frequency vertically, from 20 Hz to 20 kHz.",
     ],
   },
   {
@@ -209,10 +208,14 @@ export const HELP: HelpTopic[] = [
     group: "Reference",
     title: "Settings and diagnostics",
     body: [
-      "Motion can follow Windows, be reduced, or be full. Settings, the library list and the play queue are stored on this machine only; resetting them does not touch any audio file.",
-      "The diagnostics report is for bug reports. File paths, folder names and audio file names are removed before it is shown, device identifiers are left out, and nothing is sent anywhere: it is copied only when you press Copy report. Open log folder shows the rotating log, which is redacted the same way.",
+      "Motion can follow the Windows setting, be reduced or run at full motion. Settings, the library list and the play queue are stored on this machine. Resetting these preferences does not delete or modify audio files.",
+      "The diagnostic report is designed for troubleshooting. It excludes file paths, folder names, audio filenames and device identifiers before it is displayed or copied. Device names may still appear where they are useful for identifying an audio-output problem. Reports are not automatically uploaded or transmitted. Copy report places the prepared report on your clipboard only when you request it.",
+      "Open log folder opens the application's local log directory. Log files are intended for troubleshooting and may contain additional diagnostic details that are not included in the sanitised report. Review their contents before sharing them, particularly if they may contain file paths, filenames or other information about your system.",
     ],
   },
 ];
 
-export const HELP_BY_ID: Record<string, HelpTopic> = Object.fromEntries(HELP.map((t) => [t.id, t]));
+export const HELP_BY_ID: Record<string, HelpTopic> =
+  Object.fromEntries(
+    HELP.map((topic) => [topic.id, topic]),
+  );

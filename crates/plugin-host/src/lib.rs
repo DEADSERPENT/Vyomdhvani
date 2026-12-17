@@ -58,7 +58,9 @@ impl fmt::Display for PluginError {
         match self {
             Self::Unknown(id) => write!(f, "no plugin '{id}' is available"),
             Self::NotActivated => f.write_str("the plugin has not been activated"),
-            Self::BadConfig(s) | Self::ExternalHostingUnavailable(s) | Self::Untrusted(s) => f.write_str(s),
+            Self::BadConfig(s) | Self::ExternalHostingUnavailable(s) | Self::Untrusted(s) => {
+                f.write_str(s)
+            }
         }
     }
 }
@@ -97,7 +99,12 @@ pub mod builtin {
 
     impl Gain {
         pub fn new() -> Self {
-            Self { db: 0.0, gain: Smoothed::new(1.0, 48000, 0.005), channels: 2, active: false }
+            Self {
+                db: 0.0,
+                gain: Smoothed::new(1.0, 48000, 0.005),
+                channels: 2,
+                active: false,
+            }
         }
     }
 
@@ -107,14 +114,28 @@ pub mod builtin {
         }
     }
 
-    const GAIN_PARAM: ParamInfo = ParamInfo { id: 0, name: "Gain", min: -60.0, max: 24.0, default: 0.0, unit: "dB" };
+    const GAIN_PARAM: ParamInfo = ParamInfo {
+        id: 0,
+        name: "Gain",
+        min: -60.0,
+        max: 24.0,
+        default: 0.0,
+        unit: "dB",
+    };
 
     impl Plugin for Gain {
         fn descriptor(&self) -> PluginDescriptor {
-            PluginDescriptor { id: GAIN_ID, name: "Gain", vendor: "Deadserpent Studios", version: "1.0", params: vec![GAIN_PARAM] }
+            PluginDescriptor {
+                id: GAIN_ID,
+                name: "Gain",
+                vendor: "Deadserpent Studios",
+                version: "1.0",
+                params: vec![GAIN_PARAM],
+            }
         }
         fn activate(&mut self, c: &ProcessConfig) -> Result<(), PluginError> {
-            c.validate().map_err(|e| PluginError::BadConfig(e.to_string()))?;
+            c.validate()
+                .map_err(|e| PluginError::BadConfig(e.to_string()))?;
             self.channels = c.channels;
             let lin = 10f64.powf(self.db as f64 / 20.0);
             self.gain = Smoothed::new(lin, c.sample_rate, 0.005);
@@ -157,17 +178,71 @@ pub mod builtin {
     }
 
     const COMP_PARAMS: [ParamInfo; 6] = [
-        ParamInfo { id: 0, name: "Threshold", min: -60.0, max: 0.0, default: -18.0, unit: "dB" },
-        ParamInfo { id: 1, name: "Ratio", min: 1.0, max: 20.0, default: 3.0, unit: ":1" },
-        ParamInfo { id: 2, name: "Attack", min: 0.1, max: 200.0, default: 10.0, unit: "ms" },
-        ParamInfo { id: 3, name: "Release", min: 5.0, max: 2000.0, default: 120.0, unit: "ms" },
-        ParamInfo { id: 4, name: "Knee", min: 0.0, max: 24.0, default: 6.0, unit: "dB" },
-        ParamInfo { id: 5, name: "Make-up", min: 0.0, max: 24.0, default: 0.0, unit: "dB" },
+        ParamInfo {
+            id: 0,
+            name: "Threshold",
+            min: -60.0,
+            max: 0.0,
+            default: -18.0,
+            unit: "dB",
+        },
+        ParamInfo {
+            id: 1,
+            name: "Ratio",
+            min: 1.0,
+            max: 20.0,
+            default: 3.0,
+            unit: ":1",
+        },
+        ParamInfo {
+            id: 2,
+            name: "Attack",
+            min: 0.1,
+            max: 200.0,
+            default: 10.0,
+            unit: "ms",
+        },
+        ParamInfo {
+            id: 3,
+            name: "Release",
+            min: 5.0,
+            max: 2000.0,
+            default: 120.0,
+            unit: "ms",
+        },
+        ParamInfo {
+            id: 4,
+            name: "Knee",
+            min: 0.0,
+            max: 24.0,
+            default: 6.0,
+            unit: "dB",
+        },
+        ParamInfo {
+            id: 5,
+            name: "Make-up",
+            min: 0.0,
+            max: 24.0,
+            default: 0.0,
+            unit: "dB",
+        },
     ];
 
     impl CompressorPlugin {
         pub fn new() -> Self {
-            Self { c: None, s: CompSettings { enabled: true, threshold_db: -18.0, ratio: 3.0, attack_ms: 10.0, release_ms: 120.0, knee_db: 6.0, makeup_db: 0.0 }, active: false }
+            Self {
+                c: None,
+                s: CompSettings {
+                    enabled: true,
+                    threshold_db: -18.0,
+                    ratio: 3.0,
+                    attack_ms: 10.0,
+                    release_ms: 120.0,
+                    knee_db: 6.0,
+                    makeup_db: 0.0,
+                },
+                active: false,
+            }
         }
     }
 
@@ -179,10 +254,17 @@ pub mod builtin {
 
     impl Plugin for CompressorPlugin {
         fn descriptor(&self) -> PluginDescriptor {
-            PluginDescriptor { id: COMPRESSOR_ID, name: "Compressor", vendor: "Deadserpent Studios", version: "1.0", params: COMP_PARAMS.to_vec() }
+            PluginDescriptor {
+                id: COMPRESSOR_ID,
+                name: "Compressor",
+                vendor: "Deadserpent Studios",
+                version: "1.0",
+                params: COMP_PARAMS.to_vec(),
+            }
         }
         fn activate(&mut self, c: &ProcessConfig) -> Result<(), PluginError> {
-            c.validate().map_err(|e| PluginError::BadConfig(e.to_string()))?;
+            c.validate()
+                .map_err(|e| PluginError::BadConfig(e.to_string()))?;
             let mut comp = Compressor::new(c.sample_rate, c.channels);
             comp.set(&self.s);
             self.c = Some(comp);
@@ -195,7 +277,9 @@ pub mod builtin {
             }
         }
         fn set_param(&mut self, id: u32, v: f32) -> bool {
-            let Some(p) = COMP_PARAMS.iter().find(|p| p.id == id) else { return false };
+            let Some(p) = COMP_PARAMS.iter().find(|p| p.id == id) else {
+                return false;
+            };
             if !v.is_finite() {
                 return false;
             }
@@ -244,7 +328,9 @@ impl Registry {
     pub fn builtin() -> Self {
         let mut factories: BTreeMap<&'static str, Factory> = BTreeMap::new();
         factories.insert(builtin::GAIN_ID, || Box::new(builtin::Gain::new()));
-        factories.insert(builtin::COMPRESSOR_ID, || Box::new(builtin::CompressorPlugin::new()));
+        factories.insert(builtin::COMPRESSOR_ID, || {
+            Box::new(builtin::CompressorPlugin::new())
+        });
         Self { factories }
     }
 
@@ -253,7 +339,10 @@ impl Registry {
     }
 
     pub fn create(&self, id: &str) -> Result<Box<dyn Plugin>, PluginError> {
-        self.factories.get(id).map(|f| f()).ok_or_else(|| PluginError::Unknown(id.to_string()))
+        self.factories
+            .get(id)
+            .map(|f| f())
+            .ok_or_else(|| PluginError::Unknown(id.to_string()))
     }
 }
 
@@ -277,17 +366,29 @@ pub struct Host {
 
 impl Host {
     pub fn new(config: ProcessConfig) -> Result<Self, PluginError> {
-        config.validate().map_err(|e| PluginError::BadConfig(e.to_string()))?;
-        Ok(Self { config, slots: Vec::new() })
+        config
+            .validate()
+            .map_err(|e| PluginError::BadConfig(e.to_string()))?;
+        Ok(Self {
+            config,
+            slots: Vec::new(),
+        })
     }
 
     /// Add a plugin at the end of the chain and activate it. Returns its position.
     pub fn add(&mut self, mut plugin: Box<dyn Plugin>) -> Result<usize, PluginError> {
         if self.slots.len() >= MAX_PLUGINS {
-            return Err(PluginError::BadConfig(format!("a chain holds at most {MAX_PLUGINS} plugins")));
+            return Err(PluginError::BadConfig(format!(
+                "a chain holds at most {MAX_PLUGINS} plugins"
+            )));
         }
         plugin.activate(&self.config)?;
-        self.slots.push(Slot { plugin, bypass: false, wet: 1.0, scratch: vec![0.0; self.config.max_block_frames * self.config.channels] });
+        self.slots.push(Slot {
+            plugin,
+            bypass: false,
+            wet: 1.0,
+            scratch: vec![0.0; self.config.max_block_frames * self.config.channels],
+        });
         Ok(self.slots.len() - 1)
     }
 
@@ -300,11 +401,16 @@ impl Host {
     }
 
     pub fn set_bypass(&mut self, index: usize, bypass: bool) -> bool {
-        self.slots.get_mut(index).map(|s| s.bypass = bypass).is_some()
+        self.slots
+            .get_mut(index)
+            .map(|s| s.bypass = bypass)
+            .is_some()
     }
 
     pub fn set_param(&mut self, index: usize, id: u32, value: f32) -> bool {
-        self.slots.get_mut(index).is_some_and(|s| s.plugin.set_param(id, value))
+        self.slots
+            .get_mut(index)
+            .is_some_and(|s| s.plugin.set_param(id, value))
     }
 
     pub fn param(&self, index: usize, id: u32) -> Option<f32> {
@@ -317,7 +423,13 @@ impl Host {
 
     /// Latency of the chain: the sum of the latencies of the plugins that are not bypassed.
     pub fn latency(&self) -> LatencySamples {
-        LatencySamples(self.slots.iter().filter(|s| !s.bypass).map(|s| s.plugin.latency().0).sum())
+        LatencySamples(
+            self.slots
+                .iter()
+                .filter(|s| !s.bypass)
+                .map(|s| s.plugin.latency().0)
+                .sum(),
+        )
     }
 
     /// Process interleaved audio (`config.channels` channels, at most `max_block_frames` frames) through the chain.
@@ -339,7 +451,11 @@ impl Host {
             slot.plugin.process(&mut slot.scratch[..n]);
             let step = 1.0 / BYPASS_FADE_FRAMES;
             for (f, frame) in buf.chunks_exact_mut(ch).enumerate() {
-                slot.wet = if slot.wet < target { (slot.wet + step).min(target) } else { (slot.wet - step).max(target) };
+                slot.wet = if slot.wet < target {
+                    (slot.wet + step).min(target)
+                } else {
+                    (slot.wet - step).max(target)
+                };
                 for (c, s) in frame.iter_mut().enumerate() {
                     *s += (slot.scratch[f * ch + c] - *s) * slot.wet;
                 }
@@ -351,11 +467,20 @@ impl Host {
     /// event falls on: the block is split there, so a change never lands on a block boundary instead. The event's
     /// `node` is the plugin's position in the chain and `param` its parameter id; a `RampTo` sets the value and
     /// leaves any gliding to the plugin's own smoothing.
-    pub fn process_with_automation(&mut self, buf: &mut [f32], start_frame: u64, lane: &mut AutomationLane) {
+    pub fn process_with_automation(
+        &mut self,
+        buf: &mut [f32],
+        start_frame: u64,
+        lane: &mut AutomationLane,
+    ) {
         let ch = self.config.channels;
         let frames = buf.len() / ch;
         let mut done = 0usize;
-        for e in lane.due(start_frame, start_frame + frames as u64).iter().copied() {
+        for e in lane
+            .due(start_frame, start_frame + frames as u64)
+            .iter()
+            .copied()
+        {
             let at = (e.frame - start_frame) as usize;
             if at > done {
                 self.process(&mut buf[done * ch..at * ch]);
@@ -385,7 +510,15 @@ impl Host {
                 .iter()
                 .map(|s| {
                     let d = s.plugin.descriptor();
-                    PluginState { id: d.id.to_string(), bypass: s.bypass, params: d.params.iter().filter_map(|p| s.plugin.get_param(p.id).map(|v| (p.id, v))).collect() }
+                    PluginState {
+                        id: d.id.to_string(),
+                        bypass: s.bypass,
+                        params: d
+                            .params
+                            .iter()
+                            .filter_map(|p| s.plugin.get_param(p.id).map(|v| (p.id, v)))
+                            .collect(),
+                    }
                 })
                 .collect(),
         }
@@ -393,7 +526,11 @@ impl Host {
 
     /// Rebuild a chain from saved state. Plugins that are not available are skipped and reported, never silently
     /// dropped; values that are out of range are clamped.
-    pub fn restore(config: ProcessConfig, state: &HostState, registry: &Registry) -> Result<(Host, Vec<MissingPlugin>), PluginError> {
+    pub fn restore(
+        config: ProcessConfig,
+        state: &HostState,
+        registry: &Registry,
+    ) -> Result<(Host, Vec<MissingPlugin>), PluginError> {
         let mut host = Host::new(config)?;
         let mut missing = Vec::new();
         for (position, ps) in state.plugins.iter().enumerate() {
@@ -406,7 +543,10 @@ impl Host {
                     }
                     host.slots[i].plugin.reset();
                 }
-                Err(_) => missing.push(MissingPlugin { position, id: ps.id.clone() }),
+                Err(_) => missing.push(MissingPlugin {
+                    position,
+                    id: ps.id.clone(),
+                }),
             }
         }
         Ok((host, missing))
@@ -437,22 +577,47 @@ impl HostState {
     pub fn to_text(&self) -> String {
         self.plugins
             .iter()
-            .map(|p| format!("{}|{}|{}", p.id, if p.bypass { 1 } else { 0 }, p.params.iter().map(|(i, v)| format!("{i}={v}")).collect::<Vec<_>>().join(",")))
+            .map(|p| {
+                format!(
+                    "{}|{}|{}",
+                    p.id,
+                    if p.bypass { 1 } else { 0 },
+                    p.params
+                        .iter()
+                        .map(|(i, v)| format!("{i}={v}"))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
 
     /// Parse `to_text` output. Malformed lines are rejected, not guessed at.
     pub fn from_text(text: &str) -> Result<Self, PluginError> {
-        let bad = |l: &str| PluginError::BadConfig(format!("not a plugin state line: '{}'", l.chars().take(60).collect::<String>()));
+        let bad = |l: &str| {
+            PluginError::BadConfig(format!(
+                "not a plugin state line: '{}'",
+                l.chars().take(60).collect::<String>()
+            ))
+        };
         if text.len() > 1 << 20 {
             return Err(PluginError::BadConfig("plugin state is too large".into()));
         }
         let mut plugins = Vec::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut it = line.splitn(3, '|');
-            let (id, byp, params) = (it.next().ok_or_else(|| bad(line))?, it.next().ok_or_else(|| bad(line))?, it.next().unwrap_or(""));
-            if id.is_empty() || id.len() > 120 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')) {
+            let (id, byp, params) = (
+                it.next().ok_or_else(|| bad(line))?,
+                it.next().ok_or_else(|| bad(line))?,
+                it.next().unwrap_or(""),
+            );
+            if id.is_empty()
+                || id.len() > 120
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            {
                 return Err(bad(line));
             }
             let bypass = match byp {
@@ -463,16 +628,25 @@ impl HostState {
             let mut ps = Vec::new();
             for kv in params.split(',').filter(|s| !s.is_empty()) {
                 let (k, v) = kv.split_once('=').ok_or_else(|| bad(line))?;
-                let (k, v): (u32, f32) = (k.parse().map_err(|_| bad(line))?, v.parse().map_err(|_| bad(line))?);
+                let (k, v): (u32, f32) = (
+                    k.parse().map_err(|_| bad(line))?,
+                    v.parse().map_err(|_| bad(line))?,
+                );
                 if !v.is_finite() {
                     return Err(bad(line));
                 }
                 ps.push((k, v));
             }
             if plugins.len() >= MAX_PLUGINS {
-                return Err(PluginError::BadConfig(format!("a chain holds at most {MAX_PLUGINS} plugins")));
+                return Err(PluginError::BadConfig(format!(
+                    "a chain holds at most {MAX_PLUGINS} plugins"
+                )));
             }
-            plugins.push(PluginState { id: id.to_string(), bypass, params: ps });
+            plugins.push(PluginState {
+                id: id.to_string(),
+                bypass,
+                params: ps,
+            });
         }
         Ok(Self { plugins })
     }
@@ -504,7 +678,9 @@ pub fn scan_directory(dir: &Path) -> Vec<Discovered> {
     let mut budget = MAX_SCAN_ENTRIES;
     let mut stack = vec![(dir.to_path_buf(), 0u8)];
     while let Some((d, depth)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
         for entry in rd.flatten() {
             if budget == 0 {
                 return found;
@@ -515,14 +691,30 @@ pub fn scan_directory(dir: &Path) -> Vec<Discovered> {
                 continue;
             }
             let path = entry.path();
-            let kind = match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+            let kind = match path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
                 Some("clap") => Some(ExternalKind::Clap),
                 Some("vst3") => Some(ExternalKind::Vst3),
                 _ => None,
             };
             if let Some(kind) = kind {
-                let bytes = entry.metadata().map(|m| if m.is_file() { m.len() } else { 0 }).unwrap_or(0);
-                found.push(Discovered { name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), path, kind, bytes });
+                let bytes = entry
+                    .metadata()
+                    .map(|m| if m.is_file() { m.len() } else { 0 })
+                    .unwrap_or(0);
+                found.push(Discovered {
+                    name: path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    path,
+                    kind,
+                    bytes,
+                });
             } else if ft.is_dir() && depth < 1 {
                 stack.push((path, depth + 1));
             }
@@ -556,7 +748,12 @@ mod tests {
     }
 
     fn tone(frames: usize, amp: f32) -> Vec<f32> {
-        (0..frames).flat_map(|i| { let v = amp * (2.0 * PI * 440.0 * i as f64 / 48000.0).sin() as f32; [v, v] }).collect()
+        (0..frames)
+            .flat_map(|i| {
+                let v = amp * (2.0 * PI * 440.0 * i as f64 / 48000.0).sin() as f32;
+                [v, v]
+            })
+            .collect()
     }
 
     fn peak(x: &[f32]) -> f32 {
@@ -593,7 +790,9 @@ mod tests {
     #[test]
     fn the_compressor_plugin_is_the_racks_compressor() {
         let mut h = Host::new(cfg()).unwrap();
-        let i = h.add(Registry::builtin().create(builtin::COMPRESSOR_ID).unwrap()).unwrap();
+        let i = h
+            .add(Registry::builtin().create(builtin::COMPRESSOR_ID).unwrap())
+            .unwrap();
         h.set_param(i, 0, -20.0);
         h.set_param(i, 1, 4.0);
         h.set_param(i, 4, 0.0);
@@ -603,7 +802,10 @@ mod tests {
             h.process(chunk);
         }
         let tail = peak(&x[x.len() - 4800..]);
-        assert!(tail < 0.2, "a 4:1 compressor at -20 dB should bring a -6 dB tone below -14 dB, got {tail}");
+        assert!(
+            tail < 0.2,
+            "a 4:1 compressor at -20 dB should bring a -6 dB tone below -14 dB, got {tail}"
+        );
         assert!(tail > 0.1);
     }
 
@@ -612,7 +814,13 @@ mod tests {
         struct Delayed(usize);
         impl Plugin for Delayed {
             fn descriptor(&self) -> PluginDescriptor {
-                PluginDescriptor { id: "test.delay", name: "t", vendor: "t", version: "1", params: vec![] }
+                PluginDescriptor {
+                    id: "test.delay",
+                    name: "t",
+                    vendor: "t",
+                    version: "1",
+                    params: vec![],
+                }
             }
             fn activate(&mut self, _: &ProcessConfig) -> Result<(), PluginError> {
                 Ok(())
@@ -641,38 +849,81 @@ mod tests {
         for (block, chunk) in signal.chunks_mut(2048).enumerate() {
             h.set_bypass(i, block % 2 == 1);
             h.process(chunk);
-            for frame in chunk.chunks_exact(2) {
+            for frame in chunk.as_chunks::<2>().0 {
                 max_step = max_step.max((frame[0] - prev).abs());
                 prev = frame[0];
             }
         }
-        assert!(max_step < 0.06, "largest sample-to-sample jump {max_step}: bypass must not click");
+        assert!(
+            max_step < 0.06,
+            "largest sample-to-sample jump {max_step}: bypass must not click"
+        );
         h.set_bypass(i, true);
-        assert_eq!(h.latency(), LatencySamples(0), "a bypassed plugin adds no latency");
+        assert_eq!(
+            h.latency(),
+            LatencySamples(0),
+            "a bypassed plugin adds no latency"
+        );
         let mut settled = tone(1024, 0.5);
         h.process(&mut settled);
         let mut again = tone(1024, 0.5);
         h.process(&mut again);
-        assert_eq!(again, tone(1024, 0.5), "fully bypassed is a bit-exact pass-through");
+        assert_eq!(
+            again,
+            tone(1024, 0.5),
+            "fully bypassed is a bit-exact pass-through"
+        );
     }
 
     #[test]
     fn automation_lands_on_the_exact_frame_not_the_block_boundary() {
         let mut h = Host::new(cfg()).unwrap();
-        let g = h.add(Registry::builtin().create(builtin::GAIN_ID).unwrap()).unwrap();
+        let g = h
+            .add(Registry::builtin().create(builtin::GAIN_ID).unwrap())
+            .unwrap();
         // the gain smooths over 5 ms; use a very fast jump to check where it starts: set at frame 300 of a 1024 block
         let mut lane = AutomationLane::new();
-        lane.push(AutomationEvent { node: NodeId(g as u32), param: 0, frame: 1300, kind: AutomationKind::Set(-60.0) });
+        lane.push(AutomationEvent {
+            node: NodeId(g as u32),
+            param: 0,
+            frame: 1300,
+            kind: AutomationKind::Set(-60.0),
+        });
         let mut x = vec![1.0f32; 2 * 1024];
         h.process_with_automation(&mut x, 1024, &mut lane); // covers frames 1024..2048; the event is at offset 276
-        let first_change = x.chunks_exact(2).position(|f| f[0] < 0.9999).unwrap();
-        assert!((276..284).contains(&first_change), "the gain starts moving at frame {first_change}, expected 276");
+        let first_change = x
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .position(|f| f[0] < 0.9999)
+            .unwrap();
+        assert!(
+            (276..284).contains(&first_change),
+            "the gain starts moving at frame {first_change}, expected 276"
+        );
         let end = x[2 * 1023];
-        assert!(end < 0.08 && end < x[2 * 400], "and keeps falling toward -60 dB (5 ms smoothing): {end}");
-        assert!(x.chunks_exact(2).skip(first_change).collect::<Vec<_>>().windows(2).all(|w| w[1][0] <= w[0][0] + 1e-7), "monotonic fall, no overshoot");
+        assert!(
+            end < 0.08 && end < x[2 * 400],
+            "and keeps falling toward -60 dB (5 ms smoothing): {end}"
+        );
+        assert!(
+            x.as_chunks::<2>()
+                .0
+                .iter()
+                .skip(first_change)
+                .collect::<Vec<_>>()
+                .windows(2)
+                .all(|w| w[1][0] <= w[0][0] + 1e-7),
+            "monotonic fall, no overshoot"
+        );
         // an event for a plugin that does not exist is ignored, not a crash
         let mut lane = AutomationLane::new();
-        lane.push(AutomationEvent { node: NodeId(40), param: 0, frame: 5, kind: AutomationKind::Set(1.0) });
+        lane.push(AutomationEvent {
+            node: NodeId(40),
+            param: 0,
+            frame: 5,
+            kind: AutomationKind::Set(1.0),
+        });
         h.process_with_automation(&mut vec![0.0; 64], 0, &mut lane);
     }
 
@@ -687,27 +938,53 @@ mod tests {
         h.set_bypass(c, true);
         let text = h.state().to_text();
         assert_eq!(HostState::from_text(&text).unwrap(), h.state());
-        let (back, missing) = Host::restore(cfg(), &HostState::from_text(&text).unwrap(), &reg).unwrap();
+        let (back, missing) =
+            Host::restore(cfg(), &HostState::from_text(&text).unwrap(), &reg).unwrap();
         assert!(missing.is_empty());
-        assert_eq!((back.param(0, 0), back.param(1, 0)), (Some(-3.5), Some(-30.0)));
+        assert_eq!(
+            (back.param(0, 0), back.param(1, 0)),
+            (Some(-3.5), Some(-30.0))
+        );
         assert_eq!(back.state(), h.state());
         // a saved chain that names a plugin we do not have
         let with_unknown = format!("{text}\nthirdparty.reverb|0|0=0.5");
-        let (restored, missing) = Host::restore(cfg(), &HostState::from_text(&with_unknown).unwrap(), &reg).unwrap();
+        let (restored, missing) =
+            Host::restore(cfg(), &HostState::from_text(&with_unknown).unwrap(), &reg).unwrap();
         assert_eq!(restored.len(), 2);
-        assert_eq!(missing, vec![MissingPlugin { position: 2, id: "thirdparty.reverb".into() }]);
+        assert_eq!(
+            missing,
+            vec![MissingPlugin {
+                position: 2,
+                id: "thirdparty.reverb".into()
+            }]
+        );
     }
 
     #[test]
     fn hostile_state_text_is_rejected() {
-        for bad in ["no-pipes", "id|2|", "id|0|1", "id|0|a=1", "id|0|1=NaN", "../evil|0|", "bad id|0|", "|0|", "x|0|1=inf"] {
+        for bad in [
+            "no-pipes",
+            "id|2|",
+            "id|0|1",
+            "id|0|a=1",
+            "id|0|1=NaN",
+            "../evil|0|",
+            "bad id|0|",
+            "|0|",
+            "x|0|1=inf",
+        ] {
             assert!(HostState::from_text(bad).is_err(), "{bad:?}");
         }
         assert!(HostState::from_text(&"a|0|\n".repeat(MAX_PLUGINS + 1)).is_err());
         assert!(HostState::from_text(&"x".repeat((1 << 20) + 1)).is_err());
         assert_eq!(HostState::from_text("").unwrap(), HostState::default());
         // out-of-range values load, clamped
-        let (h, _) = Host::restore(cfg(), &HostState::from_text("vyomdhvani.gain|0|0=500").unwrap(), &Registry::builtin()).unwrap();
+        let (h, _) = Host::restore(
+            cfg(),
+            &HostState::from_text("vyomdhvani.gain|0|0=500").unwrap(),
+            &Registry::builtin(),
+        )
+        .unwrap();
         assert_eq!(h.param(0, 0), Some(24.0));
     }
 
@@ -719,10 +996,21 @@ mod tests {
         std::fs::create_dir_all(d.join("Vendor")).unwrap();
         std::fs::write(d.join("Vendor").join("Beta.VST3"), vec![0u8; 20]).unwrap();
         std::fs::create_dir_all(d.join("Vendor").join("deep").join("deeper")).unwrap();
-        std::fs::write(d.join("Vendor").join("deep").join("deeper").join("Gamma.clap"), b"x").unwrap();
+        std::fs::write(
+            d.join("Vendor")
+                .join("deep")
+                .join("deeper")
+                .join("Gamma.clap"),
+            b"x",
+        )
+        .unwrap();
         let found = scan_directory(&d);
         let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, vec!["Alpha", "Beta"], "one level of subfolders, nothing deeper, nothing that is not a plugin");
+        assert_eq!(
+            names,
+            vec!["Alpha", "Beta"],
+            "one level of subfolders, nothing deeper, nothing that is not a plugin"
+        );
         assert_eq!((found[0].kind, found[0].bytes), (ExternalKind::Clap, 10));
         assert_eq!(found[1].kind, ExternalKind::Vst3);
         assert!(scan_directory(&d.join("missing")).is_empty());
@@ -731,13 +1019,27 @@ mod tests {
 
     #[test]
     fn external_plugins_are_refused_with_the_reason() {
-        let f = Discovered { path: PathBuf::from("C:\\Plugins\\Big.clap"), kind: ExternalKind::Clap, name: "Big".into(), bytes: 1 };
+        let f = Discovered {
+            path: PathBuf::from("C:\\Plugins\\Big.clap"),
+            kind: ExternalKind::Clap,
+            name: "Big".into(),
+            bytes: 1,
+        };
         match load_external(&f) {
-            Err(PluginError::ExternalHostingUnavailable(m)) => assert!(m.contains("CLAP") && m.contains("sandbox") && m.contains("Big"), "{m}"),
+            Err(PluginError::ExternalHostingUnavailable(m)) => assert!(
+                m.contains("CLAP") && m.contains("sandbox") && m.contains("Big"),
+                "{m}"
+            ),
             _ => panic!("external hosting must be refused"),
         }
-        assert_eq!(Registry::builtin().ids(), vec!["vyomdhvani.compressor", "vyomdhvani.gain"]);
-        assert!(matches!(Registry::builtin().create("nope").err(), Some(PluginError::Unknown(_))));
+        assert_eq!(
+            Registry::builtin().ids(),
+            vec!["vyomdhvani.compressor", "vyomdhvani.gain"]
+        );
+        assert!(matches!(
+            Registry::builtin().create("nope").err(),
+            Some(PluginError::Unknown(_))
+        ));
         assert!(Host::new(ProcessConfig::new(1, 1, 1)).is_err());
     }
 }

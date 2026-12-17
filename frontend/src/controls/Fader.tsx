@@ -74,7 +74,8 @@ export function Fader({
           {peakY !== null && <rect x={44} y={peakY - 1} width={6} height={2} fill={peakDb! > -1 ? "var(--color-signal)" : "var(--color-oxide)"} />}
           {/* cap */}
           <g transform={`translate(0 ${y(value) - capH / 2})`} className="fader-cap">
-            <rect x={14} y={0} width={28} height={capH} fill="var(--color-panel-2)" stroke={dragging ? "var(--color-signal)" : "var(--color-field-edge)"} strokeWidth={1} />
+            <rect x={14} y={0} width={28} height={capH} rx={2} fill="url(#hw-fader)" stroke={dragging ? "var(--color-signal)" : "#050504"} strokeWidth={1} />
+            <rect x={14.5} y={0.5} width={27} height={capH / 2} rx={1.5} fill="url(#hw-fader-top)" />
             <line x1={14} x2={42} y1={capH / 2} y2={capH / 2} stroke="var(--color-bone)" strokeWidth={1.6} />
             <line x1={17} x2={39} y1={capH / 2 - 5} y2={capH / 2 - 5} stroke="var(--color-rule-strong)" strokeWidth={1} />
             <line x1={17} x2={39} y1={capH / 2 + 5} y2={capH / 2 + 5} stroke="var(--color-rule-strong)" strokeWidth={1} />

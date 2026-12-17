@@ -30,10 +30,14 @@ fn energy_diff(a: &[f32], b: &[f32]) -> f64 {
 fn a_sofa_choice_reaches_live_playback_and_export() {
     let required = |v: &str| std::env::var_os(v).is_some_and(|x| x == "1");
     if !audio_engine::hrtf_availability().available {
-        assert!(!required("VYOM_REQUIRE_SDK"), "Steam Audio SDK required but missing");
+        assert!(
+            !required("VYOM_REQUIRE_SDK"),
+            "Steam Audio SDK required but missing"
+        );
         return;
     }
-    let sofa = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Test Audio/SOFA/mit_kemar_normal_pinna.sofa");
+    let sofa = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../Test Audio/SOFA/mit_kemar_normal_pinna.sofa");
     let Ok(bytes) = std::fs::read(&sofa) else {
         assert!(!required("VYOM_REQUIRE_TEST_AUDIO"), "{sofa:?} missing");
         return;
@@ -46,11 +50,16 @@ fn a_sofa_choice_reaches_live_playback_and_export() {
 
     let mode = SpatialMode::VirtualSurround(Default::default());
     select_default_hrtf();
-    let offline_default = render_offline(&src, GraphConfig::new(mode), ChannelLayout::Stereo).unwrap();
+    let offline_default =
+        render_offline(&src, GraphConfig::new(mode), ChannelLayout::Stereo).unwrap();
 
     let mut e = Engine::new(SinkKind::Manual { sample_rate: RATE });
     e.set_volume(1.0);
-    e.set_params(GraphParams { limiter_enabled: false, ..Default::default() }).unwrap();
+    e.set_params(GraphParams {
+        limiter_enabled: false,
+        ..Default::default()
+    })
+    .unwrap();
     e.load(&path).unwrap();
     e.set_mode(mode).unwrap();
     e.play().unwrap();
@@ -68,14 +77,20 @@ fn a_sofa_choice_reaches_live_playback_and_export() {
     // Export uses the same selection, and the result differs from the generic HRTF.
     let offline_sofa = render_offline(&src, GraphConfig::new(mode), ChannelLayout::Stereo).unwrap();
     assert!(offline_sofa.samples.iter().all(|v| v.is_finite()));
-    assert!(energy_diff(&offline_sofa.samples, &offline_default.samples) > 1e-6, "export ignored the SOFA HRTF");
+    assert!(
+        energy_diff(&offline_sofa.samples, &offline_default.samples) > 1e-6,
+        "export ignored the SOFA HRTF"
+    );
 
     // Back to the default: export returns to exactly the generic-HRTF result.
     select_default_hrtf();
     e.refresh_hrtf().unwrap();
     pump(&mut e, 4_800);
     let back = render_offline(&src, GraphConfig::new(mode), ChannelLayout::Stereo).unwrap();
-    assert_eq!(back.samples, offline_default.samples, "default HRTF render must be repeatable");
+    assert_eq!(
+        back.samples, offline_default.samples,
+        "default HRTF render must be repeatable"
+    );
     let _ = std::fs::remove_file(path);
 }
 

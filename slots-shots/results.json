@@ -1,0 +1,132 @@
+[
+ {
+  "name": "Store A: A becomes active, no edit marker",
+  "ok": true,
+  "detail": "[{\"text\":\"A\",\"on\":true,\"disabled\":false},{\"text\":\"B\",\"on\":false,\"disabled\":true}]"
+ },
+ {
+  "name": "Store A: A≠B readout empty while B is empty",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "name": "Editing after storing A shows the edit marker on A",
+  "ok": true,
+  "detail": "A*"
+ },
+ {
+  "name": "Store B: B active, A inactive, no markers",
+  "ok": true,
+  "detail": "[{\"text\":\"A\",\"on\":false,\"disabled\":false},{\"text\":\"B\",\"on\":true,\"disabled\":false}]"
+ },
+ {
+  "name": "A and B hold different settings (distinct states built)",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "name": "A≠B readout lists EQ, effects and gain",
+  "ok": true,
+  "detail": "A≠B: gain, EQ, effects"
+ },
+ {
+  "name": "Edit after storing B shows B*",
+  "ok": true,
+  "detail": "B*"
+ },
+ {
+  "name": "Edit after storing B shows B* and leaves A readout intact",
+  "ok": true,
+  "detail": "A≠B: gain, EQ, effects"
+ },
+ {
+  "name": "Recall A: controls and engine match what was stored",
+  "ok": true,
+  "detail": "{\"RA\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"},\"SA\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Recall A: A active without marker",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "name": "Recall B: equals the B stored before the later 'Cinema' edit (snapshot not mutated)",
+  "ok": true,
+  "detail": "{\"RB\":{\"engine\":{\"gainDb\":-4,\"eq\":[-1,-0.5,0,0.5,1.5,3,3.5],\"comp\":false},\"gain\":\"−4.0 dB\",\"eq\":\"6 active\"},\"SB\":{\"engine\":{\"gainDb\":-4,\"eq\":[-1,-0.5,0,0.5,1.5,3,3.5],\"comp\":false},\"gain\":\"−4.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Recall B: B active without marker",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "name": "Undo after recalling A returns to the previous settings (B)",
+  "ok": true,
+  "detail": "{\"U\":{\"engine\":{\"gainDb\":-4,\"eq\":[-1,-0.5,0,0.5,1.5,3,3.5],\"comp\":false},\"gain\":\"−4.0 dB\",\"eq\":\"6 active\"},\"SB\":{\"engine\":{\"gainDb\":-4,\"eq\":[-1,-0.5,0,0.5,1.5,3,3.5],\"comp\":false},\"gain\":\"−4.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Redo re-applies A",
+  "ok": true,
+  "detail": "{\"R\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"},\"SA\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Copy A→B: A≠B readout clears",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "name": "Copy A→B: B now recalls A's settings",
+  "ok": true,
+  "detail": "{\"CB\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"},\"SA\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Swap: active marker moves to the other slot",
+  "ok": true,
+  "detail": "[true,false]"
+ },
+ {
+  "name": "Swap: A now holds B's settings",
+  "ok": true,
+  "detail": "{\"SW_A\":{\"engine\":{\"gainDb\":-4,\"eq\":[-1,-0.5,0,0.5,1.5,3,3.5],\"comp\":false},\"gain\":\"−4.0 dB\",\"eq\":\"6 active\"},\"SB\":{\"engine\":{\"gainDb\":-4,\"eq\":[-1,-0.5,0,0.5,1.5,3,3.5],\"comp\":false},\"gain\":\"−4.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Swap: B now holds A's settings",
+  "ok": true,
+  "detail": "{\"SW_B\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"},\"SA\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Bench B (original) engaged with measured match",
+  "ok": true,
+  "detail": "ABB −3.9 dB match"
+ },
+ {
+  "name": "While on Bench B the slot bar shows no slot as active",
+  "ok": true,
+  "detail": "[false,false]"
+ },
+ {
+  "name": "Recall slot while on Bench B: leaves B and applies the slot (not the original)",
+  "ok": true,
+  "detail": "{\"AB_R\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"},\"SA\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"},\"rawGain\":-3.896203651623969}"
+ },
+ {
+  "name": "Bench toggle returns to A after recalling a slot",
+  "ok": true,
+  "detail": "false"
+ },
+ {
+  "name": "Store while on Bench B stores the processed settings, not the original",
+  "ok": true,
+  "detail": "{\"STB\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"},\"SA\":{\"engine\":{\"gainDb\":3,\"eq\":[2.5,1.5,0.5,0,-1,-2,-2.5],\"comp\":true},\"gain\":\"+3.0 dB\",\"eq\":\"6 active\"}}"
+ },
+ {
+  "name": "Clear: both slots empty and disabled, readout empty",
+  "ok": true,
+  "detail": "{\"a\":{\"text\":\"A\",\"on\":false,\"disabled\":true},\"b\":{\"text\":\"B\",\"on\":false,\"disabled\":true},\"diff\":\"\",\"copyDisabled\":true,\"swapDisabled\":true,\"clearDisabled\":true,\"rect\":{\"x\":514.84375,\"y\":94.33333587646484,\"width\":250.5416717529297,\"height\":24,\"top\":94.33333587646484,\"right\":765.3854217529297,\"bottom\":118.33333587646484,\"left\":514.84375},\"scrollW\":251,\"clientW\":251}"
+ },
+ {
+  "name": "No engine errors across the whole run",
+  "ok": true,
+  "detail": "0"
+ }
+]

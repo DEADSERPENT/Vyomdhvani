@@ -13,7 +13,11 @@ pub fn db_to_lin(db: f64) -> f64 {
 }
 
 pub fn lin_to_db(x: f64) -> f64 {
-    if x <= 0.0 { f64::NEG_INFINITY } else { 20.0 * x.log10() }
+    if x <= 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        20.0 * x.log10()
+    }
 }
 
 /// One-pole smoothed parameter.
@@ -26,9 +30,14 @@ pub struct Smoothed {
 
 impl Smoothed {
     pub fn new(value: f64, sample_rate: u32, time_secs: f64) -> Self {
-        Self { current: value, target: value, coeff: 1.0 - (-1.0 / (time_secs * sample_rate as f64)).exp() }
+        Self {
+            current: value,
+            target: value,
+            coeff: 1.0 - (-1.0 / (time_secs * sample_rate as f64)).exp(),
+        }
     }
     #[inline]
+    #[allow(clippy::should_implement_trait)] // a smoother is stepped per sample, not an iterator
     pub fn next(&mut self) -> f64 {
         self.current += (self.target - self.current) * self.coeff;
         self.current
@@ -50,10 +59,22 @@ pub struct BiquadCoeffs {
 }
 
 impl BiquadCoeffs {
-    pub const IDENTITY: Self = Self { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0 };
+    pub const IDENTITY: Self = Self {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+    };
 
     fn norm(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Self {
-        Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
+        Self {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+        }
     }
 
     fn parts(rate: f64, freq: f64, q: f64) -> (f64, f64, f64) {
@@ -65,7 +86,14 @@ impl BiquadCoeffs {
     pub fn peaking(rate: f64, freq: f64, gain_db: f64, q: f64) -> Self {
         let a = 10f64.powf(gain_db / 40.0);
         let (c, _, al) = Self::parts(rate, freq, q);
-        Self::norm(1.0 + al * a, -2.0 * c, 1.0 - al * a, 1.0 + al / a, -2.0 * c, 1.0 - al / a)
+        Self::norm(
+            1.0 + al * a,
+            -2.0 * c,
+            1.0 - al * a,
+            1.0 + al / a,
+            -2.0 * c,
+            1.0 - al / a,
+        )
     }
 
     pub fn low_shelf(rate: f64, freq: f64, gain_db: f64, q: f64) -> Self {
@@ -99,7 +127,14 @@ impl BiquadCoeffs {
     /// 2nd-order high-pass with a chosen Q (the BS.1770 RLB stage uses Q 0.5).
     pub fn highpass_q(rate: f64, freq: f64, q: f64) -> Self {
         let (c, _, al) = Self::parts(rate, freq, q);
-        Self::norm((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al)
+        Self::norm(
+            (1.0 + c) / 2.0,
+            -(1.0 + c),
+            (1.0 + c) / 2.0,
+            1.0 + al,
+            -2.0 * c,
+            1.0 - al,
+        )
     }
 
     /// Band-pass with constant 0 dB peak gain (RBJ). Used to solo what an EQ band acts on.
@@ -111,21 +146,41 @@ impl BiquadCoeffs {
     /// 2nd-order Butterworth low-pass.
     pub fn lowpass(rate: f64, freq: f64) -> Self {
         let (c, _, al) = Self::parts(rate, freq, std::f64::consts::FRAC_1_SQRT_2);
-        Self::norm((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al)
+        Self::norm(
+            (1.0 - c) / 2.0,
+            1.0 - c,
+            (1.0 - c) / 2.0,
+            1.0 + al,
+            -2.0 * c,
+            1.0 - al,
+        )
     }
 
     /// 2nd-order Butterworth high-pass.
     pub fn highpass(rate: f64, freq: f64) -> Self {
         let (c, _, al) = Self::parts(rate, freq, std::f64::consts::FRAC_1_SQRT_2);
-        Self::norm((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + al, -2.0 * c, 1.0 - al)
+        Self::norm(
+            (1.0 + c) / 2.0,
+            -(1.0 + c),
+            (1.0 + c) / 2.0,
+            1.0 + al,
+            -2.0 * c,
+            1.0 - al,
+        )
     }
 
     /// Magnitude response at `freq`.
     pub fn magnitude_at(&self, rate: f64, freq: f64) -> f64 {
         let w = 2.0 * PI * freq / rate;
         let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
-        let (nr, ni) = (self.b0 + self.b1 * c1 + self.b2 * c2, -(self.b1 * s1 + self.b2 * s2));
-        let (dr, di) = (1.0 + self.a1 * c1 + self.a2 * c2, -(self.a1 * s1 + self.a2 * s2));
+        let (nr, ni) = (
+            self.b0 + self.b1 * c1 + self.b2 * c2,
+            -(self.b1 * s1 + self.b2 * s2),
+        );
+        let (dr, di) = (
+            1.0 + self.a1 * c1 + self.a2 * c2,
+            -(self.a1 * s1 + self.a2 * s2),
+        );
         ((nr * nr + ni * ni) / (dr * dr + di * di)).sqrt()
     }
 }
@@ -192,12 +247,23 @@ pub fn eq_loudness_change_db(bands: &[EqBand], rate: f64) -> f64 {
         return 0.0;
     }
     // BS.1770 K-weighting: a high shelf (+4 dB above ~1.7 kHz) and the 38 Hz RLB high-pass.
-    let k = [BiquadCoeffs::high_shelf(rate, 1681.97, 3.99984, 0.70717), BiquadCoeffs::highpass_q(rate, 38.135, 0.5003)];
+    let k = [
+        BiquadCoeffs::high_shelf(rate, 1681.97, 3.99984, 0.70717),
+        BiquadCoeffs::highpass_q(rate, 38.135, 0.5003),
+    ];
     let (mut num, mut den) = (0.0f64, 0.0f64);
     for i in 0..POINTS {
         let f = 20.0 * (hi / 20.0).powf(i as f64 / (POINTS - 1) as f64);
-        let w = k.iter().map(|c| c.magnitude_at(rate, f)).product::<f64>().powi(2);
-        let p = coeffs.iter().map(|c| c.magnitude_at(rate, f)).product::<f64>().powi(2);
+        let w = k
+            .iter()
+            .map(|c| c.magnitude_at(rate, f))
+            .product::<f64>()
+            .powi(2);
+        let p = coeffs
+            .iter()
+            .map(|c| c.magnitude_at(rate, f))
+            .product::<f64>()
+            .powi(2);
         num += w * p;
         den += w;
     }
@@ -314,6 +380,19 @@ impl Lr4 {
     pub fn high(&mut self, x: f64) -> f64 {
         cascade(&mut self.hp_s, &self.hp, x)
     }
+
+    /// Move the crossover without clearing the filter state, so a live change does not click.
+    pub fn set_freq(&mut self, sample_rate: u32, freq: f64) {
+        let r = sample_rate as f64;
+        self.lp = BiquadCoeffs::lowpass(r, freq);
+        self.hp = BiquadCoeffs::highpass(r, freq);
+    }
+
+    /// Forget the signal history (the coefficients stay).
+    pub fn reset(&mut self) {
+        self.lp_s = Default::default();
+        self.hp_s = Default::default();
+    }
 }
 
 // ---------------------------------------------------------------- limiter
@@ -328,7 +407,11 @@ fn tp_kernels() -> [[f32; TP_WIDTH]; 3] {
         let frac = (p + 1) as f64 / 4.0;
         for (i, tap) in row.iter_mut().enumerate() {
             let x = (i as f64 - TP_TAPS as f64 + 1.0) - frac;
-            let sinc = if x.abs() < 1e-12 { 1.0 } else { (PI * x).sin() / (PI * x) };
+            let sinc = if x.abs() < 1e-12 {
+                1.0
+            } else {
+                (PI * x).sin() / (PI * x)
+            };
             let t = PI * x / TP_TAPS as f64;
             let w = 0.42 + 0.5 * t.cos() + 0.08 * (2.0 * t).cos();
             *tap = (sinc * w) as f32;
@@ -346,16 +429,16 @@ fn tp_kernels() -> [[f32; TP_WIDTH]; 3] {
 pub struct Limiter {
     channels: usize,
     ceiling: f64,
-    n: usize,          // lookahead window
+    n: usize, // lookahead window
     delay_frames: usize,
-    delay: Vec<f32>,   // delay_frames * channels
+    delay: Vec<f32>, // delay_frames * channels
     delay_pos: usize,
-    hist: Vec<f32>,    // TP_WIDTH * channels, circular (frame-major)
+    hist: Vec<f32>, // TP_WIDTH * channels, circular (frame-major)
     hist_pos: usize,
     kernels: [[f32; TP_WIDTH]; 3],
-    win: Vec<f32>,     // scratch: one channel's TP_WIDTH window
-    req: Vec<f64>,     // n
-    mins: Vec<f64>,    // n
+    win: Vec<f32>,  // scratch: one channel's TP_WIDTH window
+    req: Vec<f64>,  // n
+    mins: Vec<f64>, // n
     pos: usize,
     sum_mins: f64,
     release: f64,
@@ -365,7 +448,13 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    pub fn new(sample_rate: u32, channels: usize, ceiling_db: f64, lookahead_ms: f64, release_ms: f64) -> Self {
+    pub fn new(
+        sample_rate: u32,
+        channels: usize,
+        ceiling_db: f64,
+        lookahead_ms: f64,
+        release_ms: f64,
+    ) -> Self {
         let n = ((lookahead_ms * 0.001 * sample_rate as f64).round() as usize).max(2);
         let delay_frames = n + TP_TAPS - 1;
         Self {
@@ -443,10 +532,15 @@ impl Limiter {
 
             // 2. true peak at the window centre (TP_TAPS frames behind the newest sample)
             let peak = self.centre_true_peak();
-            let needed = if peak > self.ceiling { self.ceiling / peak } else { 1.0 };
+            let needed = if peak > self.ceiling {
+                self.ceiling / peak
+            } else {
+                1.0
+            };
 
             // 3. attack is instant in `req`; release recovers toward unity but never above `needed`
-            self.held_gain = needed.min(self.held_gain + (1.0 - self.held_gain) * (1.0 - self.release));
+            self.held_gain =
+                needed.min(self.held_gain + (1.0 - self.held_gain) * (1.0 - self.release));
             self.req[self.pos] = self.held_gain;
 
             // 4. window-minimum of the requirement over the lookahead, then a box average
@@ -465,6 +559,11 @@ impl Limiter {
             }
             self.delay_pos = (self.delay_pos + 1) % self.delay_frames;
             self.pos = (self.pos + 1) % self.n;
+            if self.pos == 0 {
+                // The running sum picks up a rounding error with every update; once per lap of the window, recompute it exactly so
+                // it cannot drift over a long session.
+                self.sum_mins = self.mins.iter().sum();
+            }
         }
         self.gain_reduction_db = -lin_to_db(worst);
     }
@@ -539,7 +638,8 @@ impl Meters {
     pub fn tap_post(&self, interleaved: &[f32], channels: usize) {
         self.post_tap.push(interleaved, channels);
         self.scope_l.push_channel(interleaved, channels, 0);
-        self.scope_r.push_channel(interleaved, channels, if channels > 1 { 1 } else { 0 });
+        self.scope_r
+            .push_channel(interleaved, channels, if channels > 1 { 1 } else { 0 });
     }
 
     /// UI thread: the most recent output samples of the left and right channels (the same signal twice for mono).
@@ -550,7 +650,11 @@ impl Meters {
     /// UI thread: band spectra in dBFS of the source and of the output, and the sample rate (0 when unknown).
     pub fn spectra(&self) -> (Vec<f32>, Vec<f32>, u32) {
         let rate = self.sample_rate.load(Ordering::Relaxed);
-        (spectrum::analyse(&self.pre_tap.snapshot(), rate), spectrum::analyse(&self.post_tap.snapshot(), rate), rate)
+        (
+            spectrum::analyse(&self.pre_tap.snapshot(), rate),
+            spectrum::analyse(&self.post_tap.snapshot(), rate),
+            rate,
+        )
     }
 
     pub fn update(&self, interleaved: &[f32], gain_reduction_db: f64) {
@@ -571,7 +675,10 @@ impl Meters {
         for c in 0..ch.min(16) {
             self.peaks[c].fetch_max(local[c].to_bits(), Ordering::Relaxed);
         }
-        self.gain_reduction.fetch_max((gain_reduction_db as f32).max(0.0).to_bits(), Ordering::Relaxed);
+        self.gain_reduction.fetch_max(
+            (gain_reduction_db as f32).max(0.0).to_bits(),
+            Ordering::Relaxed,
+        );
         // Sums are accumulated with a compare-and-swap so a UI read between the load and the store cannot be lost or doubled.
         for c in 0..ch.min(16) {
             let cell = &self.sumsq[c];
@@ -584,12 +691,14 @@ impl Meters {
                 }
             }
         }
-        self.rms_frames.fetch_add((interleaved.len() / ch) as u64, Ordering::Relaxed);
+        self.rms_frames
+            .fetch_add((interleaved.len() / ch) as u64, Ordering::Relaxed);
     }
 
     /// Render thread: the compressor's current reduction (the value is 0 or negative, as the chain reports it).
     pub fn update_compressor(&self, gain_reduction_db: f32) {
-        self.comp_reduction.fetch_max((-gain_reduction_db).max(0.0).to_bits(), Ordering::Relaxed);
+        self.comp_reduction
+            .fetch_max((-gain_reduction_db).max(0.0).to_bits(), Ordering::Relaxed);
     }
 
     /// Compressor reduction in dB (positive) since the last call, then resets.
@@ -600,7 +709,10 @@ impl Meters {
     /// RMS per channel since the last call (linear), then resets. Averaged over every frame rendered in that time.
     pub fn take_rms(&self) -> Vec<f32> {
         let frames = self.rms_frames.swap(0, Ordering::Relaxed).max(1) as f64;
-        self.sumsq.iter().map(|s| (f64::from_bits(s.swap(0, Ordering::Relaxed)) / frames).sqrt() as f32).collect()
+        self.sumsq
+            .iter()
+            .map(|s| (f64::from_bits(s.swap(0, Ordering::Relaxed)) / frames).sqrt() as f32)
+            .collect()
     }
 
     /// Record the source level before processing.
@@ -625,11 +737,15 @@ impl Meters {
 
     /// Peak per channel since the last call (linear), then resets.
     pub fn take_peaks(&self) -> Vec<f32> {
-        self.peaks.iter().map(|p| f32::from_bits(p.swap(0, Ordering::Relaxed))).collect()
+        self.peaks
+            .iter()
+            .map(|p| f32::from_bits(p.swap(0, Ordering::Relaxed)))
+            .collect()
     }
 
     pub fn set_phase(&self, radians: Option<f32>) {
-        self.phase.store(radians.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+        self.phase
+            .store(radians.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
     }
 
     pub fn phase(&self) -> Option<f32> {
@@ -648,30 +764,63 @@ mod tests {
 
     #[test]
     fn the_pink_noise_loudness_change_has_the_right_sign_and_cancels_when_compensated() {
-        let eq = |kind, f, g| EqBand { kind, freq: f, gain_db: g, q: 1.0 };
+        let eq = |kind, f, g| EqBand {
+            kind,
+            freq: f,
+            gain_db: g,
+            q: 1.0,
+        };
         assert_eq!(eq_loudness_change_db(&[], 48000.0), 0.0);
-        assert_eq!(eq_loudness_change_db(&[eq(BandKind::Peaking, 1000.0, 0.0)], 48000.0), 0.0);
+        assert_eq!(
+            eq_loudness_change_db(&[eq(BandKind::Peaking, 1000.0, 0.0)], 48000.0),
+            0.0
+        );
         let boost = eq_loudness_change_db(&[eq(BandKind::Peaking, 1000.0, 6.0)], 48000.0);
         let cut = eq_loudness_change_db(&[eq(BandKind::Peaking, 1000.0, -6.0)], 48000.0);
-        assert!(boost > 0.2 && boost < 6.0, "a narrow +6 dB boost adds a little loudness, got {boost}");
+        assert!(
+            boost > 0.2 && boost < 6.0,
+            "a narrow +6 dB boost adds a little loudness, got {boost}"
+        );
         assert!(cut < -0.2 && cut > -6.0, "got {cut}");
         // A wide boost adds more than a narrow one.
-        let wide = eq_loudness_change_db(&[EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 6.0, q: 0.3 }], 48000.0);
+        let wide = eq_loudness_change_db(
+            &[EqBand {
+                kind: BandKind::Peaking,
+                freq: 1000.0,
+                gain_db: 6.0,
+                q: 0.3,
+            }],
+            48000.0,
+        );
         assert!(wide > boost + 0.5, "wide {wide} vs narrow {boost}");
-        let two = eq_loudness_change_db(&[eq(BandKind::LowShelf, 100.0, 4.0), eq(BandKind::Peaking, 3000.0, 3.0)], 48000.0);
+        let two = eq_loudness_change_db(
+            &[
+                eq(BandKind::LowShelf, 100.0, 4.0),
+                eq(BandKind::Peaking, 3000.0, 3.0),
+            ],
+            48000.0,
+        );
         assert!(two > 0.5, "two boosts add loudness, got {two}");
     }
 
     #[test]
     fn the_scope_tap_keeps_left_and_right_apart_and_in_order() {
         let m = Meters::new(2);
-        let block: Vec<f32> = (0..spectrum::FFT_LEN + 50).flat_map(|i| [i as f32, -(i as f32)]).collect();
+        let block: Vec<f32> = (0..spectrum::FFT_LEN + 50)
+            .flat_map(|i| [i as f32, -(i as f32)])
+            .collect();
         m.tap_post(&block, 2);
         let (l, r) = m.scope();
         assert_eq!((l.len(), r.len()), (spectrum::FFT_LEN, spectrum::FFT_LEN));
         assert_eq!(l[spectrum::FFT_LEN - 1], (spectrum::FFT_LEN + 49) as f32);
-        assert!(l.iter().zip(&r).all(|(a, b)| *a == -*b), "right is the negated left, sample for sample");
-        assert!(l.windows(2).all(|w| w[1] == w[0] + 1.0), "oldest first, contiguous");
+        assert!(
+            l.iter().zip(&r).all(|(a, b)| *a == -*b),
+            "right is the negated left, sample for sample"
+        );
+        assert!(
+            l.windows(2).all(|w| w[1] == w[0] + 1.0),
+            "oldest first, contiguous"
+        );
         let mono = Meters::new(1);
         mono.tap_post(&[0.5, -0.5, 0.25], 1);
         let (ml, mr) = mono.scope();
@@ -681,43 +830,84 @@ mod tests {
     #[test]
     fn bandpass_passes_its_centre_and_rejects_far_away() {
         let c = BiquadCoeffs::bandpass(48000.0, 1000.0, 2.0);
-        assert!((c.magnitude_at(48000.0, 1000.0) - 1.0).abs() < 1e-6, "unity at the centre");
+        assert!(
+            (c.magnitude_at(48000.0, 1000.0) - 1.0).abs() < 1e-6,
+            "unity at the centre"
+        );
         assert!(c.magnitude_at(48000.0, 100.0) < 0.1, "100 Hz is rejected");
         assert!(c.magnitude_at(48000.0, 10000.0) < 0.2, "10 kHz is rejected");
         let narrow = BiquadCoeffs::bandpass(48000.0, 1000.0, 8.0);
-        assert!(narrow.magnitude_at(48000.0, 1500.0) < c.magnitude_at(48000.0, 1500.0), "a higher Q is narrower");
+        assert!(
+            narrow.magnitude_at(48000.0, 1500.0) < c.magnitude_at(48000.0, 1500.0),
+            "a higher Q is narrower"
+        );
     }
 
     #[test]
     fn a_solo_band_is_applied_even_at_zero_gain() {
         let mut eq = ParametricEq::new(48000, 1);
-        eq.set_bands(&[EqBand { kind: BandKind::BandPass, freq: 1000.0, gain_db: 0.0, q: 2.0 }]);
+        eq.set_bands(&[EqBand {
+            kind: BandKind::BandPass,
+            freq: 1000.0,
+            gain_db: 0.0,
+            q: 2.0,
+        }]);
         assert!(!eq.is_flat());
-        let mut quiet_low: Vec<f32> = (0..4800).map(|i| (2.0 * PI * 100.0 * i as f64 / 48000.0).sin() as f32).collect();
+        let mut quiet_low: Vec<f32> = (0..4800)
+            .map(|i| (2.0 * PI * 100.0 * i as f64 / 48000.0).sin() as f32)
+            .collect();
         let before: f64 = quiet_low.iter().map(|x| (*x as f64).powi(2)).sum();
         eq.process(&mut quiet_low);
-        let after: f64 = quiet_low[2400..].iter().map(|x| (*x as f64).powi(2)).sum::<f64>() * 2.0;
-        assert!(after < before * 0.02, "100 Hz is cut hard by a 1 kHz band-pass");
+        let after: f64 = quiet_low[2400..]
+            .iter()
+            .map(|x| (*x as f64).powi(2))
+            .sum::<f64>()
+            * 2.0;
+        assert!(
+            after < before * 0.02,
+            "100 Hz is cut hard by a 1 kHz band-pass"
+        );
     }
 
     #[test]
     fn meters_publish_pre_and_post_spectra_of_what_the_render_thread_wrote() {
         let m = Meters::new(2);
         m.set_sample_rate(48000);
-        let tone = |f: f64, a: f64| -> Vec<f32> { (0..spectrum::FFT_LEN * 2).flat_map(|i| { let v = (a * (2.0 * PI * f * i as f64 / 48000.0).sin()) as f32; [v, v] }).collect() };
+        let tone = |f: f64, a: f64| -> Vec<f32> {
+            (0..spectrum::FFT_LEN * 2)
+                .flat_map(|i| {
+                    let v = (a * (2.0 * PI * f * i as f64 / 48000.0).sin()) as f32;
+                    [v, v]
+                })
+                .collect()
+        };
         m.tap_pre(&tone(1000.0, 0.5), 2);
         m.tap_post(&tone(4000.0, 0.25), 2);
         let (pre, post, rate) = m.spectra();
         assert_eq!(rate, 48000);
-        let top = |s: &[f32]| s.iter().cloned().enumerate().fold((0usize, f32::MIN), |a, (i, v)| if v > a.1 { (i, v) } else { a }).0;
+        let top = |s: &[f32]| {
+            s.iter()
+                .cloned()
+                .enumerate()
+                .fold(
+                    (0usize, f32::MIN),
+                    |a, (i, v)| if v > a.1 { (i, v) } else { a },
+                )
+                .0
+        };
         let c = spectrum::band_centres(48000);
-        assert!((c[top(&pre)] as f64 / 1000.0).log2().abs() < 0.12 && (c[top(&post)] as f64 / 4000.0).log2().abs() < 0.12);
+        assert!(
+            (c[top(&pre)] as f64 / 1000.0).log2().abs() < 0.12
+                && (c[top(&post)] as f64 / 4000.0).log2().abs() < 0.12
+        );
         // Unknown rate gives an empty display rather than a wrong one.
         assert!(Meters::new(2).spectra().0.iter().all(|v| *v <= -100.0));
     }
 
     fn sine(rate: f64, f: f64, amp: f64, n: usize) -> Vec<f32> {
-        (0..n).map(|i| (amp * (2.0 * PI * f * i as f64 / rate).sin()) as f32).collect()
+        (0..n)
+            .map(|i| (amp * (2.0 * PI * f * i as f64 / rate).sin()) as f32)
+            .collect()
     }
 
     fn rms(x: &[f32]) -> f64 {
@@ -727,7 +917,12 @@ mod tests {
     #[test]
     fn flat_eq_is_bit_exact() {
         let mut eq = ParametricEq::new(48000, 2);
-        eq.set_bands(&[EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 0.0, q: 1.0 }]);
+        eq.set_bands(&[EqBand {
+            kind: BandKind::Peaking,
+            freq: 1000.0,
+            gain_db: 0.0,
+            q: 1.0,
+        }]);
         let orig = sine(48000.0, 440.0, 0.5, 2000);
         let mut x = orig.clone();
         eq.process(&mut x);
@@ -737,7 +932,12 @@ mod tests {
     #[test]
     fn peaking_eq_gain_matches_design() {
         let mut eq = ParametricEq::new(48000, 1);
-        eq.set_bands(&[EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 6.0, q: 1.0 }]);
+        eq.set_bands(&[EqBand {
+            kind: BandKind::Peaking,
+            freq: 1000.0,
+            gain_db: 6.0,
+            q: 1.0,
+        }]);
         let mut x = sine(48000.0, 1000.0, 0.1, 48000);
         eq.process(&mut x);
         let g = lin_to_db(rms(&x[24000..]) / rms(&sine(48000.0, 1000.0, 0.1, 24000)));
@@ -775,7 +975,10 @@ mod tests {
     fn limiter_never_exceeds_ceiling_and_passes_quiet_audio() {
         let mut lim = Limiter::new(48000, 2, -1.0, 1.5, 50.0);
         let ceil = db_to_lin(-1.0) as f32;
-        let mut loud: Vec<f32> = sine(48000.0, 300.0, 2.0, 48000).iter().flat_map(|s| [*s, *s]).collect();
+        let mut loud: Vec<f32> = sine(48000.0, 300.0, 2.0, 48000)
+            .iter()
+            .flat_map(|s| [*s, *s])
+            .collect();
         // Sudden burst after silence stresses the attack.
         loud[..2000].fill(0.0);
         lim.process(&mut loud);
@@ -791,7 +994,6 @@ mod tests {
         assert_eq!(&x[d..], &orig[..orig.len() - d]);
         assert_eq!(lim.gain_reduction_db, 0.0);
     }
-
 
     /// Independent 4x true-peak estimate (windowed sinc on a zero-padded copy) used only by tests.
     fn true_peak_of(x: &[f32]) -> f64 {
@@ -825,7 +1027,10 @@ mod tests {
         lim.process(&mut out);
         let tp = true_peak_of(&out);
         assert!(tp <= 0.8 * 1.003, "true peak {tp} exceeds the 0.8 ceiling");
-        assert!(out.iter().fold(0f32, |m, v| m.max(v.abs())) < 0.8, "sample peaks should sit below the ceiling too");
+        assert!(
+            out.iter().fold(0f32, |m, v| m.max(v.abs())) < 0.8,
+            "sample peaks should sit below the ceiling too"
+        );
         assert!(lim.gain_reduction_db > 1.5, "limiter should have engaged");
     }
 
@@ -847,7 +1052,10 @@ mod tests {
         for c in 0..ch {
             let chan: Vec<f32> = x.iter().skip(c).step_by(ch).copied().collect();
             let tp = true_peak_of(&chan);
-            assert!(tp <= ceil * 1.003, "channel {c}: true peak {tp} > ceiling {ceil}");
+            assert!(
+                tp <= ceil * 1.003,
+                "channel {c}: true peak {tp} > ceiling {ceil}"
+            );
         }
     }
 
@@ -891,7 +1099,11 @@ mod tests {
         assert_eq!(m.take_input_peak(), 0.6);
         assert_eq!(m.take_input_peak(), 0.0, "read resets");
         m.update(&[0.5, 1.0, -1.2, 0.99], 0.0);
-        assert_eq!(m.clipped_samples(), 2, "1.0 and -1.2 are at or beyond full scale");
+        assert_eq!(
+            m.clipped_samples(),
+            2,
+            "1.0 and -1.2 are at or beyond full scale"
+        );
         m.update(&[1.5, 0.0], 0.0);
         assert_eq!(m.clipped_samples(), 3);
         m.reset_clipped();

@@ -7,8 +7,12 @@
 //! building blocks are re-exported so a caller needs only this crate.
 
 pub use ambisonics;
-pub use audio_spatial::vbap::{limit_true_peak, render_layout, Panner, RenderOptions, Role, Speaker};
-pub use audio_hrtf::{current_hrtf, select_default_hrtf, select_sofa, BinauralOrbitParams, HrtfChoice};
+pub use audio_hrtf::{
+    current_hrtf, select_default_hrtf, select_sofa, BinauralOrbitParams, HrtfChoice,
+};
+pub use audio_spatial::vbap::{
+    limit_true_peak, render_layout, Panner, RenderOptions, Role, Speaker,
+};
 pub use audio_upmix::{UpmixParams, Upmixer};
 
 use ambisonics::{AmbiBuffer, Decoder, Weighting};
@@ -29,11 +33,22 @@ pub struct Source {
 
 impl Source {
     pub fn new(name: &str, audio: Vec<f32>, azimuth_deg: f64, elevation_deg: f64) -> Self {
-        Self { name: name.to_string(), audio, azimuth_deg, elevation_deg, gain_db: 0.0, mute: false }
+        Self {
+            name: name.to_string(),
+            audio,
+            azimuth_deg,
+            elevation_deg,
+            gain_db: 0.0,
+            mute: false,
+        }
     }
 
     fn gain(&self) -> f32 {
-        if self.mute { 0.0 } else { 10f32.powf(self.gain_db / 20.0) }
+        if self.mute {
+            0.0
+        } else {
+            10f32.powf(self.gain_db / 20.0)
+        }
     }
 }
 
@@ -51,7 +66,11 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(sample_rate: u32) -> Self {
-        Self { sample_rate, sources: Vec::new(), listener_yaw_deg: 0.0 }
+        Self {
+            sample_rate,
+            sources: Vec::new(),
+            listener_yaw_deg: 0.0,
+        }
     }
 
     fn validate(&self) -> Result<usize, String> {
@@ -59,17 +78,32 @@ impl Scene {
             return Err("the scene has no sources".into());
         }
         if self.sources.len() > MAX_SOURCES {
-            return Err(format!("{} sources is more than the limit of {MAX_SOURCES}", self.sources.len()));
+            return Err(format!(
+                "{} sources is more than the limit of {MAX_SOURCES}",
+                self.sources.len()
+            ));
         }
         for s in &self.sources {
-            if !(s.azimuth_deg.is_finite() && s.elevation_deg.is_finite() && s.gain_db.is_finite()) {
-                return Err(format!("source '{}' has a non-finite position or gain", s.name));
+            if !(s.azimuth_deg.is_finite() && s.elevation_deg.is_finite() && s.gain_db.is_finite())
+            {
+                return Err(format!(
+                    "source '{}' has a non-finite position or gain",
+                    s.name
+                ));
             }
             if !(-90.0..=90.0).contains(&s.elevation_deg) {
-                return Err(format!("source '{}': elevation must be within -90 to 90 degrees", s.name));
+                return Err(format!(
+                    "source '{}': elevation must be within -90 to 90 degrees",
+                    s.name
+                ));
             }
         }
-        Ok(self.sources.iter().map(|s| s.audio.len()).max().unwrap_or(0))
+        Ok(self
+            .sources
+            .iter()
+            .map(|s| s.audio.len())
+            .max()
+            .unwrap_or(0))
     }
 
     fn view_azimuth(&self, s: &Source) -> f64 {
@@ -84,7 +118,12 @@ impl Scene {
         if mains.is_empty() {
             return Err("the layout needs at least one main speaker".into());
         }
-        let panner = Panner::new(&mains.iter().map(|s| (s.azimuth_deg, s.elevation_deg)).collect::<Vec<_>>())?;
+        let panner = Panner::new(
+            &mains
+                .iter()
+                .map(|s| (s.azimuth_deg, s.elevation_deg))
+                .collect::<Vec<_>>(),
+        )?;
         let channels = speakers.iter().map(|s| s.output).max().unwrap_or(0) + 1;
         let mut out = vec![0.0f32; frames * channels];
         for src in &self.sources {
@@ -103,7 +142,14 @@ impl Scene {
                 }
             }
         }
-        Ok(AudioBuffer { spec: AudioSpec { sample_rate: self.sample_rate, channels, layout: audio_types::ChannelLayout::from_channel_count(channels) }, samples: out })
+        Ok(AudioBuffer {
+            spec: AudioSpec {
+                sample_rate: self.sample_rate,
+                channels,
+                layout: audio_types::ChannelLayout::from_channel_count(channels),
+            },
+            samples: out,
+        })
     }
 
     /// Encode the whole scene to Ambisonics of `order`, with the listener's turn applied as a rotation.
@@ -114,16 +160,32 @@ impl Scene {
             scene.add_mono(&src.audio, src.azimuth_deg, src.elevation_deg, src.gain());
         }
         if self.listener_yaw_deg != 0.0 {
-            scene = ambisonics::rotate(&scene, &ambisonics::Rotation::clockwise_deg(-self.listener_yaw_deg));
+            scene = ambisonics::rotate(
+                &scene,
+                &ambisonics::Rotation::clockwise_deg(-self.listener_yaw_deg),
+            );
         }
         Ok(scene)
     }
 
     /// Render through Ambisonics to a speaker array: encode, rotate for the listener, decode to the main speakers.
-    pub fn render_via_ambisonics(&self, order: usize, speakers: &[Speaker], weighting: Weighting) -> Result<AudioBuffer, String> {
+    pub fn render_via_ambisonics(
+        &self,
+        order: usize,
+        speakers: &[Speaker],
+        weighting: Weighting,
+    ) -> Result<AudioBuffer, String> {
         let scene = self.render_ambisonics(order)?;
         let mains: Vec<&Speaker> = speakers.iter().filter(|s| s.role == Role::Main).collect();
-        let dec = Decoder::new(order, &mains.iter().map(|s| (s.azimuth_deg, s.elevation_deg)).collect::<Vec<_>>(), weighting).ok_or("the layout needs at least one main speaker")?;
+        let dec = Decoder::new(
+            order,
+            &mains
+                .iter()
+                .map(|s| (s.azimuth_deg, s.elevation_deg))
+                .collect::<Vec<_>>(),
+            weighting,
+        )
+        .ok_or("the layout needs at least one main speaker")?;
         let feeds = dec.decode(&scene);
         let channels = speakers.iter().map(|s| s.output).max().unwrap_or(0) + 1;
         let frames = scene.frames();
@@ -137,7 +199,14 @@ impl Scene {
                 out[f * channels + spk.output] += feeds[f * mains.len() + i] * k;
             }
         }
-        Ok(AudioBuffer { spec: AudioSpec { sample_rate: self.sample_rate, channels, layout: audio_types::ChannelLayout::from_channel_count(channels) }, samples: out })
+        Ok(AudioBuffer {
+            spec: AudioSpec {
+                sample_rate: self.sample_rate,
+                channels,
+                layout: audio_types::ChannelLayout::from_channel_count(channels),
+            },
+            samples: out,
+        })
     }
 }
 
@@ -146,11 +215,30 @@ mod tests {
     use super::*;
 
     fn spk(name: &str, az: f64, el: f64, out: usize) -> Speaker {
-        Speaker { name: name.into(), azimuth_deg: az, elevation_deg: el, distance_m: 3.0, output: out, role: Role::Main, gain_db: 0.0, delay_ms: 0.0, mute: false }
+        Speaker {
+            name: name.into(),
+            azimuth_deg: az,
+            elevation_deg: el,
+            distance_m: 3.0,
+            output: out,
+            role: Role::Main,
+            gain_db: 0.0,
+            delay_ms: 0.0,
+            mute: false,
+        }
     }
 
     fn ring(n: usize) -> Vec<Speaker> {
-        (0..n).map(|i| spk(&format!("S{i}"), -180.0 + i as f64 * 360.0 / n as f64, 0.0, i)).collect()
+        (0..n)
+            .map(|i| {
+                spk(
+                    &format!("S{i}"),
+                    -180.0 + i as f64 * 360.0 / n as f64,
+                    0.0,
+                    i,
+                )
+            })
+            .collect()
     }
 
     fn tone(frames: usize) -> Vec<f32> {
@@ -159,11 +247,18 @@ mod tests {
 
     fn rms(buf: &AudioBuffer, ch: usize) -> f64 {
         let n = buf.spec.channels;
-        (buf.samples.chunks_exact(n).map(|f| (f[ch] as f64).powi(2)).sum::<f64>() / (buf.samples.len() / n) as f64).sqrt()
+        (buf.samples
+            .chunks_exact(n)
+            .map(|f| (f[ch] as f64).powi(2))
+            .sum::<f64>()
+            / (buf.samples.len() / n) as f64)
+            .sqrt()
     }
 
     fn loudest(buf: &AudioBuffer) -> usize {
-        (0..buf.spec.channels).max_by(|a, b| rms(buf, *a).total_cmp(&rms(buf, *b))).unwrap()
+        (0..buf.spec.channels)
+            .max_by(|a, b| rms(buf, *a).total_cmp(&rms(buf, *b)))
+            .unwrap()
     }
 
     #[test]
@@ -171,12 +266,17 @@ mod tests {
         let spks = ring(8);
         for (k, s) in spks.iter().enumerate() {
             let mut scene = Scene::new(48000);
-            scene.sources.push(Source::new("a", tone(480), s.azimuth_deg, 0.0));
+            scene
+                .sources
+                .push(Source::new("a", tone(480), s.azimuth_deg, 0.0));
             let out = scene.render_speakers(&spks).unwrap();
             assert_eq!(out.spec.channels, 8);
             assert_eq!(loudest(&out), k);
             for c in (0..8).filter(|c| *c != k) {
-                assert!(rms(&out, c) < 1e-4 * rms(&out, k), "speaker {k}: leaks into {c}");
+                assert!(
+                    rms(&out, c) < 1e-4 * rms(&out, k),
+                    "speaker {k}: leaks into {c}"
+                );
             }
         }
     }
@@ -191,8 +291,15 @@ mod tests {
             let out = scene.render_speakers(&spks).unwrap();
             powers.push((0..4).map(|c| rms(&out, c).powi(2)).sum::<f64>());
         }
-        let (lo, hi) = (powers.iter().cloned().fold(f64::MAX, f64::min), powers.iter().cloned().fold(0.0, f64::max));
-        assert!(hi / lo < 1.01, "power varies by {} dB between positions", 10.0 * (hi / lo).log10());
+        let (lo, hi) = (
+            powers.iter().cloned().fold(f64::MAX, f64::min),
+            powers.iter().cloned().fold(0.0, f64::max),
+        );
+        assert!(
+            hi / lo < 1.01,
+            "power varies by {} dB between positions",
+            10.0 * (hi / lo).log10()
+        );
     }
 
     #[test]
@@ -208,19 +315,32 @@ mod tests {
         let both = one(vec![a.clone(), b.clone()]);
         let only_a = one(vec![a.clone()]);
         let only_b = one(vec![b.clone()]);
-        assert!(both.samples.iter().zip(only_a.samples.iter().zip(&only_b.samples)).all(|(x, (p, q))| (x - (p + q)).abs() < 1e-6));
+        assert!(both
+            .samples
+            .iter()
+            .zip(only_a.samples.iter().zip(&only_b.samples))
+            .all(|(x, (p, q))| (x - (p + q)).abs() < 1e-6));
         b.gain_db = -6.0206;
         let quiet = one(vec![b.clone()]);
         assert!((rms(&quiet, 6) / rms(&only_b, 6) - 0.5).abs() < 1e-3);
         b.mute = true;
-        assert!(one(vec![a, b]).samples.iter().zip(&only_a.samples).all(|(x, y)| (x - y).abs() < 1e-7), "a muted source is silent");
+        assert!(
+            one(vec![a, b])
+                .samples
+                .iter()
+                .zip(&only_a.samples)
+                .all(|(x, y)| (x - y).abs() < 1e-7),
+            "a muted source is silent"
+        );
     }
 
     #[test]
     fn the_listener_turning_moves_the_world_the_other_way() {
         let spks = ring(8);
         let mut scene = Scene::new(48000);
-        scene.sources.push(Source::new("front", tone(480), 0.0, 0.0));
+        scene
+            .sources
+            .push(Source::new("front", tone(480), 0.0, 0.0));
         let ahead = loudest(&scene.render_speakers(&spks).unwrap());
         assert_eq!(spks[ahead].azimuth_deg, 0.0);
         scene.listener_yaw_deg = 90.0; // listener turns to face right: the source is now on their left
@@ -233,14 +353,20 @@ mod tests {
         let mut spks = ring(4);
         spks[2].gain_db = -6.0206;
         let mut scene = Scene::new(48000);
-        scene.sources.push(Source::new("a", tone(480), spks[2].azimuth_deg, 0.0));
+        scene
+            .sources
+            .push(Source::new("a", tone(480), spks[2].azimuth_deg, 0.0));
         let half = scene.render_speakers(&spks).unwrap();
         let full = scene.render_speakers(&ring(4)).unwrap();
         assert!((rms(&half, 2) / rms(&full, 2) - 0.5).abs() < 1e-3);
         spks[2].mute = true;
         assert!(rms(&scene.render_speakers(&spks).unwrap(), 2) < 1e-9);
         let gapped = vec![spk("L", -30.0, 0.0, 0), spk("R", 30.0, 0.0, 5)];
-        assert_eq!(scene.render_speakers(&gapped).unwrap().spec.channels, 6, "outputs 1 to 4 exist and are silent");
+        assert_eq!(
+            scene.render_speakers(&gapped).unwrap().spec.channels,
+            6,
+            "outputs 1 to 4 exist and are silent"
+        );
     }
 
     #[test]
@@ -250,17 +376,34 @@ mod tests {
             let mut scene = Scene::new(48000);
             scene.sources.push(Source::new("a", tone(960), az, 0.0));
             let direct = scene.render_speakers(&spks).unwrap();
-            let amb = scene.render_via_ambisonics(3, &spks, Weighting::MaxRe).unwrap();
+            let amb = scene
+                .render_via_ambisonics(3, &spks, Weighting::MaxRe)
+                .unwrap();
             let (d, a) = (loudest(&direct), loudest(&amb));
             let off = ((spks[d].azimuth_deg - spks[a].azimuth_deg + 540.0) % 360.0 - 180.0).abs();
-            assert!(off <= 22.5, "{az} degrees: direct peaks at {} and Ambisonics at {} ({off} apart)", spks[d].azimuth_deg, spks[a].azimuth_deg);
+            assert!(
+                off <= 22.5,
+                "{az} degrees: direct peaks at {} and Ambisonics at {} ({off} apart)",
+                spks[d].azimuth_deg,
+                spks[a].azimuth_deg
+            );
         }
         // the listener's turn is applied in the Ambisonic scene too
         let mut scene = Scene::new(48000);
-        scene.sources.push(Source::new("front", tone(960), 0.0, 0.0));
+        scene
+            .sources
+            .push(Source::new("front", tone(960), 0.0, 0.0));
         scene.listener_yaw_deg = 90.0;
-        let a = loudest(&scene.render_via_ambisonics(3, &spks, Weighting::MaxRe).unwrap());
-        assert!((spks[a].azimuth_deg + 90.0).abs() <= 12.0, "peaks at {}", spks[a].azimuth_deg);
+        let a = loudest(
+            &scene
+                .render_via_ambisonics(3, &spks, Weighting::MaxRe)
+                .unwrap(),
+        );
+        assert!(
+            (spks[a].azimuth_deg + 90.0).abs() <= 12.0,
+            "peaks at {}",
+            spks[a].azimuth_deg
+        );
     }
 
     #[test]
@@ -274,7 +417,10 @@ mod tests {
     #[test]
     fn bad_scenes_are_refused_with_reasons() {
         let spks = ring(4);
-        assert!(Scene::new(48000).render_speakers(&spks).unwrap_err().contains("no sources"));
+        assert!(Scene::new(48000)
+            .render_speakers(&spks)
+            .unwrap_err()
+            .contains("no sources"));
         let mut s = Scene::new(48000);
         s.sources.push(Source::new("x", tone(10), f64::NAN, 0.0));
         assert!(s.render_speakers(&spks).unwrap_err().contains("non-finite"));
@@ -282,9 +428,17 @@ mod tests {
         assert!(s.render_speakers(&spks).unwrap_err().contains("elevation"));
         s.sources[0] = Source::new("z", tone(10), 0.0, 0.0);
         assert!(s.render_speakers(&[]).is_err());
-        let subs_only = vec![Speaker { role: Role::Sub, ..spk("sub", 0.0, 0.0, 0) }];
-        assert!(s.render_speakers(&subs_only).unwrap_err().contains("main speaker"));
-        s.sources = (0..MAX_SOURCES + 1).map(|i| Source::new(&i.to_string(), vec![0.0; 4], 0.0, 0.0)).collect();
+        let subs_only = vec![Speaker {
+            role: Role::Sub,
+            ..spk("sub", 0.0, 0.0, 0)
+        }];
+        assert!(s
+            .render_speakers(&subs_only)
+            .unwrap_err()
+            .contains("main speaker"));
+        s.sources = (0..MAX_SOURCES + 1)
+            .map(|i| Source::new(&i.to_string(), vec![0.0; 4], 0.0, 0.0))
+            .collect();
         assert!(s.render_speakers(&spks).unwrap_err().contains("limit"));
     }
 }

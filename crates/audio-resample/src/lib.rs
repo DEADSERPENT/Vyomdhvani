@@ -9,7 +9,8 @@
 use audio_types::AudioBuffer;
 use audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
-    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
 };
 
 const CHUNK_FRAMES: usize = 1024;
@@ -35,7 +36,11 @@ pub const WINDOW_NAME: &str = "Blackman-Harris (2nd order)";
 /// Filter length for a conversion. Steep down-conversions (192 kHz to 44.1 kHz is 4.35:1) need a longer filter to stay
 /// flat to 20 kHz.
 pub fn sinc_len_for(in_rate: u32, out_rate: u32) -> usize {
-    if in_rate as f64 / out_rate.max(1) as f64 > 2.5 { 1024 } else { 512 }
+    if in_rate as f64 / out_rate.max(1) as f64 > 2.5 {
+        1024
+    } else {
+        512
+    }
 }
 
 /// How a conversion is done, for the inspector. Describes `StreamResampler::new(in_rate, out_rate, ..)` exactly.
@@ -74,8 +79,15 @@ impl StreamResampler {
             window: WindowFunction::BlackmanHarris2,
         };
         let rs: Box<dyn Resampler<f32>> = Box::new(
-            Async::<f32>::new_sinc(out_rate as f64 / in_rate as f64, 1.1, &params, CHUNK_FRAMES, channels, FixedAsync::Input)
-                .map_err(|e| format!("resampler construction failed: {e}"))?,
+            Async::<f32>::new_sinc(
+                out_rate as f64 / in_rate as f64,
+                1.1,
+                &params,
+                CHUNK_FRAMES,
+                channels,
+                FixedAsync::Input,
+            )
+            .map_err(|e| format!("resampler construction failed: {e}"))?,
         );
         let out_chunk = vec![0.0; rs.output_frames_max() * channels];
         let skip_frames = rs.output_delay();
@@ -105,13 +117,24 @@ impl StreamResampler {
         let need = self.rs.input_frames_next();
         let ch = self.channels;
         let start = self.read;
-        self.pending.resize(self.pending.len().max(start + need * ch), 0.0);
-        let input = InterleavedSlice::new(&self.pending[start..start + need * ch], ch, need).map_err(|e| e.to_string())?;
+        self.pending
+            .resize(self.pending.len().max(start + need * ch), 0.0);
+        let input = InterleavedSlice::new(&self.pending[start..start + need * ch], ch, need)
+            .map_err(|e| e.to_string())?;
         let max_out = self.out_chunk.len() / ch;
-        let mut output = InterleavedSlice::new_mut(&mut self.out_chunk[..], ch, max_out).map_err(|e| e.to_string())?;
-        let indexing = partial_len.map(|n| Indexing { input_offset: 0, output_offset: 0, partial_len: Some(n), active_channels_mask: None });
-        let (nin, nout) = self.rs.process_into_buffer(&input, &mut output, indexing.as_ref()).map_err(|e| e.to_string())?;
-        drop(output);
+        let mut output = InterleavedSlice::new_mut(&mut self.out_chunk[..], ch, max_out)
+            .map_err(|e| e.to_string())?;
+        let indexing = partial_len.map(|n| Indexing {
+            input_offset: 0,
+            output_offset: 0,
+            partial_len: Some(n),
+            active_channels_mask: None,
+        });
+        let (nin, nout) = self
+            .rs
+            .process_into_buffer(&input, &mut output, indexing.as_ref())
+            .map_err(|e| e.to_string())?;
+        let _ = output; // the output view borrows `out_chunk`; it ends here so the chunk can be read below
         self.read = (self.read + nin * ch).min(self.pending.len());
 
         let mut produced = &self.out_chunk[..nout * ch];
@@ -182,7 +205,10 @@ impl StreamResampler {
 /// Offline convenience: convert a whole buffer.
 pub fn resample_buffer(input: &AudioBuffer, out_rate: u32) -> Result<AudioBuffer, String> {
     let mut rs = StreamResampler::new(input.spec.sample_rate, out_rate, input.spec.channels)?;
-    let mut out = AudioBuffer { spec: input.spec, samples: Vec::new() };
+    let mut out = AudioBuffer {
+        spec: input.spec,
+        samples: Vec::new(),
+    };
     out.spec.sample_rate = out_rate;
     rs.process(&input.samples, &mut out.samples)?;
     rs.finish(&mut out.samples)?;
@@ -198,7 +224,13 @@ mod tests {
         let n = b.spec.channels;
         // Middle half only: excludes the start-up transient and the abrupt end of the test tone.
         let (from, to) = (b.frames() / 4, b.frames() * 3 / 4);
-        let v: Vec<f64> = b.samples.chunks_exact(n).skip(from).take(to - from).map(|f| f[ch] as f64).collect();
+        let v: Vec<f64> = b
+            .samples
+            .chunks_exact(n)
+            .skip(from)
+            .take(to - from)
+            .map(|f| f[ch] as f64)
+            .collect();
         diag::dbfs((v.iter().map(|x| x * x).sum::<f64>() / v.len() as f64).sqrt())
     }
 
@@ -210,7 +242,11 @@ mod tests {
         assert_eq!(describe(96000, 44100).sinc_len, 512);
         assert_eq!(describe(192000, 44100).sinc_len, 1024);
         assert_eq!(describe(192000, 48000).sinc_len, 1024);
-        assert_eq!(describe(48000, 192000).sinc_len, 512, "up-conversion does not need the longer filter");
+        assert_eq!(
+            describe(48000, 192000).sinc_len,
+            512,
+            "up-conversion does not need the longer filter"
+        );
         let d = describe(44100, 48000);
         assert_eq!((d.library, d.oversampling), ("Rubato", OVERSAMPLING));
         assert!(d.length_rule.contains("round("));
@@ -218,7 +254,12 @@ mod tests {
 
     #[test]
     fn duration_is_preserved_for_common_ratios() {
-        for (a, b) in [(44100, 48000), (48000, 44100), (96000, 48000), (22050, 48000)] {
+        for (a, b) in [
+            (44100, 48000),
+            (48000, 44100),
+            (96000, 48000),
+            (22050, 48000),
+        ] {
             let input = diag::sine(a, 2.0, 1000.0, 0.5, 2);
             let out = resample_buffer(&input, b).unwrap();
             let expected = (input.frames() as f64 * b as f64 / a as f64).round() as usize;
@@ -241,11 +282,19 @@ mod tests {
     fn out_of_band_tone_is_rejected() {
         // Gate: >= 80 dB rejection once the tone is 0.5 kHz past the output Nyquist
         // (measured: -101 dB at 22.0 kHz-equivalent offsets, below -138 dB beyond 23 kHz).
-        for (rate_in, f) in [(48000, 22800.0), (48000, 23500.0), (96000, 24000.0), (96000, 30000.0)] {
+        for (rate_in, f) in [
+            (48000, 22800.0),
+            (48000, 23500.0),
+            (96000, 24000.0),
+            (96000, 30000.0),
+        ] {
             let input = diag::sine(rate_in, 2.0, f, 0.5, 1);
             let out = resample_buffer(&input, 44100).unwrap();
             let rel = rms_db(&out, 0) - rms_db(&input, 0);
-            assert!(rel < -80.0, "{rate_in} Hz in, {f} Hz tone: rejection only {rel} dB");
+            assert!(
+                rel < -80.0,
+                "{rate_in} Hz in, {f} Hz tone: rejection only {rel} dB"
+            );
         }
     }
 
@@ -260,13 +309,19 @@ mod tests {
         }
         rs.finish(&mut out).unwrap();
         assert_eq!(out.len(), whole.samples.len());
-        let max_diff = out.iter().zip(&whole.samples).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+        let max_diff = out
+            .iter()
+            .zip(&whole.samples)
+            .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
         assert!(max_diff < 1e-5, "chunk boundary discontinuity {max_diff}");
     }
 
     #[test]
     fn same_rate_is_bit_exact_passthrough() {
         let input = diag::pink_noise(48000, 0.5, 0.4, 2);
-        assert_eq!(resample_buffer(&input, 48000).unwrap().samples, input.samples);
+        assert_eq!(
+            resample_buffer(&input, 48000).unwrap().samples,
+            input.samples
+        );
     }
 }

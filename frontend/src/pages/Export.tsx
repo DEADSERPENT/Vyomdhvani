@@ -5,7 +5,7 @@ import { Empty, HelpLink, Panel, Segmented, Spec, Switch } from "../components/u
 import { fmtDb, fmtTime } from "../lib/format";
 import { describeExportQuality } from "../lib/exportQuality";
 import { exportLayout, processingStages } from "../lib/processing";
-import { actions, useStore } from "../lib/store";
+import { actions, activeCustomLayout, useStore } from "../lib/store";
 import type { ExportFormat } from "../services/types";
 
 const RATES: { value: string; label: string }[] = [
@@ -19,8 +19,9 @@ const RATES: { value: string; label: string }[] = [
 ];
 
 /** Rough size of an uncompressed render; FLAC is typically 50 to 70 percent of this, so it is shown as an upper bound. */
-function estimateMb(format: ExportFormat, rate: number, layout: string, secs: number): number {
-  const ch = layout === "5.1" ? 6 : layout === "7.1" ? 8 : layout === "mono" ? 1 : 2;
+export function estimateMb(format: ExportFormat, rate: number, layout: string, secs: number): number {
+  const custom = /^(\d+)-channel/.exec(layout); // a custom array is "N-channel array"
+  const ch = custom ? Number(custom[1]) : layout === "5.1" ? 6 : layout === "7.1" ? 8 : layout === "mono" ? 1 : 2;
   const bytes = format === "pcm16" || format === "flac16" ? 2 : format === "pcm24" || format === "flac24" ? 3 : 4;
   return (rate * ch * bytes * secs) / 1_048_576;
 }
@@ -200,7 +201,7 @@ export default function Export() {
   const [overwrite, setOverwrite] = useState(false);
 
   const track = useStore((s) => s.track);
-  const custom = useStore((st) => (st.layoutActive ? st.layout : null));
+  const custom = useStore((st) => activeCustomLayout(st));
   const stages = processingStages(params, mode, custom);
   const outLayout = exportLayout(mode, track?.channels ?? 2, custom);
   const rateLabel = RATES.find((r) => r.value === rate)?.label ?? rate;

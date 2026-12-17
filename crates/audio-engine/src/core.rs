@@ -61,7 +61,8 @@ impl Shared {
     }
 
     pub fn request_seek(&self, secs: f64) {
-        self.seek_bits.store(secs.max(0.0).to_bits(), Ordering::Release);
+        self.seek_bits
+            .store(secs.max(0.0).to_bits(), Ordering::Release);
         self.finished.store(false, Ordering::Release);
         self.target_epoch.fetch_add(1, Ordering::AcqRel);
     }
@@ -75,6 +76,7 @@ impl Shared {
 
 /// Commands from the controller. Chains are built off-thread and moved by value (no boxing, so
 /// nothing is allocated or freed on the render thread); the old chain returns via the garbage queue.
+#[allow(clippy::large_enum_variant)] // the chain is moved by value so nothing is boxed or freed on the render thread
 pub(crate) enum Cmd {
     SetParams(GraphParams),
     UpdateMode(Mode),
@@ -205,9 +207,14 @@ impl RenderCore {
     fn adopt_epoch(&mut self, target: u64) {
         let sh = &self.shared;
         let acked = sh.ack_epoch.load(Ordering::Acquire) == target;
-        let boundary = if acked { sh.ack_boundary.load(Ordering::Acquire) } else { u64::MAX };
+        let boundary = if acked {
+            sh.ack_boundary.load(Ordering::Acquire)
+        } else {
+            u64::MAX
+        };
         // Discard stale samples, bounded to one scratch-buffer per call.
-        let want = (boundary.saturating_sub(self.popped)).min(self.scratch_in.len() as u64) as usize;
+        let want =
+            (boundary.saturating_sub(self.popped)).min(self.scratch_in.len() as u64) as usize;
         if want > 0 {
             let (got, _) = self.cons.pop_partial_slice(&mut self.scratch_in[..want]);
             self.popped += got.len() as u64;
@@ -220,7 +227,8 @@ impl RenderCore {
             self.play_gain = 0.0;
             self.fade_in_post = true;
             self.graph.reset();
-            sh.position_frames.store(self.start_frame, Ordering::Relaxed);
+            sh.position_frames
+                .store(self.start_frame, Ordering::Relaxed);
         }
     }
 
@@ -232,7 +240,9 @@ impl RenderCore {
         for chunk in out.chunks_mut(self.max_block * oc) {
             self.render_chunk(chunk);
         }
-        self.shared.buffered_samples.store(self.cons.slots() as u64, Ordering::Relaxed);
+        self.shared
+            .buffered_samples
+            .store(self.cons.slots() as u64, Ordering::Relaxed);
         if let (Some(t), Some(start)) = (self.telem.as_mut(), timer) {
             let budget = (out.len() / oc) as u64 * 1_000_000_000 / self.rate.max(1) as u64;
             t.block_end(start, budget);
@@ -276,7 +286,11 @@ impl RenderCore {
                     *s *= self.volume;
                 }
             }
-            self.quiet_frames = if peak < TAIL_FLOOR { self.quiet_frames + frames as u64 } else { 0 };
+            self.quiet_frames = if peak < TAIL_FLOOR {
+                self.quiet_frames + frames as u64
+            } else {
+                0
+            };
             if self.quiet_frames >= TAIL_QUIET_SECS * self.rate as u64 {
                 self.idle = true;
             }
@@ -308,7 +322,11 @@ impl RenderCore {
         }
         if !post {
             for frame in self.scratch_in[..need].chunks_exact_mut(ic) {
-                self.play_gain = if active { (self.play_gain + self.gain_step).min(1.0) } else { (self.play_gain - self.gain_step).max(0.0) };
+                self.play_gain = if active {
+                    (self.play_gain + self.gain_step).min(1.0)
+                } else {
+                    (self.play_gain - self.gain_step).max(0.0)
+                };
                 for s in frame {
                     *s *= self.play_gain;
                 }
@@ -323,7 +341,11 @@ impl RenderCore {
             if post {
                 self.play_gain = (self.play_gain + self.gain_step).min(1.0);
             }
-            let g = if post { self.play_gain * self.volume } else { self.volume };
+            let g = if post {
+                self.play_gain * self.volume
+            } else {
+                self.volume
+            };
             for s in frame {
                 *s *= g;
             }
@@ -333,7 +355,9 @@ impl RenderCore {
         }
 
         self.consumed_frames += got_frames as u64;
-        self.shared.position_frames.store(self.start_frame + self.consumed_frames, Ordering::Relaxed);
+        self.shared
+            .position_frames
+            .store(self.start_frame + self.consumed_frames, Ordering::Relaxed);
 
         if eof && self.cons.slots() == 0 && got_frames < frames && playing {
             self.shared.finished.store(true, Ordering::Release);

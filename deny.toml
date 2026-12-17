@@ -6,6 +6,19 @@ targets = [{ triple = "x86_64-pc-windows-msvc" }]
 [advisories]
 version = 2
 yanked = "deny"
+# Unsound-API advisories in a transitive dependency whose affected functions the product does not reach. Each entry is re-examined when
+# flacenc releases a version that moves to heapless 0.9.4 or later.
+ignore = [
+  { id = "RUSTSEC-2026-0574", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0575", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0576", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0577", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0578", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0579", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0580", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0581", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+  { id = "RUSTSEC-2026-0582", reason = "heapless 0.8.0 comes in through flacenc 0.5.1 (the FLAC encoder), which uses only heapless::Vec::new and from_slice. This advisory concerns an API flacenc never calls; flacenc 0.5.1 is the latest release and pins heapless 0.8" },
+]
 
 [licenses]
 version = 2
@@ -16,10 +29,16 @@ allow = [
   "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "MPL-2.0", "0BSD", "BSL-1.0", "Unlicense", "MIT-0",
 ]
 confidence-threshold = 0.9
+# The workspace crates are Deadserpent Studios' own, unpublished (`publish = false`), and carry the proprietary licence file
+# rather than an SPDX identifier; the allow-list above is for third-party code.
+[licenses.private]
+ignore = true
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# path dependencies between the unpublished workspace crates are not version wildcards
+allow-wildcard-paths = true
 highlight = "all"
 
 [sources]

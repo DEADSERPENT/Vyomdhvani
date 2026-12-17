@@ -4,6 +4,7 @@
 import { Html, Line } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
+import { useDispose } from "./dispose";
 import * as THREE from "three";
 import { C } from "../../lib/colors";
 import { angleTicks, EAR_HEIGHT_M, levelFromDb, polar, speakerInfo, type SpeakerInfo } from "../../lib/sceneGeometry";
@@ -19,7 +20,7 @@ const circle = (r: number, n = 160): [number, number, number][] =>
   });
 
 function useFloorTexture() {
-  return useMemo(() => {
+  const texture = useMemo(() => {
     const c = document.createElement("canvas");
     c.width = c.height = 512;
     const g = c.getContext("2d")!;
@@ -34,6 +35,8 @@ function useFloorTexture() {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   }, []);
+  useDispose(texture);
+  return texture;
 }
 
 function GuideLine({ name, index, layout, virtual }: { name: string; index: number; layout: string; virtual: boolean }) {

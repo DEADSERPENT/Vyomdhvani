@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ops;
+mod win32;
 
 use ops::{Info, Options};
 use serde::Serialize;
@@ -28,7 +29,11 @@ struct Boot {
 
 fn boot_now() -> Boot {
     let (percent, message) = *BOOT.lock().unwrap_or_else(|e| e.into_inner());
-    Boot { percent, message, version: env!("CARGO_PKG_VERSION") }
+    Boot {
+        percent,
+        message,
+        version: env!("CARGO_PKG_VERSION"),
+    }
 }
 
 fn set_boot(app: Option<&AppHandle>, percent: u32, message: &'static str) {
@@ -41,18 +46,20 @@ fn set_boot(app: Option<&AppHandle>, percent: u32, message: &'static str) {
 /// When the splash first asked for its state, i.e. when it is on screen; the minimum is counted from here.
 static SPLASH_SEEN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-const SPLASH_MIN: Duration = Duration::from_millis(3600);
+/// Just long enough that the splash does not flash when the window is ready at once; not a delay.
+const SPLASH_MIN: Duration = Duration::from_millis(700);
 
-/// Progress released at a steady pace: step `percent` is not announced before `percent` of `total` has elapsed, so an install
-/// that copies in a moment still reads as the sequence of stages it is. Used by the window only; `--silent` is never slowed.
-fn paced(app: AppHandle, total: Duration) -> impl FnMut(u32, &str, &str) {
-    let start = Instant::now();
+/// Report real progress to the window as it happens. Nothing is slowed down to make it look like more work than it is.
+fn progress_to(app: AppHandle) -> impl FnMut(u32, &str, &str) {
     move |percent, stage, message| {
-        let due = total * percent.min(100) / 100;
-        if let Some(wait) = due.checked_sub(start.elapsed()) {
-            std::thread::sleep(wait);
-        }
-        let _ = app.emit("progress", Prog { percent, stage: stage.into(), message: message.into() });
+        let _ = app.emit(
+            "progress",
+            Prog {
+                percent: percent.min(100),
+                stage: stage.into(),
+                message: message.into(),
+            },
+        );
     }
 }
 
@@ -86,7 +93,9 @@ fn has(flag: &str) -> bool {
 
 fn value(flag: &str) -> Option<String> {
     let a = args();
-    a.iter().position(|x| x.eq_ignore_ascii_case(flag)).and_then(|i| a.get(i + 1).cloned())
+    a.iter()
+        .position(|x| x.eq_ignore_ascii_case(flag))
+        .and_then(|i| a.get(i + 1).cloned())
 }
 
 // ------------------------------------------------------------------------------------------ commands
@@ -111,7 +120,11 @@ fn launch_mode() -> String {
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.display().to_string())
+    app.dialog()
+        .file()
+        .blocking_pick_folder()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
 }
 
 #[tauri::command]
@@ -127,10 +140,18 @@ async fn close_running(dir: String) {
 #[tauri::command]
 fn run_install(app: AppHandle, options: Options) {
     std::thread::spawn(move || {
-        let mut progress = paced(app.clone(), Duration::from_secs(if options.mode == "modify" { 5 } else { 11 }));
+        let mut progress = progress_to(app.clone());
         let done = match ops::install(&options, &mut progress) {
-            Ok(problems) => Done { ok: true, error: None, problems },
-            Err(e) => Done { ok: false, error: Some(e), problems: vec![] },
+            Ok(problems) => Done {
+                ok: true,
+                error: None,
+                problems,
+            },
+            Err(e) => Done {
+                ok: false,
+                error: Some(e),
+                problems: vec![],
+            },
         };
         let _ = app.emit("done", done);
     });
@@ -139,10 +160,18 @@ fn run_install(app: AppHandle, options: Options) {
 #[tauri::command]
 fn run_uninstall(app: AppHandle, complete: bool) {
     std::thread::spawn(move || {
-        let mut progress = paced(app.clone(), Duration::from_secs(6));
+        let mut progress = progress_to(app.clone());
         let done = match ops::uninstall(complete, &mut progress) {
-            Ok(()) => Done { ok: true, error: None, problems: vec![] },
-            Err(e) => Done { ok: false, error: Some(e), problems: vec![] },
+            Ok(()) => Done {
+                ok: true,
+                error: None,
+                problems: vec![],
+            },
+            Err(e) => Done {
+                ok: false,
+                error: Some(e),
+                problems: vec![],
+            },
         };
         let _ = app.emit("done", done);
     });
@@ -155,7 +184,10 @@ async fn run_verify(dir: String) -> Vec<String> {
 
 #[tauri::command]
 fn launch_app(dir: String) {
-    let _ = Command::new(Path::new(&dir).join(ops::EXE)).current_dir(&dir).creation_flags(0x0000_0008).spawn();
+    let _ = Command::new(Path::new(&dir).join(ops::EXE))
+        .current_dir(&dir)
+        .creation_flags(0x0000_0008)
+        .spawn();
 }
 
 /// Open a document that was installed with the application.
@@ -163,7 +195,10 @@ fn launch_app(dir: String) {
 fn open_document(dir: String, name: String) {
     let allowed = ["docs/Vyomdhvani-screens.pdf", "docs/RELEASE-NOTES.txt"];
     if allowed.contains(&name.as_str()) {
-        let _ = Command::new("explorer").arg(Path::new(&dir).join(name.replace('/', "\\"))).creation_flags(0x0800_0000).spawn();
+        let _ = Command::new("explorer")
+            .arg(Path::new(&dir).join(name.replace('/', "\\")))
+            .creation_flags(0x0800_0000)
+            .spawn();
     }
 }
 
@@ -182,7 +217,13 @@ fn boot(app: AppHandle, percent: u32, message: String) {
 #[tauri::command]
 fn show_main(app: AppHandle) {
     set_boot(Some(&app), 100, "Ready");
-    let wait = SPLASH_MIN.saturating_sub(SPLASH_SEEN.get().or(STARTED.get()).map(|t| t.elapsed()).unwrap_or_default());
+    let wait = SPLASH_MIN.saturating_sub(
+        SPLASH_SEEN
+            .get()
+            .or(STARTED.get())
+            .map(|t| t.elapsed())
+            .unwrap_or_default(),
+    );
     std::thread::spawn(move || {
         std::thread::sleep(wait);
         if let Some(w) = app.get_webview_window("main") {
@@ -207,7 +248,10 @@ fn quit(app: AppHandle) {
         if let Ok(me) = std::env::current_exe() {
             // raw_arg: cmd.exe has its own quoting rules, and the standard escaping of an inner quote breaks them
             let _ = Command::new("cmd")
-                .raw_arg(format!("/C ping 127.0.0.1 -n 3 >nul & del /F /Q \"{}\"", me.display()))
+                .raw_arg(format!(
+                    "/C ping 127.0.0.1 -n 3 >nul & del /F /Q \"{}\"",
+                    me.display()
+                ))
                 .creation_flags(0x0800_0008)
                 .spawn();
         }
@@ -219,22 +263,55 @@ fn quit(app: AppHandle) {
 
 #[link(name = "user32")]
 extern "system" {
-    fn MessageBoxW(hwnd: *const core::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    fn MessageBoxW(
+        hwnd: *const core::ffi::c_void,
+        text: *const u16,
+        caption: *const u16,
+        kind: u32,
+    ) -> i32;
 }
 
 fn message(text: &str) {
-    let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    unsafe { MessageBoxW(std::ptr::null(), w(text).as_ptr(), w("Vyomdhvani Setup").as_ptr(), 0x10) };
+    let w = |s: &str| {
+        s.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    unsafe {
+        MessageBoxW(
+            std::ptr::null(),
+            w(text).as_ptr(),
+            w("Vyomdhvani Setup").as_ptr(),
+            0x10,
+        )
+    };
 }
 
-/// The interface needs the Microsoft WebView2 Runtime (part of Windows 11). Fetch it quietly if it is missing.
+/// The interface needs the Microsoft WebView2 Runtime (part of Windows 11). Fetch it quietly if it is missing. The bootstrapper
+/// goes into a private folder and is run only if Windows confirms its Microsoft signature is valid and trusted.
 fn ensure_webview2() {
     if ops::webview2_installed() {
         return;
     }
-    let script = "$f=Join-Path $env:TEMP 'MicrosoftEdgeWebview2Setup.exe'; Invoke-WebRequest -UseBasicParsing 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $f; Start-Process $f -ArgumentList '/silent','/install' -Wait";
-    let _ = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]).creation_flags(0x0800_0000).status();
-    if !ops::webview2_installed() {
+    let installed = (|| -> Result<(), String> {
+        let dir = win32::private_temp_dir()?;
+        let file = dir.join("MicrosoftEdgeWebview2Setup.exe");
+        win32::download("https://go.microsoft.com/fwlink/p/?LinkId=2124703", &file)?;
+        if !win32::authenticode_valid(&file) {
+            return Err("the WebView2 installer does not carry a valid signature".into());
+        }
+        let status = Command::new(&file)
+            .args(["/silent", "/install"])
+            .creation_flags(0x0800_0000)
+            .status()
+            .map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| "the WebView2 installer reported a failure".to_string())
+    })();
+    if installed.is_err() && !ops::webview2_installed() {
         message("Vyomdhvani Setup needs the Microsoft WebView2 Runtime, and it could not be installed automatically.\n\nConnect to the internet and run Setup again, or install it from microsoft.com/edge/webview2.");
         std::process::exit(3);
     }
@@ -242,11 +319,14 @@ fn ensure_webview2() {
 
 /// Uninstalling from the installed copy would have to delete the program that is running, so run a temporary copy instead.
 fn relaunch_from_temp() -> bool {
-    let (Some(dir), Ok(me)) = (ops::installed_dir(), std::env::current_exe()) else { return false };
+    let (Some(dir), Ok(me)) = (ops::installed_dir(), std::env::current_exe()) else {
+        return false;
+    };
     if me.parent() != Some(dir.as_path()) {
         return false;
     }
-    let copy: PathBuf = std::env::temp_dir().join(format!("vyomdhvani-setup-{}.exe", std::process::id()));
+    let copy: PathBuf =
+        std::env::temp_dir().join(format!("vyomdhvani-setup-{}.exe", std::process::id()));
     if std::fs::copy(&me, &copy).is_err() {
         return false;
     }
@@ -276,13 +356,19 @@ fn run_silent() -> i32 {
             }
         }
     } else if has("--verify") {
-        let dir = value("--dir").or_else(|| ops::installed_dir().map(|d| d.display().to_string())).unwrap_or_default();
+        let dir = value("--dir")
+            .or_else(|| ops::installed_dir().map(|d| d.display().to_string()))
+            .unwrap_or_default();
         let problems = ops::verify(Path::new(&dir));
         note(&format!("verify {dir}: {} problem(s)", problems.len()));
         for p in &problems {
             note(&format!("  {p}"));
         }
-        if problems.is_empty() { 0 } else { 4 }
+        if problems.is_empty() {
+            0
+        } else {
+            4
+        }
     } else {
         let opts = Options {
             dir: value("--dir").unwrap_or_else(ops::default_dir),
@@ -294,11 +380,19 @@ fn run_silent() -> i32 {
         let mut p = |_: u32, _: &str, _: &str| {};
         match ops::install(&opts, &mut p) {
             Ok(problems) => {
-                note(&format!("installed to {}: {} problem(s)", opts.dir, problems.len()));
+                note(&format!(
+                    "installed to {}: {} problem(s)",
+                    opts.dir,
+                    problems.len()
+                ));
                 for x in &problems {
                     note(&format!("  {x}"));
                 }
-                if problems.is_empty() { 0 } else { 4 }
+                if problems.is_empty() {
+                    0
+                } else {
+                    4
+                }
             }
             Err(e) => {
                 note(&format!("install failed: {e}"));

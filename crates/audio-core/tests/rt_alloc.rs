@@ -35,8 +35,12 @@ unsafe impl GlobalAlloc for Counting {
                 ALLOCS.with(|a| a.set(a.get() + 1));
                 if TRACE.load(std::sync::atomic::Ordering::Relaxed) {
                     c.set(false);
-                    eprintln!("ALLOC of {} bytes:
-{}", l.size(), std::backtrace::Backtrace::force_capture());
+                    eprintln!(
+                        "ALLOC of {} bytes:
+{}",
+                        l.size(),
+                        std::backtrace::Backtrace::force_capture()
+                    );
                     c.set(true);
                 }
             }
@@ -79,7 +83,12 @@ fn counted<R>(f: impl FnOnce() -> R) -> (R, u64, u64, u64) {
     COUNTING.with(|c| c.set(true));
     let r = f();
     COUNTING.with(|c| c.set(false));
-    (r, ALLOCS.with(|a| a.get()), REALLOCS.with(|a| a.get()), FREES.with(|a| a.get()))
+    (
+        r,
+        ALLOCS.with(|a| a.get()),
+        REALLOCS.with(|a| a.get()),
+        FREES.with(|a| a.get()),
+    )
 }
 
 struct Rich {
@@ -94,7 +103,14 @@ struct Rich {
 fn rich(version: u64, trim: f32) -> Rich {
     let mut g = GraphBuilder::new();
     let i = g.add_input(stereo()).unwrap();
-    let eq = g.add_eq(&[EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 3.0, q: 1.0 }]).unwrap();
+    let eq = g
+        .add_eq(&[EqBand {
+            kind: BandKind::Peaking,
+            freq: 1000.0,
+            gain_db: 3.0,
+            q: 1.0,
+        }])
+        .unwrap();
     let fx = g.add_fx().unwrap();
     let a = g.add_gain(trim).unwrap();
     let d = g.add_delay(64).unwrap();
@@ -105,12 +121,37 @@ fn rich(version: u64, trim: f32) -> Rich {
     let mix = g.add_bus(-1.0, false).unwrap();
     let lim = g.add_limiter(SR, -1.0).unwrap();
     let o = g.add_output(stereo()).unwrap();
-    for (x, y) in [(i, eq), (eq, fx), (fx, a), (fx, d), (d, sg), (a, mix), (sg, mix), (rev, rd), (rd, mix), (rd, fb), (mix, lim), (lim, o)] {
+    for (x, y) in [
+        (i, eq),
+        (eq, fx),
+        (fx, a),
+        (fx, d),
+        (d, sg),
+        (a, mix),
+        (sg, mix),
+        (rev, rd),
+        (rd, mix),
+        (rd, fb),
+        (mix, lim),
+        (lim, o),
+    ] {
         link(&mut g, x, y);
     }
-    g.connect_send(PortId::output(a, 0), PortId::input(rev, 0), Tap::PreFader, -6.0).unwrap();
-    g.connect_feedback(PortId::output(fb, 0), PortId::input(rev, 0)).unwrap();
-    Rich { snap: g.snapshot(version).unwrap(), a, eq, fx }
+    g.connect_send(
+        PortId::output(a, 0),
+        PortId::input(rev, 0),
+        Tap::PreFader,
+        -6.0,
+    )
+    .unwrap();
+    g.connect_feedback(PortId::output(fb, 0), PortId::input(rev, 0))
+        .unwrap();
+    Rich {
+        snap: g.snapshot(version).unwrap(),
+        a,
+        eq,
+        fx,
+    }
 }
 
 fn all_effects() -> FxSettings {
@@ -133,7 +174,10 @@ fn build(r: &Rich) -> Box<Executor> {
 
 #[test]
 fn the_render_thread_makes_no_allocations_and_frees_nothing_while_it_swaps_automates_and_mixes() {
-    TRACE.store(std::env::var_os("VYOM_TRACE_ALLOC").is_some(), std::sync::atomic::Ordering::Relaxed);
+    TRACE.store(
+        std::env::var_os("VYOM_TRACE_ALLOC").is_some(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let first = rich(1, 0.0);
     let second = rich(2, -3.0);
     let (ctl, rend) = channel(32, 32);
@@ -146,14 +190,45 @@ fn the_render_thread_makes_no_allocations_and_frees_nothing_while_it_swaps_autom
     let cat = probe.catalog();
     drop(probe);
     let events = vec![
-        AutomationEvent { node: first.a, param: 0, frame: 2_000, kind: AutomationKind::RampTo { value: -18.0, frames: 20_000 } },
-        AutomationEvent { node: first.eq, param: 0, frame: 4_000, kind: AutomationKind::Set(2500.0) },
-        AutomationEvent { node: first.eq, param: 1, frame: 6_000, kind: AutomationKind::RampTo { value: -6.0, frames: 5_000 } },
-        AutomationEvent { node: first.a, param: PARAM_EDGE_GAIN_BASE + 9, frame: 8_000, kind: AutomationKind::Set(-30.0) },
+        AutomationEvent {
+            node: first.a,
+            param: 0,
+            frame: 2_000,
+            kind: AutomationKind::RampTo {
+                value: -18.0,
+                frames: 20_000,
+            },
+        },
+        AutomationEvent {
+            node: first.eq,
+            param: 0,
+            frame: 4_000,
+            kind: AutomationKind::Set(2500.0),
+        },
+        AutomationEvent {
+            node: first.eq,
+            param: 1,
+            frame: 6_000,
+            kind: AutomationKind::RampTo {
+                value: -6.0,
+                frames: 5_000,
+            },
+        },
+        AutomationEvent {
+            node: first.a,
+            param: PARAM_EDGE_GAIN_BASE + 9,
+            frame: 8_000,
+            kind: AutomationKind::Set(-30.0),
+        },
     ];
     let plan = AutomationPlan::compile(&events, &cat).unwrap();
     let mut muted = first.snap.clone();
-    muted.nodes.iter_mut().find(|n| n.id == first.a).unwrap().solo = true;
+    muted
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == first.a)
+        .unwrap()
+        .solo = true;
     let masks = muted.masks().into_boxed_slice();
     let next = build(&second);
     let newest = build(&rich(3, -1.0));
@@ -164,8 +239,16 @@ fn the_render_thread_makes_no_allocations_and_frees_nothing_while_it_swaps_autom
     // warm every lazy path once (first-use initialisation is allowed to allocate; steady state is not)
     runner.process_one(&input[..512 * 2], &mut out[..512 * 2]);
 
-    ctl.publish(Update::Plan(Some(Box::new(plan)))).ok().unwrap();
-    ctl.publish(Update::Param { node: first.a, param: 0, value: -1.0 }).ok().unwrap();
+    ctl.publish(Update::Plan(Some(Box::new(plan))))
+        .ok()
+        .unwrap();
+    ctl.publish(Update::Param {
+        node: first.a,
+        param: 0,
+        value: -1.0,
+    })
+    .ok()
+    .unwrap();
     ctl.publish(Update::Masks(masks)).ok().unwrap();
     ctl.publish(Update::Graph(next)).ok().unwrap();
     ctl.publish(Update::Graph(newest)).ok().unwrap();
@@ -180,9 +263,16 @@ fn the_render_thread_makes_no_allocations_and_frees_nothing_while_it_swaps_autom
     });
     assert_eq!(allocs, 0, "the render thread allocated");
     assert_eq!(reallocs, 0, "the render thread reallocated");
-    assert_eq!(frees, 0, "the render thread freed memory (a retired object was dropped on it)");
+    assert_eq!(
+        frees, 0,
+        "the render thread freed memory (a retired object was dropped on it)"
+    );
     assert!(out.iter().all(|v| v.is_finite()));
-    assert_eq!(runner.version(), 3, "the run did include adopting a graph, and skipped the superseded one");
+    assert_eq!(
+        runner.version(),
+        3,
+        "the run did include adopting a graph, and skipped the superseded one"
+    );
     let (before, after) = (ctl.reclaimed(), ctl.reclaim());
     assert!(after >= 3, "the retired graph, plan and masks all came back for the control thread to free ({before} before)");
     telem.flush();
@@ -210,7 +300,9 @@ fn the_counting_allocator_would_notice() {
 }
 
 fn between<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
-    let a = src.find(from).unwrap_or_else(|| panic!("marker {from} missing"));
+    let a = src
+        .find(from)
+        .unwrap_or_else(|| panic!("marker {from} missing"));
     let b = src[a..].find(to).map(|i| a + i).unwrap_or(src.len());
     &src[a..b]
 }
@@ -220,12 +312,45 @@ fn the_render_side_source_contains_no_locks_channels_sleeps_or_file_access() {
     let exec = include_str!("../src/exec.rs");
     let runtime = include_str!("../src/runtime.rs");
     let render_side = between(runtime, "--- render side", "--- control side: the compiler");
-    let sender = between(include_str!("../src/telemetry.rs"), "pub struct EventSender", "--- worker").to_string();
-    let forbidden = ["Mutex", "RwLock", ".lock(", "Condvar", "mpsc", "thread::sleep", "std::fs", "File::", "println!", "eprintln!", "park(", "recv(", "Arc::new", "Rc::new"];
-    for (name, text) in [("exec.rs", exec), ("runtime.rs render side", render_side), ("telemetry.rs EventSender", sender.as_str())] {
+    let sender = between(
+        include_str!("../src/telemetry.rs"),
+        "pub struct EventSender",
+        "--- worker",
+    )
+    .to_string();
+    let forbidden = [
+        "Mutex",
+        "RwLock",
+        ".lock(",
+        "Condvar",
+        "mpsc",
+        "thread::sleep",
+        "std::fs",
+        "File::",
+        "println!",
+        "eprintln!",
+        "park(",
+        "recv(",
+        "Arc::new",
+        "Rc::new",
+    ];
+    for (name, text) in [
+        ("exec.rs", exec),
+        ("runtime.rs render side", render_side),
+        ("telemetry.rs EventSender", sender.as_str()),
+    ] {
         // `prepare` and the control-side constructors legitimately allocate; they never run on the render thread, so only
         // the lock-like tokens apply to those files as a whole
-        for tok in ["Mutex", "RwLock", ".lock(", "Condvar", "mpsc", "thread::sleep", "std::fs", "println!"] {
+        for tok in [
+            "Mutex",
+            "RwLock",
+            ".lock(",
+            "Condvar",
+            "mpsc",
+            "thread::sleep",
+            "std::fs",
+            "println!",
+        ] {
             assert!(!text.contains(tok), "{name} contains `{tok}`");
         }
         let _ = &forbidden;

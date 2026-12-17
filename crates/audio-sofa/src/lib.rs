@@ -97,15 +97,22 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<SofaInfo, SofaError> {
 
 fn root_string(file: &Hdf5File, name: &str) -> Option<String> {
     let attr = file.root_group().ok()?.attribute(name).ok()?;
-    attr.read_string().ok().map(|s| s.trim_end_matches('\0').trim().to_string())
+    attr.read_string()
+        .ok()
+        .map(|s| s.trim_end_matches('\0').trim().to_string())
 }
 
 fn dataset(file: &Hdf5File, name: &'static str) -> Result<Dataset, SofaError> {
-    file.dataset(&format!("/{name}")).map_err(|_| SofaError::Missing(name))
+    file.dataset(&format!("/{name}"))
+        .map_err(|_| SofaError::Missing(name))
 }
 
 fn attr_string(ds: &Dataset, name: &str) -> Option<String> {
-    ds.attribute(name).ok()?.read_string().ok().map(|s| s.trim_end_matches('\0').trim().to_string())
+    ds.attribute(name)
+        .ok()?
+        .read_string()
+        .ok()
+        .map(|s| s.trim_end_matches('\0').trim().to_string())
 }
 
 fn read_f64(ds: &Dataset, what: &str) -> Result<Vec<f64>, SofaError> {
@@ -119,17 +126,23 @@ fn read_f64(ds: &Dataset, what: &str) -> Result<Vec<f64>, SofaError> {
             .collect(),
     };
     if v.iter().any(|x| !x.is_finite()) {
-        return Err(SofaError::Invalid(format!("{what} contains NaN or infinite values")));
+        return Err(SofaError::Invalid(format!(
+            "{what} contains NaN or infinite values"
+        )));
     }
     Ok(v)
 }
 
 fn inspect(file: &Hdf5File) -> Result<SofaInfo, SofaError> {
-    let conventions = root_string(file, "Conventions").ok_or(SofaError::Missing("Conventions attribute"))?;
+    let conventions =
+        root_string(file, "Conventions").ok_or(SofaError::Missing("Conventions attribute"))?;
     if conventions != "SOFA" {
-        return Err(SofaError::Invalid(format!("Conventions is '{conventions}', expected 'SOFA'")));
+        return Err(SofaError::Invalid(format!(
+            "Conventions is '{conventions}', expected 'SOFA'"
+        )));
     }
-    let sofa_conv = root_string(file, "SOFAConventions").ok_or(SofaError::Missing("SOFAConventions attribute"))?;
+    let sofa_conv = root_string(file, "SOFAConventions")
+        .ok_or(SofaError::Missing("SOFAConventions attribute"))?;
     let data_type = root_string(file, "DataType").unwrap_or_default();
     if sofa_conv != "SimpleFreeFieldHRIR" {
         return Err(SofaError::Unsupported(format!(
@@ -137,27 +150,37 @@ fn inspect(file: &Hdf5File) -> Result<SofaInfo, SofaError> {
         )));
     }
     if data_type != "FIR" {
-        return Err(SofaError::Invalid(format!("SimpleFreeFieldHRIR requires DataType 'FIR', found '{data_type}'")));
+        return Err(SofaError::Invalid(format!(
+            "SimpleFreeFieldHRIR requires DataType 'FIR', found '{data_type}'"
+        )));
     }
 
     // Data.IR: [M measurements, R receivers, N samples].
     let ir = dataset(file, "Data.IR")?;
     let shape = ir.shape().to_vec();
     if shape.len() != 3 {
-        return Err(SofaError::Invalid(format!("Data.IR must have 3 dimensions (M,R,N), found {shape:?}")));
+        return Err(SofaError::Invalid(format!(
+            "Data.IR must have 3 dimensions (M,R,N), found {shape:?}"
+        )));
     }
     let (m, r, n) = (shape[0] as usize, shape[1] as usize, shape[2] as usize);
     if r != 2 {
-        return Err(SofaError::Invalid(format!("Data.IR has {r} receivers; a binaural HRIR needs 2")));
+        return Err(SofaError::Invalid(format!(
+            "Data.IR has {r} receivers; a binaural HRIR needs 2"
+        )));
     }
     if m == 0 || n == 0 {
         return Err(SofaError::Invalid("Data.IR is empty".into()));
     }
 
     let sr = read_f64(&dataset(file, "Data.SamplingRate")?, "Data.SamplingRate")?;
-    let sample_rate_hz = *sr.first().ok_or(SofaError::Invalid("Data.SamplingRate is empty".into()))?;
+    let sample_rate_hz = *sr
+        .first()
+        .ok_or(SofaError::Invalid("Data.SamplingRate is empty".into()))?;
     if !(8_000.0..=384_000.0).contains(&sample_rate_hz) {
-        return Err(SofaError::Invalid(format!("Data.SamplingRate {sample_rate_hz} Hz is outside 8 kHz to 384 kHz")));
+        return Err(SofaError::Invalid(format!(
+            "Data.SamplingRate {sample_rate_hz} Hz is outside 8 kHz to 384 kHz"
+        )));
     }
 
     let sp = dataset(file, "SourcePosition")?;
@@ -168,7 +191,8 @@ fn inspect(file: &Hdf5File) -> Result<SofaInfo, SofaError> {
         )));
     }
     let raw = read_f64(&sp, "SourcePosition")?;
-    let ptype = attr_string(&sp, "Type").ok_or(SofaError::Missing("SourcePosition Type attribute"))?;
+    let ptype =
+        attr_string(&sp, "Type").ok_or(SofaError::Missing("SourcePosition Type attribute"))?;
     let units = attr_string(&sp, "Units").unwrap_or_default();
     let positions = convert_positions(&raw, &ptype, &units)?;
 
@@ -178,12 +202,12 @@ fn inspect(file: &Hdf5File) -> Result<SofaInfo, SofaError> {
         return Err(SofaError::Invalid("Data.IR is all zeros".into()));
     }
 
-    let (rmin, rmax) = positions
-        .iter()
-        .fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.distance_m), hi.max(p.distance_m)));
-    let (emin, emax) = positions
-        .iter()
-        .fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.elevation_deg), hi.max(p.elevation_deg)));
+    let (rmin, rmax) = positions.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+        (lo.min(p.distance_m), hi.max(p.distance_m))
+    });
+    let (emin, emax) = positions.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+        (lo.min(p.elevation_deg), hi.max(p.elevation_deg))
+    });
     let max_gap_deg = coverage_gap_deg(&positions);
 
     let mut warnings = Vec::new();
@@ -199,10 +223,14 @@ fn inspect(file: &Hdf5File) -> Result<SofaInfo, SofaError> {
         ));
     }
     if m < 100 {
-        warnings.push(format!("only {m} measurements; directional resolution is coarse"));
+        warnings.push(format!(
+            "only {m} measurements; directional resolution is coarse"
+        ));
     }
     if let Some(sr_dataset_len) = Some(sr.len()).filter(|&l| l != 1) {
-        warnings.push(format!("Data.SamplingRate has {sr_dataset_len} values; the first is used"));
+        warnings.push(format!(
+            "Data.SamplingRate has {sr_dataset_len} values; the first is used"
+        ));
     }
 
     let md = SofaMetadata {
@@ -217,7 +245,8 @@ fn inspect(file: &Hdf5File) -> Result<SofaInfo, SofaError> {
         comment: root_string(file, "Comment").unwrap_or_default(),
     };
     if md.license.is_empty() {
-        warnings.push("the file states no licence; check its terms before redistributing it".into());
+        warnings
+            .push("the file states no licence; check its terms before redistributing it".into());
     }
 
     Ok(SofaInfo {
@@ -247,15 +276,32 @@ fn convert_positions(raw: &[f64], ptype: &str, units: &str) -> Result<Vec<Spheri
         "spherical" => {
             // Units are "degree, degree, metre" in the standard.
             if !units.to_ascii_lowercase().contains("degree") {
-                return Err(SofaError::Invalid(format!("spherical SourcePosition units '{units}' are not degrees")));
+                return Err(SofaError::Invalid(format!(
+                    "spherical SourcePosition units '{units}' are not degrees"
+                )));
             }
-            Ok(raw.chunks_exact(3).map(|c| Spherical::from_sofa_spherical([c[0], c[1], c[2]])).collect())
+            Ok(raw
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|c| Spherical::from_sofa_spherical([c[0], c[1], c[2]]))
+                .collect())
         }
         "cartesian" => Ok(raw
-            .chunks_exact(3)
-            .map(|c| Spherical::from_cartesian(Vec3 { x: -c[1], y: c[2], z: -c[0] }))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| {
+                Spherical::from_cartesian(Vec3 {
+                    x: -c[1],
+                    y: c[2],
+                    z: -c[0],
+                })
+            })
             .collect()),
-        other => Err(SofaError::Invalid(format!("SourcePosition Type '{other}' is neither spherical nor cartesian"))),
+        other => Err(SofaError::Invalid(format!(
+            "SourcePosition Type '{other}' is neither spherical nor cartesian"
+        ))),
     }
 }
 
@@ -276,7 +322,10 @@ fn coverage_gap_deg(positions: &[Spherical]) -> f64 {
         let mut az: f64 = -180.0;
         while az < 180.0 {
             let q = Spherical::new(az, el, 1.0).to_cartesian();
-            let best = dirs.iter().map(|d| d[0] * q.x + d[1] * q.y + d[2] * q.z).fold(-1.0_f64, f64::max);
+            let best = dirs
+                .iter()
+                .map(|d| d[0] * q.x + d[1] * q.y + d[2] * q.z)
+                .fold(-1.0_f64, f64::max);
             worst = worst.max(best.clamp(-1.0, 1.0).acos().to_degrees());
             az += step;
         }
@@ -307,8 +356,10 @@ mod tests {
         fn default() -> Self {
             // A dense, evenly spread set: every 15 degrees azimuth at elevations -60..90 in 15 steps.
             let mut pos = Vec::new();
-            for el in [-75.0, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0] {
-                let n = ((360.0_f64 * (el as f64).to_radians().cos()) / 15.0).ceil().max(1.0) as usize;
+            for el in [
+                -75.0f64, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0,
+            ] {
+                let n = ((360.0_f64 * el.to_radians().cos()) / 15.0).ceil().max(1.0) as usize;
                 for i in 0..n {
                     pos.push([360.0 * i as f64 / n as f64, el, 1.4]);
                 }
@@ -336,14 +387,25 @@ mod tests {
         let ir = vec![s.ir_fill; (m * s.receivers * n) as usize];
         let mut b = Hdf5Builder::new()
             .attribute(AttributeBuilder::fixed_string("Conventions", "SOFA"))
-            .attribute(AttributeBuilder::fixed_string("SOFAConventions", s.convention))
-            .attribute(AttributeBuilder::fixed_string("SOFAConventionsVersion", "2.0"))
+            .attribute(AttributeBuilder::fixed_string(
+                "SOFAConventions",
+                s.convention,
+            ))
+            .attribute(AttributeBuilder::fixed_string(
+                "SOFAConventionsVersion",
+                "2.0",
+            ))
             .attribute(AttributeBuilder::fixed_string("Version", "2.1"))
             .attribute(AttributeBuilder::fixed_string("DataType", s.data_type))
             .attribute(AttributeBuilder::fixed_string("Title", "Test head"))
-            .attribute(AttributeBuilder::fixed_string("Organization", "Deadserpent Studios test"))
+            .attribute(AttributeBuilder::fixed_string(
+                "Organization",
+                "Deadserpent Studios test",
+            ))
             .dataset(DatasetBuilder::typed_data("Data.IR", vec![m, s.receivers, n], &ir).unwrap())
-            .dataset(DatasetBuilder::typed_data("Data.SamplingRate", vec![1], &[s.sample_rate]).unwrap())
+            .dataset(
+                DatasetBuilder::typed_data("Data.SamplingRate", vec![1], &[s.sample_rate]).unwrap(),
+            )
             .dataset(
                 DatasetBuilder::typed_data("SourcePosition", vec![m, 3], &flat)
                     .unwrap()
@@ -354,7 +416,10 @@ mod tests {
             b = b.attribute(AttributeBuilder::fixed_string("License", l));
         }
         let plan = b.into_plan().unwrap();
-        Hdf5Writer::new(Cursor::new(Vec::new()), WriteOptions::default()).finish(plan).unwrap().into_inner()
+        Hdf5Writer::new(Cursor::new(Vec::new()), WriteOptions::default())
+            .finish(plan)
+            .unwrap()
+            .into_inner()
     }
 
     #[test]
@@ -377,7 +442,10 @@ mod tests {
     #[test]
     fn sofa_azimuth_is_converted_to_the_canonical_frame() {
         // SOFA azimuth 90 is to the listener's LEFT; canonical azimuth is clockwise, so -90.
-        let s = Spec { positions: vec![[90.0, 0.0, 1.0]], ..Spec::default() };
+        let s = Spec {
+            positions: vec![[90.0, 0.0, 1.0]],
+            ..Spec::default()
+        };
         let info = inspect_bytes(&build(&s)).unwrap();
         assert!((info.positions[0].azimuth_deg + 90.0).abs() < 1e-9);
     }
@@ -399,7 +467,11 @@ mod tests {
 
     #[test]
     fn sparse_coverage_and_missing_licence_warn() {
-        let s = Spec { positions: vec![[0.0, 0.0, 1.0], [180.0, 0.0, 1.0]], license: None, ..Spec::default() };
+        let s = Spec {
+            positions: vec![[0.0, 0.0, 1.0], [180.0, 0.0, 1.0]],
+            license: None,
+            ..Spec::default()
+        };
         let info = inspect_bytes(&build(&s)).unwrap();
         assert!(info.max_gap_deg > 60.0);
         let all = info.warnings.join(" | ");
@@ -418,32 +490,85 @@ mod tests {
 
     #[test]
     fn other_conventions_are_unsupported_with_a_reason() {
-        let e = inspect_bytes(&build(&Spec { convention: "GeneralTF", data_type: "TF", ..Spec::default() })).unwrap_err();
+        let e = inspect_bytes(&build(&Spec {
+            convention: "GeneralTF",
+            data_type: "TF",
+            ..Spec::default()
+        }))
+        .unwrap_err();
         match e {
-            SofaError::Unsupported(m) => assert!(m.contains("GeneralTF") && m.contains("SimpleFreeFieldHRIR"), "{m}"),
+            SofaError::Unsupported(m) => assert!(
+                m.contains("GeneralTF") && m.contains("SimpleFreeFieldHRIR"),
+                "{m}"
+            ),
             other => panic!("{other:?}"),
         }
     }
 
     #[test]
     fn malformed_files_are_rejected_with_diagnostics() {
-        let e = inspect_bytes(&build(&Spec { receivers: 4, ..Spec::default() })).unwrap_err();
-        assert!(matches!(&e, SofaError::Invalid(m) if m.contains("2")), "{e}");
-        let e = inspect_bytes(&build(&Spec { sample_rate: 5.0, ..Spec::default() })).unwrap_err();
-        assert!(matches!(&e, SofaError::Invalid(m) if m.contains("Data.SamplingRate")), "{e}");
-        let e = inspect_bytes(&build(&Spec { ir_fill: 0.0, ..Spec::default() })).unwrap_err();
-        assert!(matches!(&e, SofaError::Invalid(m) if m.contains("zeros")), "{e}");
-        let e = inspect_bytes(&build(&Spec { ptype: "polar", ..Spec::default() })).unwrap_err();
-        assert!(matches!(&e, SofaError::Invalid(m) if m.contains("polar")), "{e}");
-        let e = inspect_bytes(&build(&Spec { ir_fill: f64::NAN, ..Spec::default() })).unwrap_err();
-        assert!(matches!(&e, SofaError::Invalid(m) if m.contains("NaN")), "{e}");
-        let e = inspect_bytes(&build(&Spec { data_type: "TF", ..Spec::default() })).unwrap_err();
-        assert!(matches!(&e, SofaError::Invalid(m) if m.contains("FIR")), "{e}");
+        let e = inspect_bytes(&build(&Spec {
+            receivers: 4,
+            ..Spec::default()
+        }))
+        .unwrap_err();
+        assert!(
+            matches!(&e, SofaError::Invalid(m) if m.contains("2")),
+            "{e}"
+        );
+        let e = inspect_bytes(&build(&Spec {
+            sample_rate: 5.0,
+            ..Spec::default()
+        }))
+        .unwrap_err();
+        assert!(
+            matches!(&e, SofaError::Invalid(m) if m.contains("Data.SamplingRate")),
+            "{e}"
+        );
+        let e = inspect_bytes(&build(&Spec {
+            ir_fill: 0.0,
+            ..Spec::default()
+        }))
+        .unwrap_err();
+        assert!(
+            matches!(&e, SofaError::Invalid(m) if m.contains("zeros")),
+            "{e}"
+        );
+        let e = inspect_bytes(&build(&Spec {
+            ptype: "polar",
+            ..Spec::default()
+        }))
+        .unwrap_err();
+        assert!(
+            matches!(&e, SofaError::Invalid(m) if m.contains("polar")),
+            "{e}"
+        );
+        let e = inspect_bytes(&build(&Spec {
+            ir_fill: f64::NAN,
+            ..Spec::default()
+        }))
+        .unwrap_err();
+        assert!(
+            matches!(&e, SofaError::Invalid(m) if m.contains("NaN")),
+            "{e}"
+        );
+        let e = inspect_bytes(&build(&Spec {
+            data_type: "TF",
+            ..Spec::default()
+        }))
+        .unwrap_err();
+        assert!(
+            matches!(&e, SofaError::Invalid(m) if m.contains("FIR")),
+            "{e}"
+        );
     }
 
     #[test]
     fn garbage_and_empty_input_do_not_panic() {
-        assert!(matches!(inspect_bytes(b"not hdf5 at all"), Err(SofaError::NotReadable(_))));
+        assert!(matches!(
+            inspect_bytes(b"not hdf5 at all"),
+            Err(SofaError::NotReadable(_))
+        ));
         assert!(matches!(inspect_bytes(&[]), Err(SofaError::NotReadable(_))));
         let mut truncated = build(&Spec::default());
         truncated.truncate(truncated.len() / 2);
@@ -452,6 +577,9 @@ mod tests {
 
     #[test]
     fn missing_file_is_reported() {
-        assert!(matches!(inspect_file("Z:/definitely/not/here.sofa"), Err(SofaError::NotReadable(_))));
+        assert!(matches!(
+            inspect_file("Z:/definitely/not/here.sofa"),
+            Err(SofaError::NotReadable(_))
+        ));
     }
 }

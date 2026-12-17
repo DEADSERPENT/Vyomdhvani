@@ -75,10 +75,24 @@ impl ChannelLayout {
             Self::Surround51 => &[FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight],
             Self::Surround51Side => &[FrontLeft, FrontRight, FrontCenter, Lfe, SideLeft, SideRight],
             Self::Surround71 => &[
-                FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight, SideLeft, SideRight,
+                FrontLeft,
+                FrontRight,
+                FrontCenter,
+                Lfe,
+                BackLeft,
+                BackRight,
+                SideLeft,
+                SideRight,
             ],
             Self::Surround71Wide => &[
-                FrontLeft, FrontRight, FrontCenter, Lfe, BackLeft, BackRight, FrontLeftOfCenter, FrontRightOfCenter,
+                FrontLeft,
+                FrontRight,
+                FrontCenter,
+                Lfe,
+                BackLeft,
+                BackRight,
+                FrontLeftOfCenter,
+                FrontRightOfCenter,
             ],
         }
     }
@@ -128,7 +142,11 @@ pub struct AudioSpec {
 
 impl AudioSpec {
     pub fn new(sample_rate: u32, layout: ChannelLayout) -> Self {
-        Self { sample_rate, channels: layout.channel_count(), layout: Some(layout) }
+        Self {
+            sample_rate,
+            channels: layout.channel_count(),
+            layout: Some(layout),
+        }
     }
 }
 
@@ -141,11 +159,17 @@ pub struct AudioBuffer {
 
 impl AudioBuffer {
     pub fn new(spec: AudioSpec) -> Self {
-        Self { spec, samples: Vec::new() }
+        Self {
+            spec,
+            samples: Vec::new(),
+        }
     }
 
     pub fn frames(&self) -> usize {
-        if self.spec.channels == 0 { 0 } else { self.samples.len() / self.spec.channels }
+        self.samples
+            .len()
+            .checked_div(self.spec.channels)
+            .unwrap_or(0)
     }
 
     pub fn duration_secs(&self) -> f64 {

@@ -16,8 +16,14 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 type CmdResult<T> = Result<T, String>;
 
-fn with_engine<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Engine) -> CmdResult<T>) -> CmdResult<T> {
-    let mut e = state.engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
+fn with_engine<T>(
+    state: &State<'_, AppState>,
+    f: impl FnOnce(&mut Engine) -> CmdResult<T>,
+) -> CmdResult<T> {
+    let mut e = state
+        .engine
+        .lock()
+        .map_err(|_| "engine lock poisoned".to_string())?;
     f(&mut e)
 }
 
@@ -27,7 +33,15 @@ fn with_engine<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Engine) -> Cm
 pub async fn list_devices() -> CmdResult<Vec<DeviceDto>> {
     tauri::async_runtime::spawn_blocking(|| {
         audio_output_wasapi::list_devices()
-            .map(|v| v.into_iter().map(|d| DeviceDto { id: d.id, name: d.name, is_default: d.is_default }).collect())
+            .map(|v| {
+                v.into_iter()
+                    .map(|d| DeviceDto {
+                        id: d.id,
+                        name: d.name,
+                        is_default: d.is_default,
+                    })
+                    .collect()
+            })
             .map_err(|e| e.to_string())
     })
     .await
@@ -37,7 +51,9 @@ pub async fn list_devices() -> CmdResult<Vec<DeviceDto>> {
 #[tauri::command]
 pub async fn probe_device(selector: Option<String>) -> CmdResult<ProbeDto> {
     tauri::async_runtime::spawn_blocking(move || {
-        audio_output_wasapi::probe_device(selector.as_deref()).map(ProbeDto::from).map_err(|e| e.to_string())
+        audio_output_wasapi::probe_device(selector.as_deref())
+            .map(ProbeDto::from)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -57,7 +73,13 @@ pub async fn hw_measure(
     file: Option<String>,
 ) -> CmdResult<audio_hwtest::Report> {
     let (playing, loaded) = with_engine(&state, |e| {
-        Ok((matches!(e.status().map(|s| s.state), Some(audio_engine::PlayState::Playing)), e.track().map(|t| t.path.clone())))
+        Ok((
+            matches!(
+                e.status().map(|s| s.state),
+                Some(audio_engine::PlayState::Playing)
+            ),
+            e.track().map(|t| t.path.clone()),
+        ))
     })?;
     if playing {
         return Err("Pause playback first: the measurement listens to the device mix, and the music would be captured too.".into());
@@ -67,16 +89,27 @@ pub async fn hw_measure(
     }
     let device = device.or_else(|| state.current_output.lock().ok().and_then(|c| c.clone()));
     let is_exclusive = exclusive || kind == "exclusive";
-    let opts = audio_hwtest::Opts { device: device.clone(), input, exclusive };
+    let opts = audio_hwtest::Opts {
+        device: device.clone(),
+        input,
+        exclusive,
+    };
     let result = tauri::async_runtime::spawn_blocking(move || match kind.as_str() {
         "latency" => audio_hwtest::latency(&opts, 6),
         "polarity" => audio_hwtest::polarity(&opts),
         "sweep" => audio_hwtest::sweep(&opts, channel.unwrap_or(0), 3.0),
         "program" => {
-            let p = file.map(std::path::PathBuf::from).or(loaded).ok_or_else(|| "Load a track first: the program test plays your own audio.".to_string())?;
+            let p = file
+                .map(std::path::PathBuf::from)
+                .or(loaded)
+                .ok_or_else(|| {
+                    "Load a track first: the program test plays your own audio.".to_string()
+                })?;
             audio_hwtest::program(&opts, &p, 6.0)
         }
-        "exclusive" => audio_hwtest::exclusive(device, audio_types::ChannelLayout::Stereo, 48000, false),
+        "exclusive" => {
+            audio_hwtest::exclusive(device, audio_types::ChannelLayout::Stereo, 48000, false)
+        }
         other => Err(format!("unknown measurement '{other}'")),
     })
     .await
@@ -92,24 +125,40 @@ pub async fn hw_measure(
 }
 
 #[tauri::command]
-pub async fn hw_resume_start(state: State<'_, AppState>, device: Option<String>) -> CmdResult<audio_hwtest::ResumeStatus> {
+pub async fn hw_resume_start(
+    state: State<'_, AppState>,
+    device: Option<String>,
+) -> CmdResult<audio_hwtest::ResumeStatus> {
     let device = device.or_else(|| state.current_output.lock().ok().and_then(|c| c.clone()));
-    let watch = tauri::async_runtime::spawn_blocking(move || audio_hwtest::ResumeWatch::start(device, 48000)).await.map_err(|e| e.to_string())??;
+    let watch = tauri::async_runtime::spawn_blocking(move || {
+        audio_hwtest::ResumeWatch::start(device, 48000)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let status = watch.status();
-    let mut slot = state.resume_watch.lock().map_err(|_| "watch lock poisoned".to_string())?;
+    let mut slot = state
+        .resume_watch
+        .lock()
+        .map_err(|_| "watch lock poisoned".to_string())?;
     *slot = Some(watch);
     Ok(status)
 }
 
 #[tauri::command]
 pub async fn hw_resume_status(state: State<'_, AppState>) -> CmdResult<audio_hwtest::ResumeStatus> {
-    let slot = state.resume_watch.lock().map_err(|_| "watch lock poisoned".to_string())?;
+    let slot = state
+        .resume_watch
+        .lock()
+        .map_err(|_| "watch lock poisoned".to_string())?;
     Ok(slot.as_ref().map(|w| w.status()).unwrap_or_default())
 }
 
 #[tauri::command]
 pub async fn hw_resume_stop(state: State<'_, AppState>) -> CmdResult<audio_hwtest::ResumeStatus> {
-    let mut slot = state.resume_watch.lock().map_err(|_| "watch lock poisoned".to_string())?;
+    let mut slot = state
+        .resume_watch
+        .lock()
+        .map_err(|_| "watch lock poisoned".to_string())?;
     Ok(slot.take().map(|mut w| w.stop()).unwrap_or_default())
 }
 
@@ -121,7 +170,11 @@ pub async fn set_low_latency(state: State<'_, AppState>, enabled: bool) -> CmdRe
 
 /// Switch the output endpoint (`None` = system default). The loaded track resumes in place.
 #[tauri::command]
-pub async fn set_device(app: AppHandle, state: State<'_, AppState>, selector: Option<String>) -> CmdResult<()> {
+pub async fn set_device(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    selector: Option<String>,
+) -> CmdResult<()> {
     with_engine(&state, |e| e.set_sink(SinkKind::Device(selector.clone())))?;
     // Choosing a device pins it; choosing "follow Windows" (None) unpins.
     if let Ok(mut p) = state.policy.lock() {
@@ -153,16 +206,29 @@ pub fn set_auto_switch(state: State<'_, AppState>, enabled: bool) {
 /// endpoint, move the engine, re-bind the system-volume control to it, and tell the UI.
 pub fn apply_action(h: &AppHandle, action: Action) {
     let devices = audio_output_wasapi::list_devices().unwrap_or_default();
-    let default_name = devices.iter().find(|d| d.is_default).map(|d| d.name.clone());
+    let default_name = devices
+        .iter()
+        .find(|d| d.is_default)
+        .map(|d| d.name.clone());
     let (selector, reason, name): (Option<String>, &'static str, String) = match action {
         Action::UseDevice(id) => {
             // Added/State events also fire for microphones and other non-render endpoints.
-            let Some(d) = devices.iter().find(|d| d.id == id) else { return };
-            if d.is_default { (None, "connected", d.name.clone()) } else { (Some(id), "connected", d.name.clone()) }
+            let Some(d) = devices.iter().find(|d| d.id == id) else {
+                return;
+            };
+            if d.is_default {
+                (None, "connected", d.name.clone())
+            } else {
+                (Some(id), "connected", d.name.clone())
+            }
         }
         Action::UseDefault(r) => (
             None,
-            if r == Reason::Disconnected { "disconnected" } else { "default" },
+            if r == Reason::Disconnected {
+                "disconnected"
+            } else {
+                "default"
+            },
             default_name.unwrap_or_else(|| "the Windows default output".into()),
         ),
         Action::Ignore => return,
@@ -187,7 +253,14 @@ pub fn apply_action(h: &AppHandle, action: Action) {
             }
             reopen_volume(h, selector.clone());
             crate::logging::log(&format!("output switched ({reason}): {name}"));
-            let _ = h.emit("output-switched", OutputSwitchedDto { reason, device_id: selector, name });
+            let _ = h.emit(
+                "output-switched",
+                OutputSwitchedDto {
+                    reason,
+                    device_id: selector,
+                    name,
+                },
+            );
         }
         Err(e) => {
             crate::logging::log(&format!("could not switch output ({reason}): {e}"));
@@ -197,7 +270,10 @@ pub fn apply_action(h: &AppHandle, action: Action) {
 }
 
 fn presets_dir(app: &AppHandle) -> CmdResult<PathBuf> {
-    app.path().app_data_dir().map(|d| d.join("presets")).map_err(|e| e.to_string())
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("presets"))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -206,7 +282,13 @@ pub fn list_presets(app: AppHandle) -> CmdResult<Vec<crate::presets::PresetSumma
 }
 
 #[tauri::command]
-pub fn save_preset(app: AppHandle, name: String, mode: ModeDto, params: ParamsDto, overwrite: bool) -> CmdResult<()> {
+pub fn save_preset(
+    app: AppHandle,
+    name: String,
+    mode: ModeDto,
+    params: ParamsDto,
+    overwrite: bool,
+) -> CmdResult<()> {
     crate::presets::save(&presets_dir(&app)?, &name, mode, params, overwrite)
 }
 
@@ -263,7 +345,9 @@ pub async fn hrtf_inspect(path: String) -> CmdResult<SofaDto> {
 #[tauri::command]
 pub fn hrtf_current(state: State<'_, AppState>) -> Option<SofaDto> {
     let path = state.sofa_path.lock().ok().and_then(|p| p.clone());
-    audio_engine::current_hrtf().sofa.map(|i| SofaDto::new(&i, path))
+    audio_engine::current_hrtf()
+        .sofa
+        .map(|i| SofaDto::new(&i, path))
 }
 
 fn hrtf_pref_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -272,16 +356,34 @@ fn hrtf_pref_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 
 /// Measured HRTF sets bundled with the app: (id, file, name, description, licence).
 const HRTF_LIBRARY: &[(&str, &str, &str, &str, &str)] = &[
-    ("mit-kemar", "hrtf/mit_kemar_normal_pinna.sofa", "MIT KEMAR (normal pinna)", "Dummy-head measurement, 710 directions, 44.1 kHz", "MIT Media Lab; no usage restrictions"),
-    ("cipic-003", "hrtf/subject_003.sofa", "CIPIC subject 003", "Human subject, 1250 directions, 44.1 kHz", "CIPIC, UC Regents; copyright notice kept"),
+    (
+        "mit-kemar",
+        "hrtf/mit_kemar_normal_pinna.sofa",
+        "MIT KEMAR (normal pinna)",
+        "Dummy-head measurement, 710 directions, 44.1 kHz",
+        "MIT Media Lab; no usage restrictions",
+    ),
+    (
+        "cipic-003",
+        "hrtf/subject_003.sofa",
+        "CIPIC subject 003",
+        "Human subject, 1250 directions, 44.1 kHz",
+        "CIPIC, UC Regents; copyright notice kept",
+    ),
 ];
 
 /// Stored in place of a file path when the chosen HRTF is a bundled one, so it survives reinstalls.
 const BUILTIN_PREFIX: &str = "builtin:";
 
 fn library_file(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
-    let (_, rel, ..) = HRTF_LIBRARY.iter().find(|e| e.0 == id).ok_or_else(|| "unknown HRTF set".to_string())?;
-    let p = app.path().resolve(rel, tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())?;
+    let (_, rel, ..) = HRTF_LIBRARY
+        .iter()
+        .find(|e| e.0 == id)
+        .ok_or_else(|| "unknown HRTF set".to_string())?;
+    let p = app
+        .path()
+        .resolve(rel, tauri::path::BaseDirectory::Resource)
+        .map_err(|e| e.to_string())?;
     if p.is_file() {
         Ok(p)
     } else {
@@ -295,13 +397,22 @@ pub fn hrtf_library(app: tauri::AppHandle) -> Vec<HrtfLibraryDto> {
     HRTF_LIBRARY
         .iter()
         .filter(|e| library_file(&app, e.0).is_ok())
-        .map(|e| HrtfLibraryDto { id: e.0.into(), name: e.2.into(), description: e.3.into(), licence: e.4.into() })
+        .map(|e| HrtfLibraryDto {
+            id: e.0.into(),
+            name: e.2.into(),
+            description: e.3.into(),
+            licence: e.4.into(),
+        })
         .collect()
 }
 
 /// Use a bundled measured HRTF. Same checks as a loaded file; the choice is remembered by name.
 #[tauri::command]
-pub async fn hrtf_select_builtin(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> CmdResult<SofaDto> {
+pub async fn hrtf_select_builtin(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<SofaDto> {
     let path = library_file(&app, &id)?;
     let mut dto = hrtf_select_sofa(app.clone(), state.clone(), path.display().to_string()).await?;
     let marker = format!("{BUILTIN_PREFIX}{id}");
@@ -317,7 +428,11 @@ pub async fn hrtf_select_builtin(app: tauri::AppHandle, state: State<'_, AppStat
 
 /// Use a SOFA file as the HRTF for all HRTF modes, live and in export. The choice is remembered.
 #[tauri::command]
-pub async fn hrtf_select_sofa(app: tauri::AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<SofaDto> {
+pub async fn hrtf_select_sofa(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<SofaDto> {
     let p = path.clone();
     let info = tauri::async_runtime::spawn_blocking(move || {
         let bytes = std::fs::read(&p).map_err(|e| format!("cannot read file: {e}"))?;
@@ -356,13 +471,17 @@ pub async fn hrtf_use_default(app: tauri::AppHandle, state: State<'_, AppState>)
 /// validates is reported in the log and the default HRTF stays in use.
 pub fn restore_hrtf(app: &tauri::AppHandle) {
     let Some(f) = hrtf_pref_file(app) else { return };
-    let Ok(path) = std::fs::read_to_string(&f) else { return };
+    let Ok(path) = std::fs::read_to_string(&f) else {
+        return;
+    };
     let path = path.trim().to_string();
     let real = match path.strip_prefix(BUILTIN_PREFIX) {
         Some(id) => library_file(app, id).map(|p| p.display().to_string()),
         None => Ok(path.clone()),
     };
-    let result = real.and_then(|p| std::fs::read(&p).map_err(|e| e.to_string())).and_then(audio_engine::select_sofa);
+    let result = real
+        .and_then(|p| std::fs::read(&p).map_err(|e| e.to_string()))
+        .and_then(audio_engine::select_sofa);
     match result {
         Ok(_) => {
             if let Ok(mut s) = app.state::<AppState>().sofa_path.lock() {
@@ -383,13 +502,15 @@ pub async fn layout_save(path: String, text: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         audio_spatial::layout_file::parse_layout(&text)?;
         let dest = PathBuf::from(&path);
-        let mut tmp_name = dest.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        let mut tmp_name = dest
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
         tmp_name.push(".part");
         let tmp = dest.with_file_name(tmp_name);
-        std::fs::write(&tmp, text.as_bytes()).map_err(|e| format!("cannot write the layout file: {e}"))?;
-        if dest.exists() {
-            std::fs::remove_file(&dest).map_err(|e| format!("cannot replace the existing file: {e}"))?;
-        }
+        std::fs::write(&tmp, text.as_bytes())
+            .map_err(|e| format!("cannot write the layout file: {e}"))?;
+        // rename replaces an existing file in one step, so a failure leaves the old file in place
         std::fs::rename(&tmp, &dest).map_err(|e| format!("cannot save the layout file: {e}"))
     })
     .await
@@ -401,11 +522,13 @@ pub async fn layout_save(path: String, text: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn layout_load(path: String) -> CmdResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let meta = std::fs::metadata(&path).map_err(|e| format!("cannot read the layout file: {e}"))?;
+        let meta =
+            std::fs::metadata(&path).map_err(|e| format!("cannot read the layout file: {e}"))?;
         if meta.len() as usize > audio_spatial::layout_file::MAX_BYTES {
             return Err("that file is too large to be a speaker layout".to_string());
         }
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read the layout file: {e}"))?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read the layout file: {e}"))?;
         audio_spatial::layout_file::parse_layout(&text)?;
         Ok(text)
     })
@@ -434,7 +557,15 @@ pub fn resampler_info(in_rate: u32, out_rate: u32) -> CmdResult<ResamplerDto> {
         return Err("sample rates must be between 8 kHz and 768 kHz".into());
     }
     let d = audio_resample::describe(in_rate, out_rate);
-    Ok(ResamplerDto { active: d.active, library: d.library.into(), kind: d.kind.into(), sinc_len: d.sinc_len, oversampling: d.oversampling, window: d.window.into(), length_rule: d.length_rule.into() })
+    Ok(ResamplerDto {
+        active: d.active,
+        library: d.library.into(),
+        kind: d.kind.into(),
+        sinc_len: d.sinc_len,
+        oversampling: d.oversampling,
+        window: d.window.into(),
+        length_rule: d.length_rule.into(),
+    })
 }
 
 // ---------------------------------------------------------------- scope
@@ -447,9 +578,15 @@ const SCOPE_SAMPLES: usize = 1024;
 pub async fn scope(state: State<'_, AppState>) -> CmdResult<Option<ScopeDto>> {
     with_engine(&state, |e| {
         Ok(e.scope().map(|(l, r)| {
-            let (l, r) = (l[l.len() - SCOPE_SAMPLES..].to_vec(), r[r.len() - SCOPE_SAMPLES..].to_vec());
+            let (l, r) = (
+                l[l.len() - SCOPE_SAMPLES..].to_vec(),
+                r[r.len() - SCOPE_SAMPLES..].to_vec(),
+            );
             let n = SCOPE_SAMPLES as f64;
-            let (ml, mr) = (l.iter().map(|v| *v as f64).sum::<f64>() / n, r.iter().map(|v| *v as f64).sum::<f64>() / n);
+            let (ml, mr) = (
+                l.iter().map(|v| *v as f64).sum::<f64>() / n,
+                r.iter().map(|v| *v as f64).sum::<f64>() / n,
+            );
             let (mut sl, mut sr, mut slr) = (0.0, 0.0, 0.0);
             for (a, b) in l.iter().zip(&r) {
                 let (a, b) = (*a as f64 - ml, *b as f64 - mr);
@@ -457,11 +594,24 @@ pub async fn scope(state: State<'_, AppState>) -> CmdResult<Option<ScopeDto>> {
                 sr += b * b;
                 slr += a * b;
             }
-            let correlation = if sl > 1e-12 && sr > 1e-12 { (slr / (sl * sr).sqrt()) as f32 } else { 0.0 };
+            let correlation = if sl > 1e-12 && sr > 1e-12 {
+                (slr / (sl * sr).sqrt()) as f32
+            } else {
+                0.0
+            };
             let rms = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / n).sqrt();
             let (rl, rr) = (rms(&l), rms(&r));
-            let balance_db = if rl > 1e-9 && rr > 1e-9 { (20.0 * (rl / rr).log10()) as f32 } else { 0.0 };
-            ScopeDto { left: l, right: r, correlation, balance_db }
+            let balance_db = if rl > 1e-9 && rr > 1e-9 {
+                (20.0 * (rl / rr).log10()) as f32
+            } else {
+                0.0
+            };
+            ScopeDto {
+                left: l,
+                right: r,
+                correlation,
+                balance_db,
+            }
         }))
     })
 }
@@ -471,13 +621,19 @@ pub async fn scope(state: State<'_, AppState>) -> CmdResult<Option<ScopeDto>> {
 /// Audio files in a folder, with their properties (nothing is decoded). Bounded and link-safe; see `library.rs`.
 #[tauri::command]
 pub async fn library_scan(folder: String) -> CmdResult<crate::library::LibraryScan> {
-    tauri::async_runtime::spawn_blocking(move || crate::library::scan(Path::new(&folder))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || crate::library::scan(Path::new(&folder)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Properties of specific files.
 #[tauri::command]
 pub async fn library_inspect(paths: Vec<String>) -> CmdResult<Vec<crate::library::LibraryItem>> {
-    tauri::async_runtime::spawn_blocking(move || crate::library::inspect_many(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::library::inspect_many(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------- graph and real-time health
@@ -487,7 +643,13 @@ pub async fn library_inspect(paths: Vec<String>) -> CmdResult<Vec<crate::library
 pub async fn graph_status(state: State<'_, AppState>) -> CmdResult<Option<GraphStatusDto>> {
     with_engine(&state, |e| {
         Ok(e.graph_status().map(|g| {
-            let db = |p: f32| if p <= 0.0 { -120.0 } else { (20.0 * p.log10()).max(-120.0) };
+            let db = |p: f32| {
+                if p <= 0.0 {
+                    -120.0
+                } else {
+                    (20.0 * p.log10()).max(-120.0)
+                }
+            };
             GraphStatusDto {
                 latency_ms: g.latency_frames as f64 * 1000.0 / g.sample_rate.max(1) as f64,
                 latency_frames: g.latency_frames,
@@ -495,7 +657,13 @@ pub async fn graph_status(state: State<'_, AppState>) -> CmdResult<Option<GraphS
                 stages: g
                     .stages
                     .iter()
-                    .map(|s| GraphStageDto { name: s.info.name, in_channels: s.info.in_channels, out_channels: s.info.out_channels, latency_frames: s.info.latency_frames, peak_db: db(s.peak) })
+                    .map(|s| GraphStageDto {
+                        name: s.info.name,
+                        in_channels: s.info.in_channels,
+                        out_channels: s.info.out_channels,
+                        latency_frames: s.info.latency_frames,
+                        peak_db: db(s.peak),
+                    })
                     .collect(),
             }
         }))
@@ -547,18 +715,31 @@ pub fn third_party_notice(app: AppHandle, name: String) -> CmdResult<String> {
         "product" => "NOTICE.md",
         _ => return Err("unknown notice".into()),
     };
-    let path = app.path().resolve(file, tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())?;
-    std::fs::read_to_string(&path).map_err(|_| format!("The notice {file} was not found next to the application."))
+    let path = app
+        .path()
+        .resolve(file, tauri::path::BaseDirectory::Resource)
+        .map_err(|e| e.to_string())?;
+    std::fs::read_to_string(&path)
+        .map_err(|_| format!("The notice {file} was not found next to the application."))
 }
 
 // ---------------------------------------------------------------- diagnostics
 
 /// A redacted report for bug reports. Nothing leaves the machine; the UI copies it only on request.
 #[tauri::command]
-pub async fn diagnostics_report(state: State<'_, AppState>) -> CmdResult<crate::diagnostics::DiagnosticsReport> {
+pub async fn diagnostics_report(
+    state: State<'_, AppState>,
+) -> CmdResult<crate::diagnostics::DiagnosticsReport> {
     let (engine, engine_stats) = with_engine(&state, |e| {
         // the diagnostics worker's own summary: numbers only (block timing, underruns, deadline misses, swaps, drops)
-        let stats: Vec<String> = e.telemetry().report().to_text().lines().take(10).map(str::to_string).collect();
+        let stats: Vec<String> = e
+            .telemetry()
+            .report()
+            .to_text()
+            .lines()
+            .take(10)
+            .map(str::to_string)
+            .collect();
         Ok((
             e.status().map(|s| crate::diagnostics::EngineSnapshot {
                 state: format!("{:?}", s.state).to_lowercase(),
@@ -571,17 +752,26 @@ pub async fn diagnostics_report(state: State<'_, AppState>) -> CmdResult<crate::
             stats,
         ))
     })?;
-    let devices = tauri::async_runtime::spawn_blocking(|| audio_output_wasapi::list_devices().map(|v| v.into_iter().map(|d| d.name).collect::<Vec<_>>()).unwrap_or_default())
-        .await
-        .map_err(|e| e.to_string())?;
+    let devices = tauri::async_runtime::spawn_blocking(|| {
+        audio_output_wasapi::list_devices()
+            .map(|v| v.into_iter().map(|d| d.name).collect::<Vec<_>>())
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     let report = crate::diagnostics::DiagnosticsReport {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         os: crate::diagnostics::windows_version(),
         arch: std::env::consts::ARCH.to_string(),
-        cpu_threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+        cpu_threads: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
         devices,
         engine,
-        log_lines: crate::logging::tail(crate::diagnostics::MAX_LOG_LINES).into_iter().chain(engine_stats).collect(),
+        log_lines: crate::logging::tail(crate::diagnostics::MAX_LOG_LINES)
+            .into_iter()
+            .chain(engine_stats)
+            .collect(),
     };
     Ok(report.redacted())
 }
@@ -590,7 +780,11 @@ pub async fn diagnostics_report(state: State<'_, AppState>) -> CmdResult<crate::
 #[tauri::command]
 pub fn open_log_folder() -> CmdResult<()> {
     let dir = crate::logging::dir().ok_or("the log folder is not available")?;
-    std::process::Command::new("explorer").arg(dir).spawn().map(|_| ()).map_err(|e| format!("cannot open the folder: {e}"))
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("cannot open the folder: {e}"))
 }
 
 // ---------------------------------------------------------------- EQ auto-gain
@@ -598,7 +792,8 @@ pub fn open_log_folder() -> CmdResult<()> {
 /// The gain auto-gain applies for these bands, in dB: minus the pink-noise loudness (K-weighted) the EQ adds.
 #[tauri::command]
 pub async fn eq_auto_gain(bands: Vec<BandDto>) -> CmdResult<f64> {
-    let bands: Result<Vec<audio_dsp::EqBand>, String> = bands.iter().map(BandDto::to_band).collect();
+    let bands: Result<Vec<audio_dsp::EqBand>, String> =
+        bands.iter().map(BandDto::to_band).collect();
     Ok(-audio_dsp::eq_loudness_change_db(&bands?, 48000.0))
 }
 
@@ -619,7 +814,14 @@ pub struct SpectrumDto {
 #[tauri::command]
 pub async fn spectrum(state: State<'_, AppState>) -> CmdResult<Option<SpectrumDto>> {
     with_engine(&state, |e| {
-        Ok(e.spectra().filter(|(_, _, rate)| *rate > 0).map(|(pre, post, rate)| SpectrumDto { sample_rate: rate, freqs: audio_dsp::spectrum::band_centres(rate), pre, post }))
+        Ok(e.spectra()
+            .filter(|(_, _, rate)| *rate > 0)
+            .map(|(pre, post, rate)| SpectrumDto {
+                sample_rate: rate,
+                freqs: audio_dsp::spectrum::band_centres(rate),
+                pre,
+                post,
+            }))
     })
 }
 
@@ -628,7 +830,12 @@ pub async fn spectrum(state: State<'_, AppState>) -> CmdResult<Option<SpectrumDt
 /// Measure what gain makes the raw (unprocessed) version of the loaded programme as loud as the
 /// processed one, so an A/B comparison is not decided by loudness. See `ab.rs`.
 #[tauri::command]
-pub async fn ab_match(state: State<'_, AppState>, input: String, mode: ModeDto, params: ParamsDto) -> CmdResult<crate::ab::AbMatch> {
+pub async fn ab_match(
+    state: State<'_, AppState>,
+    input: String,
+    mode: ModeDto,
+    params: ParamsDto,
+) -> CmdResult<crate::ab::AbMatch> {
     let gp = params.to_params()?;
     let surround = mode.surround_layout().unwrap_or(ChannelLayout::Surround51);
     mode.validate()?;
@@ -656,7 +863,11 @@ pub struct SessionLoadDto {
 /// Save a session file. The text is validated first and written atomically.
 #[tauri::command]
 pub async fn session_save(path: String, text: String) -> CmdResult<()> {
-    tauri::async_runtime::spawn_blocking(move || crate::session::save(Path::new(&path), &text).map(|_| ())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::session::save(Path::new(&path), &text).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Open a session file: size-capped, parsed and range-checked before the UI sees any of it.
@@ -695,26 +906,41 @@ pub(crate) fn render_for_stems(
             let layout = output_layout(&mode, &src, surround)?;
             let mut cfg = GraphConfig::new(mode);
             cfg.params = params;
-            let out = audio_export::render_offline_ctl(&src, cfg, layout, cancel, &mut |_| {}).map_err(|e| e.to_string())?;
+            let out = audio_export::render_offline_ctl(&src, cfg, layout, cancel, &mut |_| {})
+                .map_err(|e| e.to_string())?;
             Ok((out, crate::stems::standard_channels(layout)))
         }
         Some(layout) => {
-            use audio_spatial::vbap::{limit_true_peak, render_layout, RenderOptions};
-            let ceiling = params.limiter_enabled.then_some(params.limiter_ceiling_db as f64);
+            use audio_spatial::vbap::{limit_true_peak_in_place, render_layout, RenderOptions};
+            let ceiling = params
+                .limiter_enabled
+                .then_some(params.limiter_ceiling_db as f64);
             let mut bed_params = params;
             bed_params.limiter_enabled = false;
-            let bed_layout = output_layout(&audio_engine::SpatialMode::Bypass, &src, ChannelLayout::Surround51)?;
+            let bed_layout = output_layout(
+                &audio_engine::SpatialMode::Bypass,
+                &src,
+                ChannelLayout::Surround51,
+            )?;
             let mut cfg = GraphConfig::new(audio_engine::SpatialMode::Bypass);
             cfg.params = bed_params;
-            let bed = audio_export::render_offline_ctl(&src, cfg, bed_layout, cancel, &mut |_| {}).map_err(|e| e.to_string())?;
+            let bed = audio_export::render_offline_ctl(&src, cfg, bed_layout, cancel, &mut |_| {})
+                .map_err(|e| e.to_string())?;
             if cancel.load(Ordering::Acquire) {
                 return Err("cancelled".to_string());
             }
-            let rendered = render_layout(&bed, &layout.speakers, &RenderOptions { bass_management, ..Default::default() })?;
-            let finished = match ceiling {
-                Some(c) => limit_true_peak(&rendered, c),
-                None => rendered,
-            };
+            let mut finished = render_layout(
+                &bed,
+                &layout.speakers,
+                &RenderOptions {
+                    bass_management,
+                    ..Default::default()
+                },
+            )?;
+            drop(bed); // the bed is not needed once it is panned; do not hold it through the limiter
+            if let Some(c) = ceiling {
+                limit_true_peak_in_place(&mut finished, c);
+            }
             let names = crate::stems::array_channels(&layout.speakers, finished.spec.channels);
             Ok((finished, names))
         }
@@ -744,7 +970,11 @@ pub async fn export_stems(
     let custom = match layout.as_deref() {
         Some(text) => {
             let l = audio_spatial::layout_file::parse_layout(text)?;
-            if !l.speakers.iter().any(|s| s.role == audio_spatial::vbap::Role::Main) {
+            if !l
+                .speakers
+                .iter()
+                .any(|s| s.role == audio_spatial::vbap::Role::Main)
+            {
                 return Err("the layout needs at least one main speaker".into());
             }
             Some(l)
@@ -753,7 +983,11 @@ pub async fn export_stems(
     };
     let gp = params.to_params()?;
     let surround = mode.surround_layout().unwrap_or(ChannelLayout::Surround51);
-    let mode_name = format!("{:?}", mode).split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string();
+    let mode_name = format!("{:?}", mode)
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or("")
+        .to_string();
     mode.validate()?;
     let mode = mode.to_mode();
     if state.export_running.swap(true, Ordering::AcqRel) {
@@ -764,16 +998,33 @@ pub async fn export_stems(
     let running = state.export_running.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let inp = PathBuf::from(&input);
-        let base = inp.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
-        let dir = PathBuf::from(&output_dir).join(format!("{}_stems", crate::stems::file_safe(&base, "export")));
+        let base = inp
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "export".into());
+        let dir = PathBuf::from(&output_dir).join(format!(
+            "{}_stems",
+            crate::stems::file_safe(&base, "export")
+        ));
         let ceiling = gp.limiter_enabled.then_some(gp.limiter_ceiling_db);
-        let (rendered, channels) = render_for_stems(&inp, mode, surround, gp, custom.as_ref(), layout_bass_management.unwrap_or(false), rate, &cancel)?;
+        let (rendered, channels) = render_for_stems(
+            &inp,
+            mode,
+            surround,
+            gp,
+            custom.as_ref(),
+            layout_bass_management.unwrap_or(false),
+            rate,
+            &cancel,
+        )?;
         let processing = serde_json::json!({
             "mode": if custom.is_some() { "custom speaker array".to_string() } else { mode_name },
             "arrayName": custom.as_ref().map(|l| l.name.clone()),
             "limiterCeilingDb": ceiling,
         });
-        crate::stems::write_stems(&dir, &base, &rendered, &channels, wav, overwrite, &input, processing)
+        crate::stems::write_stems(
+            &dir, &base, &rendered, &channels, wav, overwrite, &input, processing,
+        )
     })
     .await
     .map_err(|e| e.to_string());
@@ -785,16 +1036,20 @@ pub async fn export_stems(
 /// any other track. `paths` is one `stems.json` or the mono stem files in channel order.
 #[tauri::command]
 pub async fn import_stems(paths: Vec<String>) -> CmdResult<crate::stems::StemImport> {
-    tauri::async_runtime::spawn_blocking(move || crate::stems::import(&paths.iter().map(PathBuf::from).collect::<Vec<_>>()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::stems::import(&paths.iter().map(PathBuf::from).collect::<Vec<_>>())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------- transport
 
 #[tauri::command]
 pub async fn load_track(state: State<'_, AppState>, path: String) -> CmdResult<TrackDto> {
-    with_engine(&state, |e| e.load(Path::new(&path)).map(|t| TrackDto::from(&t)))
+    with_engine(&state, |e| {
+        e.load(Path::new(&path)).map(|t| TrackDto::from(&t))
+    })
 }
 
 #[tauri::command]
@@ -821,8 +1076,18 @@ pub async fn seek(state: State<'_, AppState>, secs: f64) -> CmdResult<()> {
 pub fn reopen_volume(app: &AppHandle, selector: Option<String>) {
     let handle = app.clone();
     let ctl = audio_output_wasapi::open_volume(selector.as_deref(), move |s| {
-        crate::logging::log(&format!("system volume event: {:.0}% muted={}", s.volume * 100.0, s.muted));
-        let _ = handle.emit("system-volume", VolumeDto { volume: s.volume, muted: s.muted });
+        crate::logging::log(&format!(
+            "system volume event: {:.0}% muted={}",
+            s.volume * 100.0,
+            s.muted
+        ));
+        let _ = handle.emit(
+            "system-volume",
+            VolumeDto {
+                volume: s.volume,
+                muted: s.muted,
+            },
+        );
     });
     let initial = ctl.as_ref().ok().and_then(|c| c.get().ok());
     if let Err(e) = &ctl {
@@ -832,7 +1097,13 @@ pub fn reopen_volume(app: &AppHandle, selector: Option<String>) {
         *slot = ctl.ok(); // dropping the previous controller unregisters its notifications
     }
     if let Some(s) = initial {
-        let _ = app.emit("system-volume", VolumeDto { volume: s.volume, muted: s.muted });
+        let _ = app.emit(
+            "system-volume",
+            VolumeDto {
+                volume: s.volume,
+                muted: s.muted,
+            },
+        );
     }
 }
 
@@ -840,19 +1111,34 @@ pub fn reopen_volume(app: &AppHandle, selector: Option<String>) {
 #[tauri::command]
 pub fn get_system_volume(state: State<'_, AppState>) -> Option<VolumeDto> {
     let slot = state.volume.lock().ok()?;
-    slot.as_ref()?.get().ok().map(|s| VolumeDto { volume: s.volume, muted: s.muted })
+    slot.as_ref()?.get().ok().map(|s| VolumeDto {
+        volume: s.volume,
+        muted: s.muted,
+    })
 }
 
 #[tauri::command]
 pub fn set_system_volume(state: State<'_, AppState>, volume: f32) -> CmdResult<()> {
-    let slot = state.volume.lock().map_err(|_| "volume lock poisoned".to_string())?;
-    slot.as_ref().ok_or("this output has no system volume control")?.set_volume(volume).map_err(|e| e.to_string())
+    let slot = state
+        .volume
+        .lock()
+        .map_err(|_| "volume lock poisoned".to_string())?;
+    slot.as_ref()
+        .ok_or("this output has no system volume control")?
+        .set_volume(volume)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn set_system_mute(state: State<'_, AppState>, muted: bool) -> CmdResult<()> {
-    let slot = state.volume.lock().map_err(|_| "volume lock poisoned".to_string())?;
-    slot.as_ref().ok_or("this output has no system volume control")?.set_mute(muted).map_err(|e| e.to_string())
+    let slot = state
+        .volume
+        .lock()
+        .map_err(|_| "volume lock poisoned".to_string())?;
+    slot.as_ref()
+        .ok_or("this output has no system volume control")?
+        .set_mute(muted)
+        .map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------- processing
@@ -895,9 +1181,15 @@ pub fn eq_response(bands: Vec<BandDto>, points: usize, sample_rate: u32) -> CmdR
         .map(|b| {
             let band = b.to_band()?;
             Ok(match band.kind {
-                audio_dsp::BandKind::Peaking => BiquadCoeffs::peaking(rate, band.freq, band.gain_db, band.q),
-                audio_dsp::BandKind::LowShelf => BiquadCoeffs::low_shelf(rate, band.freq, band.gain_db, band.q),
-                audio_dsp::BandKind::HighShelf => BiquadCoeffs::high_shelf(rate, band.freq, band.gain_db, band.q),
+                audio_dsp::BandKind::Peaking => {
+                    BiquadCoeffs::peaking(rate, band.freq, band.gain_db, band.q)
+                }
+                audio_dsp::BandKind::LowShelf => {
+                    BiquadCoeffs::low_shelf(rate, band.freq, band.gain_db, band.q)
+                }
+                audio_dsp::BandKind::HighShelf => {
+                    BiquadCoeffs::high_shelf(rate, band.freq, band.gain_db, band.q)
+                }
                 audio_dsp::BandKind::BandPass => BiquadCoeffs::bandpass(rate, band.freq, band.q),
             })
         })
@@ -924,7 +1216,12 @@ pub async fn waveform(path: String, bins: usize) -> CmdResult<Vec<f32>> {
         let bins = bins.clamp(16, 4096).min(frames.max(1));
         let mut out = Vec::with_capacity(bins * 2);
         for b in 0..bins {
-            let (from, to) = (b * frames / bins, ((b + 1) * frames / bins).max(b * frames / bins + 1).min(frames));
+            let (from, to) = (
+                b * frames / bins,
+                ((b + 1) * frames / bins)
+                    .max(b * frames / bins + 1)
+                    .min(frames),
+            );
             let (mut lo, mut hi) = (0.0f32, 0.0f32);
             for f in from..to {
                 let m = buf.samples[f * ch..f * ch + ch].iter().sum::<f32>() / ch as f32;
@@ -954,18 +1251,38 @@ fn analysis(buf: &AudioBuffer) -> AnalysisDto {
     let m = diag::measure(buf);
     let tp = diag::true_peak(buf);
     let l = audio_analysis::measure_loudness(buf);
-    let names: Vec<&str> = buf.spec.layout.map(|l| l.positions().iter().map(|p| p.short_name()).collect()).unwrap_or_default();
+    let names: Vec<&str> = buf
+        .spec
+        .layout
+        .map(|l| l.positions().iter().map(|p| p.short_name()).collect())
+        .unwrap_or_default();
     let checks = audio_analysis::measure_checks(buf);
     let series: Vec<f32> = {
         let s = &l.momentary_series;
         let step = (s.len() / 600).max(1);
-        s.iter().step_by(step).map(|v| if v.is_finite() { (*v as f32).max(-70.0) } else { -70.0 }).collect()
+        s.iter()
+            .step_by(step)
+            .map(|v| {
+                if v.is_finite() {
+                    (*v as f32).max(-70.0)
+                } else {
+                    -70.0
+                }
+            })
+            .collect()
     };
     AnalysisDto {
         checks: ChecksDto {
             crest_factor_db: checks.crest_factor_db,
             dc_offset: checks.dc_offset,
-            silence: checks.silence.iter().map(|s| SilenceDto { start_secs: s.start_secs, end_secs: s.end_secs }).collect(),
+            silence: checks
+                .silence
+                .iter()
+                .map(|s| SilenceDto {
+                    start_secs: s.start_secs,
+                    end_secs: s.end_secs,
+                })
+                .collect(),
             leading_silence_secs: checks.leading_silence_secs,
             trailing_silence_secs: checks.trailing_silence_secs,
             balance_db: checks.balance_db,
@@ -982,7 +1299,10 @@ fn analysis(buf: &AudioBuffer) -> AnalysisDto {
             .zip(&tp)
             .enumerate()
             .map(|(i, (c, t))| ChannelMetricsDto {
-                name: names.get(i).map(|s| s.to_string()).unwrap_or_else(|| format!("ch{}", i + 1)),
+                name: names
+                    .get(i)
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("ch{}", i + 1)),
                 rms_db: diag::dbfs(c.rms).max(-120.0),
                 peak_db: diag::dbfs(c.peak).max(-120.0),
                 true_peak_db: diag::dbfs(*t).max(-120.0),
@@ -1032,7 +1352,13 @@ fn mode_suffix(m: &audio_engine::SpatialMode, surround: ChannelLayout) -> &'stat
     match m {
         M::Bypass => "_proc",
         M::Orbit(_) => "_orbit",
-        M::Upmix(_) => if surround == ChannelLayout::Surround71 { "_7.1" } else { "_5.1" },
+        M::Upmix(_) => {
+            if surround == ChannelLayout::Surround71 {
+                "_7.1"
+            } else {
+                "_5.1"
+            }
+        }
         M::BinauralOrbit(_) => "_hrtf-orbit",
         M::VirtualSurround(_) => "_virtual-5.1",
         M::VirtualSurround71(_) => "_virtual-7.1",
@@ -1044,13 +1370,25 @@ fn mode_suffix(m: &audio_engine::SpatialMode, surround: ChannelLayout) -> &'stat
     }
 }
 
-fn output_layout(mode: &audio_engine::SpatialMode, src: &AudioBuffer, surround: ChannelLayout) -> Result<ChannelLayout, String> {
+fn output_layout(
+    mode: &audio_engine::SpatialMode,
+    src: &AudioBuffer,
+    surround: ChannelLayout,
+) -> Result<ChannelLayout, String> {
     use audio_engine::SpatialMode as M;
     Ok(match mode {
         M::Bypass => {
-            if src.spec.channels > 2 { src.spec.layout.ok_or("source has no known channel layout")? } else { ChannelLayout::Stereo }
+            if src.spec.channels > 2 {
+                src.spec
+                    .layout
+                    .ok_or("source has no known channel layout")?
+            } else {
+                ChannelLayout::Stereo
+            }
         }
-        M::Orbit(_) | M::BinauralOrbit(_) | M::VirtualSurround(_) | M::VirtualSurround71(_) => ChannelLayout::Stereo,
+        M::Orbit(_) | M::BinauralOrbit(_) | M::VirtualSurround(_) | M::VirtualSurround71(_) => {
+            ChannelLayout::Stereo
+        }
         M::Upmix(_) => surround,
         M::Objects(p) => p.target,
     })
@@ -1082,17 +1420,35 @@ fn export_one(
     let layout = output_layout(&mode, &src, surround)?;
     let mut cfg = GraphConfig::new(mode);
     cfg.params = params;
-    let out = audio_export::render_offline_ctl(&src, cfg, layout, cancel, &mut |p| progress(0.10 + p * 0.80)).map_err(|e| e.to_string())?;
+    let out = audio_export::render_offline_ctl(&src, cfg, layout, cancel, &mut |p| {
+        progress(0.10 + p * 0.80)
+    })
+    .map_err(|e| e.to_string())?;
     let tp = diag::true_peak(&out).into_iter().fold(0.0f64, f64::max);
     let loud = audio_analysis::measure_loudness(&out);
     let (channels, sample_rate, bits, is_float, mask, frames) = match format {
         OutFormat::Wav(f) => {
             let i = write_wav(output, &out, f, overwrite).map_err(|e| e.to_string())?;
-            (i.channels, i.sample_rate, i.bits, i.is_float, i.channel_mask, i.frames)
+            (
+                i.channels,
+                i.sample_rate,
+                i.bits,
+                i.is_float,
+                i.channel_mask,
+                i.frames,
+            )
         }
         OutFormat::Flac(b) => {
-            let i = audio_export::write_flac(output, &out, b, overwrite).map_err(|e| e.to_string())?;
-            (i.channels, i.sample_rate, i.bits, false, layout.win_channel_mask(), i.frames)
+            let i =
+                audio_export::write_flac(output, &out, b, overwrite).map_err(|e| e.to_string())?;
+            (
+                i.channels,
+                i.sample_rate,
+                i.bits,
+                false,
+                layout.win_channel_mask(),
+                i.frames,
+            )
         }
     };
     progress(1.0);
@@ -1133,7 +1489,7 @@ fn export_custom(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<ExportResultDto, String> {
-    use audio_spatial::vbap::{limit_true_peak, render_layout, RenderOptions};
+    use audio_spatial::vbap::{limit_true_peak_in_place, render_layout, RenderOptions};
     if input == output {
         return Err("refusing to write over the source file".to_string());
     }
@@ -1147,26 +1503,45 @@ fn export_custom(
     }
     progress(0.10);
     // The limiter moves to the end of the chain: panning sums correlated channels after it would have run.
-    let ceiling = params.limiter_enabled.then_some(params.limiter_ceiling_db as f64);
+    let ceiling = params
+        .limiter_enabled
+        .then_some(params.limiter_ceiling_db as f64);
     let mut bed_params = params;
     bed_params.limiter_enabled = false;
-    let bed_layout = output_layout(&audio_engine::SpatialMode::Bypass, &src, ChannelLayout::Surround51)?;
+    let bed_layout = output_layout(
+        &audio_engine::SpatialMode::Bypass,
+        &src,
+        ChannelLayout::Surround51,
+    )?;
     let mut cfg = GraphConfig::new(audio_engine::SpatialMode::Bypass);
     cfg.params = bed_params;
-    let bed = audio_export::render_offline_ctl(&src, cfg, bed_layout, cancel, &mut |p| progress(0.10 + p * 0.55)).map_err(|e| e.to_string())?;
+    let bed = audio_export::render_offline_ctl(&src, cfg, bed_layout, cancel, &mut |p| {
+        progress(0.10 + p * 0.55)
+    })
+    .map_err(|e| e.to_string())?;
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled".to_string());
     }
-    let rendered = render_layout(&bed, &layout.speakers, &RenderOptions { bass_management, ..Default::default() })?;
+    let mut finished = render_layout(
+        &bed,
+        &layout.speakers,
+        &RenderOptions {
+            bass_management,
+            ..Default::default()
+        },
+    )?;
+    drop(bed); // the bed is not needed once it is panned; do not hold it through the limiter
     progress(0.75);
-    let finished = match ceiling {
-        Some(c) => limit_true_peak(&rendered, c),
-        None => rendered,
-    };
+    if let Some(c) = ceiling {
+        limit_true_peak_in_place(&mut finished, c);
+    }
     progress(0.85);
-    let tp = diag::true_peak(&finished).into_iter().fold(0.0f64, f64::max);
+    let tp = diag::true_peak(&finished)
+        .into_iter()
+        .fold(0.0f64, f64::max);
     let sample_peak = finished.samples.iter().fold(0.0f32, |m, x| m.max(x.abs())) as f64;
-    let info = audio_export::write_wav_custom(output, &finished, wav, 0, overwrite).map_err(|e| e.to_string())?;
+    let info = audio_export::write_wav_custom(output, &finished, wav, 0, overwrite)
+        .map_err(|e| e.to_string())?;
     progress(1.0);
     Ok(ExportResultDto {
         input: input.display().to_string(),
@@ -1214,7 +1589,11 @@ pub async fn export_batch(
     let custom = match layout.as_deref() {
         Some(text) => {
             let l = audio_spatial::layout_file::parse_layout(text)?;
-            if !l.speakers.iter().any(|s| s.role == audio_spatial::vbap::Role::Main) {
+            if !l
+                .speakers
+                .iter()
+                .any(|s| s.role == audio_spatial::vbap::Role::Main)
+            {
                 return Err("the layout needs at least one main speaker".into());
             }
             Some(l)
@@ -1247,16 +1626,34 @@ pub async fn export_batch(
         let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
         for (i, input) in inputs.iter().enumerate() {
             let inp = PathBuf::from(input);
-            let name = inp.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
+            let name = inp
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "export".into());
             let out = match (&output_file, &output_dir) {
                 (Some(f), _) if count == 1 => PathBuf::from(f),
                 (_, Some(d)) => match &custom {
-                    Some(l) => PathBuf::from(d).join(format!("{name}_array-{}ch.{}", l.speakers.iter().map(|s| s.output).max().map_or(0, |m| m + 1), fmt.extension())),
-                    None => PathBuf::from(d).join(format!("{name}{}.{}", mode_suffix(&mode, surround), fmt.extension())),
+                    Some(l) => PathBuf::from(d).join(format!(
+                        "{name}_array-{}ch.{}",
+                        l.speakers
+                            .iter()
+                            .map(|s| s.output)
+                            .max()
+                            .map_or(0, |m| m + 1),
+                        fmt.extension()
+                    )),
+                    None => PathBuf::from(d).join(format!(
+                        "{name}{}.{}",
+                        mode_suffix(&mode, surround),
+                        fmt.extension()
+                    )),
                 },
                 _ => unreachable!("validated above"),
             };
-            let emit = |app: &AppHandle, fraction: f32, state: &'static str, results: &[ExportResultDto]| {
+            let emit = |app: &AppHandle,
+                        fraction: f32,
+                        state: &'static str,
+                        results: &[ExportResultDto]| {
                 let _ = app.emit(
                     "export-progress",
                     ExportProgressDto {
@@ -1276,8 +1673,30 @@ pub async fn export_batch(
                 }
             };
             let r = match &custom {
-                Some(l) => export_custom(&inp, &out, l, custom_bass, gp, fmt, rate, overwrite, &cancel, &mut on_progress),
-                None => export_one(&inp, &out, mode, surround, gp, fmt, rate, overwrite, &cancel, &mut on_progress),
+                Some(l) => export_custom(
+                    &inp,
+                    &out,
+                    l,
+                    custom_bass,
+                    gp,
+                    fmt,
+                    rate,
+                    overwrite,
+                    &cancel,
+                    &mut on_progress,
+                ),
+                None => export_one(
+                    &inp,
+                    &out,
+                    mode,
+                    surround,
+                    gp,
+                    fmt,
+                    rate,
+                    overwrite,
+                    &cancel,
+                    &mut on_progress,
+                ),
             };
             match r {
                 Ok(item) => results.push(item),
@@ -1300,7 +1719,11 @@ pub async fn export_batch(
                 job_index: results.len().min(count.saturating_sub(1)),
                 job_count: count,
                 file: String::new(),
-                fraction: if cancelled { results.len() as f32 / count as f32 } else { 1.0 },
+                fraction: if cancelled {
+                    results.len() as f32 / count as f32
+                } else {
+                    1.0
+                },
                 results,
             },
         );
@@ -1316,10 +1739,19 @@ pub fn cancel_export(state: State<'_, AppState>) {
 // ---------------------------------------------------------------- channel test
 
 #[tauri::command]
-pub async fn start_channel_test(app: AppHandle, state: State<'_, AppState>, layout: String, device: Option<String>, channel: Option<usize>) -> CmdResult<()> {
+pub async fn start_channel_test(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    layout: String,
+    device: Option<String>,
+    channel: Option<usize>,
+) -> CmdResult<()> {
     let layout = parse_layout(&layout)?;
     if channel.is_some_and(|k| k >= layout.channel_count()) {
-        return Err(format!("channel {} does not exist in {layout}", channel.unwrap_or(0) + 1));
+        return Err(format!(
+            "channel {} does not exist in {layout}",
+            channel.unwrap_or(0) + 1
+        ));
     }
     if state.channel_test_running.swap(true, Ordering::AcqRel) {
         return Err("a channel test is already running".into());
@@ -1332,21 +1764,39 @@ pub async fn start_channel_test(app: AppHandle, state: State<'_, AppState>, layo
         running.store(false, Ordering::Release);
         let _ = app.emit(
             "channel-test",
-            ChannelTestEvent { running: false, channel_index: None, channel_name: None, error: result.err() },
+            ChannelTestEvent {
+                running: false,
+                channel_index: None,
+                channel_name: None,
+                error: result.err(),
+            },
         );
     });
     Ok(())
 }
 
 /// The test signal for one channel only: that channel's tone for its 2 s slot (1 s for the LFE), silence elsewhere.
-pub(crate) fn single_channel_clip(layout: ChannelLayout, channel: usize, secs_each: f64) -> AudioBuffer {
+pub(crate) fn single_channel_clip(
+    layout: ChannelLayout,
+    channel: usize,
+    secs_each: f64,
+) -> AudioBuffer {
     let all = diag::channel_id(48000, layout, secs_each);
     let ch = layout.channel_count();
     let seg = (secs_each * 48000.0) as usize;
-    AudioBuffer { spec: all.spec, samples: all.samples[channel * seg * ch..(channel + 1) * seg * ch].to_vec() }
+    AudioBuffer {
+        spec: all.spec,
+        samples: all.samples[channel * seg * ch..(channel + 1) * seg * ch].to_vec(),
+    }
 }
 
-fn run_channel_test(app: &AppHandle, layout: ChannelLayout, device: Option<String>, only: Option<usize>, stop: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+fn run_channel_test(
+    app: &AppHandle,
+    layout: ChannelLayout,
+    device: Option<String>,
+    only: Option<usize>,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
     // Same signal as `audio-lab channel-test`: 2 s per channel, -30 dBFS, LFE limited to 1 s.
     const SECS_EACH: f64 = 2.0;
     let buf = match only {
@@ -1354,7 +1804,10 @@ fn run_channel_test(app: &AppHandle, layout: ChannelLayout, device: Option<Strin
         None => diag::channel_id(48000, layout, SECS_EACH),
     };
     let mut tmp = std::env::temp_dir();
-    tmp.push(format!("vyomdhvani_channel_test_{}.wav", std::process::id()));
+    tmp.push(format!(
+        "vyomdhvani_channel_test_{}.wav",
+        std::process::id()
+    ));
     let _ = std::fs::remove_file(&tmp);
     write_wav(&tmp, &buf, WavFormat::Float32, false).map_err(|e| e.to_string())?;
 
@@ -1371,10 +1824,16 @@ fn run_channel_test(app: &AppHandle, layout: ChannelLayout, device: Option<Strin
                 return Ok(());
             }
             let Some(st) = e.status() else { return Ok(()) };
-            let idx = only.unwrap_or(((st.position_secs / SECS_EACH) as usize).min(positions.len() - 1));
+            let idx =
+                only.unwrap_or(((st.position_secs / SECS_EACH) as usize).min(positions.len() - 1));
             let _ = app.emit(
                 "channel-test",
-                ChannelTestEvent { running: true, channel_index: Some(idx), channel_name: Some(positions[idx].short_name().to_string()), error: None },
+                ChannelTestEvent {
+                    running: true,
+                    channel_index: Some(idx),
+                    channel_name: Some(positions[idx].short_name().to_string()),
+                    error: None,
+                },
             );
             if st.device_lost {
                 return Err("audio device was removed".to_string());
@@ -1404,7 +1863,11 @@ mod tests {
     fn tmp(name: &str) -> PathBuf {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let mut p = std::env::temp_dir();
-        p.push(format!("vyom_host_{}_{}_{name}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        p.push(format!(
+            "vyom_host_{}_{}_{name}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_file(&p);
         p
     }
@@ -1416,9 +1879,25 @@ mod tests {
         p
     }
 
-    fn run(mode: SpatialMode, fmt: &str, out: &Path, cancel: &AtomicBool) -> Result<ExportResultDto, String> {
+    fn run(
+        mode: SpatialMode,
+        fmt: &str,
+        out: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<ExportResultDto, String> {
         let src = source(2.0);
-        let r = export_one(&src, out, mode, ChannelLayout::Surround51, GraphParams::default(), OutFormat::parse(fmt).unwrap(), None, false, cancel, &mut |_| {});
+        let r = export_one(
+            &src,
+            out,
+            mode,
+            ChannelLayout::Surround51,
+            GraphParams::default(),
+            OutFormat::parse(fmt).unwrap(),
+            None,
+            false,
+            cancel,
+            &mut |_| {},
+        );
         let _ = std::fs::remove_file(src);
         r
     }
@@ -1428,19 +1907,34 @@ mod tests {
     fn atmos_style_layout_json() -> String {
         // A 7.1.4-style array written the way the editor writes it; FR is muted, the sub is on output 11.
         let rows = [
-            ("FL", -30, 0, "full", false), ("FR", 30, 0, "full", true), ("FC", 0, 0, "full", false), ("BL", -150, 0, "full", false), ("BR", 150, 0, "full", false),
-            ("SL", -90, 0, "full", false), ("SR", 90, 0, "full", false), ("TFL", -45, 45, "height", false), ("TFR", 45, 45, "height", false),
-            ("TBL", -135, 45, "height", false), ("TBR", 135, 45, "height", false),
+            ("FL", -30, 0, "full", false),
+            ("FR", 30, 0, "full", true),
+            ("FC", 0, 0, "full", false),
+            ("BL", -150, 0, "full", false),
+            ("BR", 150, 0, "full", false),
+            ("SL", -90, 0, "full", false),
+            ("SR", 90, 0, "full", false),
+            ("TFL", -45, 45, "height", false),
+            ("TFR", 45, 45, "height", false),
+            ("TBL", -135, 45, "height", false),
+            ("TBR", 135, 45, "height", false),
         ];
         let mut sp: Vec<String> = rows.iter().enumerate().map(|(i, (n, az, el, kind, mute))| format!(r#"{{"id":"s{i}","name":"{n}","azimuthDeg":{az},"elevationDeg":{el},"distanceM":3,"output":{i},"kind":"{kind}","gainDb":0,"delayMs":0,"mute":{mute}}}"#)).collect();
         sp.push(r#"{"id":"sub","name":"LFE","azimuthDeg":0,"elevationDeg":0,"distanceM":1.5,"output":11,"kind":"sub","gainDb":0,"delayMs":0,"mute":false}"#.to_string());
-        format!(r#"{{"format":"vyomdhvani-speaker-layout","version":1,"layout":{{"name":"7.1.4","speakers":[{}]}}}}"#, sp.join(","))
+        format!(
+            r#"{{"format":"vyomdhvani-speaker-layout","version":1,"layout":{{"name":"7.1.4","speakers":[{}]}}}}"#,
+            sp.join(",")
+        )
     }
 
     fn float_wav_channel_peak(path: &Path, channels: usize, ch: usize) -> f32 {
         let b = std::fs::read(path).unwrap();
         let data = &b[68..];
-        data.chunks_exact(4 * channels).map(|f| f32::from_le_bytes([f[4 * ch], f[4 * ch + 1], f[4 * ch + 2], f[4 * ch + 3]]).abs()).fold(0.0, f32::max)
+        data.chunks_exact(4 * channels)
+            .map(|f| {
+                f32::from_le_bytes([f[4 * ch], f[4 * ch + 1], f[4 * ch + 2], f[4 * ch + 3]]).abs()
+            })
+            .fold(0.0, f32::max)
     }
 
     #[test]
@@ -1449,19 +1943,36 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("studio.json");
         tauri::async_runtime::block_on(async {
-            layout_save(file.display().to_string(), atmos_style_layout_json()).await.unwrap();
+            layout_save(file.display().to_string(), atmos_style_layout_json())
+                .await
+                .unwrap();
             let back = layout_load(file.display().to_string()).await.unwrap();
-            assert_eq!(audio_spatial::layout_file::parse_layout(&back).unwrap().speakers.len(), 12);
+            assert_eq!(
+                audio_spatial::layout_file::parse_layout(&back)
+                    .unwrap()
+                    .speakers
+                    .len(),
+                12
+            );
             // saving over an existing file replaces it
-            layout_save(file.display().to_string(), atmos_style_layout_json()).await.unwrap();
+            layout_save(file.display().to_string(), atmos_style_layout_json())
+                .await
+                .unwrap();
             // invalid text is refused and no .part file is left behind
             let bad = dir.join("bad.json");
-            assert!(layout_save(bad.display().to_string(), "{}".into()).await.is_err());
+            assert!(layout_save(bad.display().to_string(), "{}".into())
+                .await
+                .is_err());
             assert!(!bad.exists() && !dir.join("bad.json.part").exists());
             // a damaged or foreign file on disk is refused on load
             std::fs::write(dir.join("foreign.json"), r#"{"format":"other"}"#).unwrap();
-            assert!(layout_load(dir.join("foreign.json").display().to_string()).await.unwrap_err().contains("not a Vyomdhvani"));
-            assert!(layout_load(dir.join("missing.json").display().to_string()).await.is_err());
+            assert!(layout_load(dir.join("foreign.json").display().to_string())
+                .await
+                .unwrap_err()
+                .contains("not a Vyomdhvani"));
+            assert!(layout_load(dir.join("missing.json").display().to_string())
+                .await
+                .is_err());
         });
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1472,22 +1983,80 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let src = source(2.0);
         let out = tmp("array.wav");
-        let params = GraphParams { limiter_enabled: true, limiter_ceiling_db: -1.0, ..GraphParams::default() };
-        let r = export_custom(&src, &out, &layout, true, params, OutFormat::parse("float32").unwrap(), None, false, &cancel, &mut |_| {}).unwrap();
-        assert_eq!((r.channels, r.channel_mask, r.sample_rate, r.is_float), (12, 0, 48000, true), "12 channels, direct-out mask");
+        let params = GraphParams {
+            limiter_enabled: true,
+            limiter_ceiling_db: -1.0,
+            ..GraphParams::default()
+        };
+        let r = export_custom(
+            &src,
+            &out,
+            &layout,
+            true,
+            params,
+            OutFormat::parse("float32").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            (r.channels, r.channel_mask, r.sample_rate, r.is_float),
+            (12, 0, 48000, true),
+            "12 channels, direct-out mask"
+        );
         assert!(r.frames >= 96_000);
-        assert!(r.true_peak_db <= -0.9, "the final limiter holds the ceiling at the speakers: {} dBTP", r.true_peak_db);
-        assert!(r.integrated_lufs.is_none(), "BS.1770 is not defined for an arbitrary array");
+        assert!(
+            r.true_peak_db <= -0.9,
+            "the final limiter holds the ceiling at the speakers: {} dBTP",
+            r.true_peak_db
+        );
+        assert!(
+            r.integrated_lufs.is_none(),
+            "BS.1770 is not defined for an arbitrary array"
+        );
         // the file reads back with the same header the exporter validated
         let info = audio_export::read_info(&out).unwrap();
         assert_eq!((info.channels, info.frames), (12, r.frames));
         // the muted speaker (FR, output 1) is silent; the front-left (output 0) and the sub (output 11) are not
-        assert_eq!(float_wav_channel_peak(&out, 12, 1), 0.0, "a muted speaker is silent in the file");
+        assert_eq!(
+            float_wav_channel_peak(&out, 12, 1),
+            0.0,
+            "a muted speaker is silent in the file"
+        );
         assert!(float_wav_channel_peak(&out, 12, 0) > 0.05);
-        assert!(float_wav_channel_peak(&out, 12, 11) > 0.01, "bass management feeds the subwoofer");
+        assert!(
+            float_wav_channel_peak(&out, 12, 11) > 0.01,
+            "bass management feeds the subwoofer"
+        );
         // overwrite protection and source protection
-        assert!(export_custom(&src, &out, &layout, true, params, OutFormat::parse("float32").unwrap(), None, false, &cancel, &mut |_| {}).is_err());
-        assert!(export_custom(&src, &src, &layout, true, params, OutFormat::parse("float32").unwrap(), None, true, &cancel, &mut |_| {}).is_err());
+        assert!(export_custom(
+            &src,
+            &out,
+            &layout,
+            true,
+            params,
+            OutFormat::parse("float32").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {}
+        )
+        .is_err());
+        assert!(export_custom(
+            &src,
+            &src,
+            &layout,
+            true,
+            params,
+            OutFormat::parse("float32").unwrap(),
+            None,
+            true,
+            &cancel,
+            &mut |_| {}
+        )
+        .is_err());
         let _ = (std::fs::remove_file(out), std::fs::remove_file(src));
     }
 
@@ -1498,15 +2067,46 @@ mod tests {
         let src = source(2.0);
         let render = |gain_db: f32, name: &str| {
             let out = tmp(name);
-            let params = GraphParams { gain_db, limiter_enabled: false, ..GraphParams::default() };
-            let r = export_custom(&src, &out, &layout, false, params, OutFormat::parse("float32").unwrap(), None, false, &cancel, &mut |_| {}).unwrap();
+            let params = GraphParams {
+                gain_db,
+                limiter_enabled: false,
+                ..GraphParams::default()
+            };
+            let r = export_custom(
+                &src,
+                &out,
+                &layout,
+                false,
+                params,
+                OutFormat::parse("float32").unwrap(),
+                None,
+                false,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap();
             let _ = std::fs::remove_file(out);
             r.true_peak_db
         };
         let (quiet, loud) = (render(0.0, "g0.wav"), render(6.0, "g6.wav"));
-        assert!((loud - quiet - 6.0).abs() < 0.3, "+6 dB of output gain reaches the array: {quiet} -> {loud}");
+        assert!(
+            (loud - quiet - 6.0).abs() < 0.3,
+            "+6 dB of output gain reaches the array: {quiet} -> {loud}"
+        );
         let flac = tmp("array.flac");
-        let err = export_custom(&src, &flac, &layout, false, GraphParams::default(), OutFormat::parse("flac24").unwrap(), None, false, &cancel, &mut |_| {}).unwrap_err();
+        let err = export_custom(
+            &src,
+            &flac,
+            &layout,
+            false,
+            GraphParams::default(),
+            OutFormat::parse("flac24").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert!(err.contains("FLAC") && err.contains("WAV"), "{err}");
         assert!(!flac.exists());
         let _ = std::fs::remove_file(src);
@@ -1527,29 +2127,80 @@ mod tests {
         write_wav(&src, &buf, WavFormat::Float32, false).unwrap();
         let render = |fx: FxSettings, name: &str| -> Vec<f32> {
             let out = tmp(name);
-            let params = GraphParams { fx, limiter_enabled: false, ..GraphParams::default() };
-            export_one(&src, &out, SpatialMode::Bypass, ChannelLayout::Stereo, params, OutFormat::parse("float32").unwrap(), None, false, &cancel, &mut |_| {}).unwrap();
+            let params = GraphParams {
+                fx,
+                limiter_enabled: false,
+                ..GraphParams::default()
+            };
+            export_one(
+                &src,
+                &out,
+                SpatialMode::Bypass,
+                ChannelLayout::Stereo,
+                params,
+                OutFormat::parse("float32").unwrap(),
+                None,
+                false,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap();
             let (b, _) = audio_decode::decode_file(&out).unwrap();
             let _ = std::fs::remove_file(out);
             b.samples
         };
         let dry = render(FxSettings::OFF, "dry.wav");
-        assert_eq!(dry, render(FxSettings::OFF, "dry2.wav"), "export must be deterministic");
+        assert_eq!(
+            dry,
+            render(FxSettings::OFF, "dry2.wav"),
+            "export must be deterministic"
+        );
         let mut cases: Vec<(&str, FxSettings)> = Vec::new();
-        let mut f = FxSettings::OFF; f.filters.hp_enabled = true; f.filters.hp_hz = 400.0; cases.push(("high-pass", f));
-        let mut f = FxSettings::OFF; f.filters.lp_enabled = true; f.filters.lp_hz = 2000.0; cases.push(("low-pass", f));
-        let mut f = FxSettings::OFF; f.comp.enabled = true; f.comp.threshold_db = -30.0; f.comp.ratio = 8.0; cases.push(("compressor", f));
-        let mut f = FxSettings::OFF; f.sat.enabled = true; f.sat.drive_db = 18.0; cases.push(("saturation", f));
-        let mut f = FxSettings::OFF; f.width.enabled = true; f.width.width = 0.0; cases.push(("width", f));
-        let mut f = FxSettings::OFF; f.crossfeed.enabled = true; cases.push(("crossfeed", f));
-        let mut f = FxSettings::OFF; f.modulation.enabled = true; cases.push(("modulation", f));
-        let mut f = FxSettings::OFF; f.delay.enabled = true; cases.push(("delay", f));
-        let mut f = FxSettings::OFF; f.reverb.enabled = true; f.reverb.mix = 0.5; cases.push(("reverb", f));
+        let mut f = FxSettings::OFF;
+        f.filters.hp_enabled = true;
+        f.filters.hp_hz = 400.0;
+        cases.push(("high-pass", f));
+        let mut f = FxSettings::OFF;
+        f.filters.lp_enabled = true;
+        f.filters.lp_hz = 2000.0;
+        cases.push(("low-pass", f));
+        let mut f = FxSettings::OFF;
+        f.comp.enabled = true;
+        f.comp.threshold_db = -30.0;
+        f.comp.ratio = 8.0;
+        cases.push(("compressor", f));
+        let mut f = FxSettings::OFF;
+        f.sat.enabled = true;
+        f.sat.drive_db = 18.0;
+        cases.push(("saturation", f));
+        let mut f = FxSettings::OFF;
+        f.width.enabled = true;
+        f.width.width = 0.0;
+        cases.push(("width", f));
+        let mut f = FxSettings::OFF;
+        f.crossfeed.enabled = true;
+        cases.push(("crossfeed", f));
+        let mut f = FxSettings::OFF;
+        f.modulation.enabled = true;
+        cases.push(("modulation", f));
+        let mut f = FxSettings::OFF;
+        f.delay.enabled = true;
+        cases.push(("delay", f));
+        let mut f = FxSettings::OFF;
+        f.reverb.enabled = true;
+        f.reverb.mix = 0.5;
+        cases.push(("reverb", f));
         for (name, fx) in cases {
             let wet = render(fx, "wet.wav");
             let n = wet.len().min(dry.len());
-            let diff = (0..n).map(|i| ((wet[i] - dry[i]) as f64).powi(2)).sum::<f64>() / n as f64;
-            assert!(diff > 1e-6, "{name} did not change the exported audio (mean square difference {diff:e})");
+            let diff = (0..n)
+                .map(|i| ((wet[i] - dry[i]) as f64).powi(2))
+                .sum::<f64>()
+                / n as f64;
+            assert!(
+                diff > 1e-6,
+                "{name} did not change the exported audio (mean square difference {diff:e})"
+            );
         }
         let _ = std::fs::remove_file(src);
     }
@@ -1558,19 +2209,48 @@ mod tests {
     fn exports_wav_and_flac_with_validated_headers() {
         let cancel = AtomicBool::new(false);
         let wav = tmp("o.wav");
-        let r = run(SpatialMode::Upmix(Default::default()), "pcm24", &wav, &cancel).unwrap();
-        assert_eq!((r.channels, r.channel_mask, r.bits, r.frames), (6, 0x3F, 24, 96_000));
+        let r = run(
+            SpatialMode::Upmix(Default::default()),
+            "pcm24",
+            &wav,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.channels, r.channel_mask, r.bits, r.frames),
+            (6, 0x3F, 24, 96_000)
+        );
         assert!(r.true_peak_db < 0.0);
-        assert!(r.integrated_lufs.is_some_and(|l| l < 0.0 && l > -60.0), "integrated loudness is reported: {:?}", r.integrated_lufs);
+        assert!(
+            r.integrated_lufs.is_some_and(|l| l < 0.0 && l > -60.0),
+            "integrated loudness is reported: {:?}",
+            r.integrated_lufs
+        );
         assert!(r.sample_peak_db <= 0.0 && r.sample_peak_db > -60.0);
         let flac = tmp("o.flac");
-        let r = run(SpatialMode::Upmix(Default::default()), "flac24", &flac, &cancel).unwrap();
-        assert_eq!((r.channels, r.channel_mask, r.bits, r.is_float), (6, 0x3F, 24, false));
+        let r = run(
+            SpatialMode::Upmix(Default::default()),
+            "flac24",
+            &flac,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.channels, r.channel_mask, r.bits, r.is_float),
+            (6, 0x3F, 24, false)
+        );
         // The FLAC decodes back to the same audio as the WAV (both 24-bit renders of the same graph).
         let (a, _) = audio_decode::decode_file(&wav).unwrap();
         let (b, _) = audio_decode::decode_file(&flac).unwrap();
-        assert_eq!((a.channels_for_test(), a.frames()), (b.channels_for_test(), b.frames()));
-        let worst = a.samples.iter().zip(&b.samples).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+        assert_eq!(
+            (a.channels_for_test(), a.frames()),
+            (b.channels_for_test(), b.frames())
+        );
+        let worst = a
+            .samples
+            .iter()
+            .zip(&b.samples)
+            .fold(0f32, |m, (x, y)| m.max((x - y).abs()));
         assert!(worst < 2e-6, "wav24 vs flac24 differ by {worst}");
         let _ = (std::fs::remove_file(wav), std::fs::remove_file(flac));
     }
@@ -1589,20 +2269,64 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let src = source(2.0);
         let out = tmp("o71.wav");
-        let r = export_one(&src, &out, SpatialMode::Upmix(Default::default()), ChannelLayout::Surround71, GraphParams::default(), OutFormat::parse("pcm24").unwrap(), None, false, &cancel, &mut |_| {}).unwrap();
+        let r = export_one(
+            &src,
+            &out,
+            SpatialMode::Upmix(Default::default()),
+            ChannelLayout::Surround71,
+            GraphParams::default(),
+            OutFormat::parse("pcm24").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!((r.channels, r.channel_mask, r.frames), (8, 0x63F, 96_000));
         let flac = tmp("o71.flac");
-        let r = export_one(&src, &flac, SpatialMode::Upmix(Default::default()), ChannelLayout::Surround71, GraphParams::default(), OutFormat::parse("flac24").unwrap(), None, false, &cancel, &mut |_| {}).unwrap();
+        let r = export_one(
+            &src,
+            &flac,
+            SpatialMode::Upmix(Default::default()),
+            ChannelLayout::Surround71,
+            GraphParams::default(),
+            OutFormat::parse("flac24").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!((r.channels, r.channel_mask), (8, 0x63F));
-        assert_eq!(mode_suffix(&SpatialMode::Upmix(Default::default()), ChannelLayout::Surround71), "_7.1");
-        let _ = (std::fs::remove_file(src), std::fs::remove_file(out), std::fs::remove_file(flac));
+        assert_eq!(
+            mode_suffix(
+                &SpatialMode::Upmix(Default::default()),
+                ChannelLayout::Surround71
+            ),
+            "_7.1"
+        );
+        let _ = (
+            std::fs::remove_file(src),
+            std::fs::remove_file(out),
+            std::fs::remove_file(flac),
+        );
     }
 
     fn objects_mode(target: &str, count: usize, front_az: f32) -> crate::dto::ModeDto {
         let objects = (0..count)
-            .map(|i| crate::dto::ObjectDto { azimuth: if i == 0 { front_az } else { 30.0 }, elevation: 0.0, gain_db: 0.0, mute: false, lfe: false })
+            .map(|i| crate::dto::ObjectDto {
+                azimuth: if i == 0 { front_az } else { 30.0 },
+                elevation: 0.0,
+                gain_db: 0.0,
+                mute: false,
+                lfe: false,
+            })
             .collect();
-        crate::dto::ModeDto::Objects { target: target.into(), listener_yaw: 0.0, objects }
+        crate::dto::ModeDto::Objects {
+            target: target.into(),
+            listener_yaw: 0.0,
+            objects,
+        }
     }
 
     #[test]
@@ -1617,15 +2341,52 @@ mod tests {
             let layout = output_layout(&sm, &buf, ChannelLayout::Surround51).unwrap();
             assert_eq!(layout.channel_count(), channels);
             let out = tmp(&format!("objects_{target}.wav"));
-            let r = export_one(&src, &out, sm, layout, GraphParams::default(), OutFormat::parse("pcm24").unwrap(), None, false, &cancel, &mut |_| {}).unwrap();
-            assert_eq!((r.channels as usize, r.channel_mask, r.frames), (channels, mask, 96_000), "{target}");
+            let r = export_one(
+                &src,
+                &out,
+                sm,
+                layout,
+                GraphParams::default(),
+                OutFormat::parse("pcm24").unwrap(),
+                None,
+                false,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(
+                (r.channels as usize, r.channel_mask, r.frames),
+                (channels, mask, 96_000),
+                "{target}"
+            );
             let _ = std::fs::remove_file(out);
         }
-        assert_eq!(mode_suffix(&objects_mode("5.1", 2, 0.0).to_mode(), ChannelLayout::Surround51), "_objects-5.1");
-        assert_eq!(mode_suffix(&objects_mode("headphones", 2, 0.0).to_mode(), ChannelLayout::Stereo), "_objects-hp");
-        assert!(objects_mode("5.1", 0, 0.0).validate().is_err(), "no sources");
-        assert!(objects_mode("5.1", 9, 0.0).validate().is_err(), "too many sources");
-        assert!(objects_mode("quad", 2, 0.0).validate().is_err(), "unknown target");
+        assert_eq!(
+            mode_suffix(
+                &objects_mode("5.1", 2, 0.0).to_mode(),
+                ChannelLayout::Surround51
+            ),
+            "_objects-5.1"
+        );
+        assert_eq!(
+            mode_suffix(
+                &objects_mode("headphones", 2, 0.0).to_mode(),
+                ChannelLayout::Stereo
+            ),
+            "_objects-hp"
+        );
+        assert!(
+            objects_mode("5.1", 0, 0.0).validate().is_err(),
+            "no sources"
+        );
+        assert!(
+            objects_mode("5.1", 9, 0.0).validate().is_err(),
+            "too many sources"
+        );
+        assert!(
+            objects_mode("quad", 2, 0.0).validate().is_err(),
+            "unknown target"
+        );
         let _ = std::fs::remove_file(src);
     }
 
@@ -1639,32 +2400,80 @@ mod tests {
         let mode = objects_mode("5.1", 2, -20.0);
         let sm = mode.to_mode();
         let out = tmp("objects_match.wav");
-        export_one(&src, &out, sm, ChannelLayout::Surround51, GraphParams::default(), OutFormat::parse("float32").unwrap(), None, false, &cancel, &mut |_| {}).unwrap();
+        export_one(
+            &src,
+            &out,
+            sm,
+            ChannelLayout::Surround51,
+            GraphParams::default(),
+            OutFormat::parse("float32").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
         let (exported, _) = audio_decode::decode_file(&out).unwrap();
-        let mut g = Graph::new(sbuf.spec.sample_rate, 2, ChannelLayout::Surround51, GraphConfig { params: GraphParams::default(), ..GraphConfig::new(sm) }, 480).unwrap();
+        let mut g = Graph::new(
+            sbuf.spec.sample_rate,
+            2,
+            ChannelLayout::Surround51,
+            GraphConfig {
+                params: GraphParams::default(),
+                ..GraphConfig::new(sm)
+            },
+            480,
+        )
+        .unwrap();
         let mut live = vec![0.0f32; sbuf.frames() * 6];
         for (a, b) in sbuf.samples.chunks(480 * 2).zip(live.chunks_mut(480 * 6)) {
             g.process(a, &mut b[..a.len() / 2 * 6]);
         }
         let lat = g.latency_frames();
-        let err_at = |lag: usize| exported.samples[..(exported.frames() - lag) * 6].iter().zip(&live[lag * 6..]).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        eprintln!("graph latency {lat} frames; error at that lag {}; at 0: {}", err_at(lat), err_at(0));
+        let err_at = |lag: usize| {
+            exported.samples[..(exported.frames() - lag) * 6]
+                .iter()
+                .zip(&live[lag * 6..])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max)
+        };
+        eprintln!(
+            "graph latency {lat} frames; error at that lag {}; at 0: {}",
+            err_at(lat),
+            err_at(0)
+        );
         let worst = err_at(lat);
-        assert!(worst < 1e-6, "export and live playback must render the same sound, off by {worst}");
+        assert!(
+            worst < 1e-6,
+            "export and live playback must render the same sound, off by {worst}"
+        );
         let _ = (std::fs::remove_file(src), std::fs::remove_file(out));
     }
 
     #[test]
     fn hrtf_export_is_stereo_and_latency_compensated() {
         if !audio_engine::hrtf_availability().available {
-            assert!(std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"), "Steam Audio SDK required but missing");
+            assert!(
+                std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"),
+                "Steam Audio SDK required but missing"
+            );
             eprintln!("SKIPPED: Steam Audio SDK not available");
             return;
         }
         let cancel = AtomicBool::new(false);
         let out = tmp("hrtf.wav");
-        let r = run(SpatialMode::BinauralOrbit(BinauralOrbitParams::default()), "float32", &out, &cancel).unwrap();
-        assert_eq!((r.channels, r.frames), (2, 96_000), "length must equal the source after latency compensation");
+        let r = run(
+            SpatialMode::BinauralOrbit(BinauralOrbitParams::default()),
+            "float32",
+            &out,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.channels, r.frames),
+            (2, 96_000),
+            "length must equal the source after latency compensation"
+        );
         let _ = std::fs::remove_file(out);
     }
 
@@ -1682,10 +2491,35 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let bad = tmp("garbage.wav");
         std::fs::write(&bad, b"not audio").unwrap();
-        let e = export_one(&bad, &tmp("x.wav"), SpatialMode::Bypass, ChannelLayout::Surround51, GraphParams::default(), OutFormat::parse("pcm16").unwrap(), None, false, &cancel, &mut |_| {}).unwrap_err();
+        let e = export_one(
+            &bad,
+            &tmp("x.wav"),
+            SpatialMode::Bypass,
+            ChannelLayout::Surround51,
+            GraphParams::default(),
+            OutFormat::parse("pcm16").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert!(!e.is_empty());
         let src = source(0.5);
-        assert!(export_one(&src, &src, SpatialMode::Bypass, ChannelLayout::Surround51, GraphParams::default(), OutFormat::parse("pcm16").unwrap(), None, false, &cancel, &mut |_| {}).unwrap_err().contains("over the source"));
+        assert!(export_one(
+            &src,
+            &src,
+            SpatialMode::Bypass,
+            ChannelLayout::Surround51,
+            GraphParams::default(),
+            OutFormat::parse("pcm16").unwrap(),
+            None,
+            false,
+            &cancel,
+            &mut |_| {}
+        )
+        .unwrap_err()
+        .contains("over the source"));
         assert!(OutFormat::parse("mp3").is_err());
         let _ = (std::fs::remove_file(bad), std::fs::remove_file(src));
         let _ = AudioSpec::new(48000, ChannelLayout::Stereo);
@@ -1701,25 +2535,69 @@ mod tests {
         }
         let src = tmp("stems_src.wav");
         write_wav(&src, &buf, WavFormat::Float32, false).unwrap();
-        for (mode, layout, n) in [(SpatialMode::Bypass, ChannelLayout::Stereo, 2usize), (SpatialMode::Upmix(Default::default()), ChannelLayout::Surround71, 8)] {
-            let params = || GraphParams { limiter_enabled: true, ..GraphParams::default() };
+        for (mode, layout, n) in [
+            (SpatialMode::Bypass, ChannelLayout::Stereo, 2usize),
+            (
+                SpatialMode::Upmix(Default::default()),
+                ChannelLayout::Surround71,
+                8,
+            ),
+        ] {
+            let params = || GraphParams {
+                limiter_enabled: true,
+                ..GraphParams::default()
+            };
             // the ordinary multichannel export, read back through the decoder
             let whole = tmp("stems_whole.wav");
-            export_one(&src, &whole, mode.clone(), layout, params(), OutFormat::parse("float32").unwrap(), None, true, &cancel, &mut |_| {}).unwrap();
+            export_one(
+                &src,
+                &whole,
+                mode,
+                layout,
+                params(),
+                OutFormat::parse("float32").unwrap(),
+                None,
+                true,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap();
             let (whole_buf, _) = audio_decode::decode_file(&whole).unwrap();
             // the stems of the same settings
-            let (rendered, names) = render_for_stems(&src, mode, layout, params(), None, false, None, &cancel).unwrap();
+            let (rendered, names) =
+                render_for_stems(&src, mode, layout, params(), None, false, None, &cancel).unwrap();
             assert_eq!(rendered.spec.channels, n);
             assert_eq!(names.len(), n);
-            let dir = std::env::temp_dir().join(format!("vyom-stems-e2e-{}-{n}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("vyom-stems-e2e-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            let set = crate::stems::write_stems(&dir, "src", &rendered, &names, WavFormat::Float32, false, "src.wav", serde_json::json!({})).unwrap();
+            let set = crate::stems::write_stems(
+                &dir,
+                "src",
+                &rendered,
+                &names,
+                WavFormat::Float32,
+                false,
+                "src.wav",
+                serde_json::json!({}),
+            )
+            .unwrap();
             assert_eq!(set.stems.len(), n);
             // every stem, decoded from disk, equals its channel of the normal export, sample for sample
             for (k, stem) in set.stems.iter().enumerate() {
                 let (mono, _) = audio_decode::decode_file(&dir.join(&stem.file)).unwrap();
-                let want: Vec<f32> = whole_buf.samples.iter().skip(k).step_by(n).copied().collect();
-                assert_eq!(mono.samples, want, "{n}-channel stem {} differs from the multichannel export", stem.file);
+                let want: Vec<f32> = whole_buf
+                    .samples
+                    .iter()
+                    .skip(k)
+                    .step_by(n)
+                    .copied()
+                    .collect();
+                assert_eq!(
+                    mono.samples, want,
+                    "{n}-channel stem {} differs from the multichannel export",
+                    stem.file
+                );
             }
             let _ = std::fs::remove_dir_all(dir);
             let _ = std::fs::remove_file(whole);
@@ -1729,7 +2607,11 @@ mod tests {
 
     #[test]
     fn a_single_channel_clip_plays_only_that_channel_and_matches_the_full_test_signal() {
-        for layout in [ChannelLayout::Stereo, ChannelLayout::Surround51, ChannelLayout::Surround71] {
+        for layout in [
+            ChannelLayout::Stereo,
+            ChannelLayout::Surround51,
+            ChannelLayout::Surround71,
+        ] {
             let n = layout.channel_count();
             let full = diag::channel_id(48000, layout, 0.5);
             for k in 0..n {
@@ -1741,11 +2623,18 @@ mod tests {
                         if c != k {
                             assert_eq!(*v, 0.0, "{layout} ch {k}: channel {c} must be silent");
                         } else {
-                            assert_eq!(*v, full.samples[(k * 24000 + i) * n + k], "the tone is the same one the full test plays");
+                            assert_eq!(
+                                *v,
+                                full.samples[(k * 24000 + i) * n + k],
+                                "the tone is the same one the full test plays"
+                            );
                         }
                     }
                 }
-                assert!(clip.samples.iter().any(|v| v.abs() > 0.01), "{layout} ch {k} carries a tone");
+                assert!(
+                    clip.samples.iter().any(|v| v.abs() > 0.01),
+                    "{layout} ch {k} carries a tone"
+                );
             }
         }
     }
@@ -1760,21 +2649,59 @@ mod tests {
         }
         let src = tmp("loop_src.wav");
         write_wav(&src, &buf, WavFormat::Float32, false).unwrap();
-        let params = || GraphParams { limiter_enabled: false, ..GraphParams::default() };
+        let params = || GraphParams {
+            limiter_enabled: false,
+            ..GraphParams::default()
+        };
         // 1. render a 7.1 upmix and keep it as the reference
-        let (rendered, names) = render_for_stems(&src, SpatialMode::Upmix(Default::default()), ChannelLayout::Surround71, params(), None, false, None, &cancel).unwrap();
+        let (rendered, names) = render_for_stems(
+            &src,
+            SpatialMode::Upmix(Default::default()),
+            ChannelLayout::Surround71,
+            params(),
+            None,
+            false,
+            None,
+            &cancel,
+        )
+        .unwrap();
         // 2. write it out as stems, 3. bring the stems back
         let dir = std::env::temp_dir().join(format!("vyom-loop-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let set = crate::stems::write_stems(&dir, "loop", &rendered, &names, WavFormat::Float32, false, "loop_src.wav", serde_json::json!({})).unwrap();
+        let set = crate::stems::write_stems(
+            &dir,
+            "loop",
+            &rendered,
+            &names,
+            WavFormat::Float32,
+            false,
+            "loop_src.wav",
+            serde_json::json!({}),
+        )
+        .unwrap();
         let imp = crate::stems::import(&[PathBuf::from(&set.manifest)]).unwrap();
         assert_eq!((imp.channels, imp.frames), (8, rendered.samples.len() / 8));
         // 4. the imported file, processed with nothing on, is the reference again, sample for sample
         let out = tmp("loop_out.wav");
-        export_one(Path::new(&imp.path), &out, SpatialMode::Bypass, ChannelLayout::Surround71, params(), OutFormat::parse("float32").unwrap(), None, true, &cancel, &mut |_| {}).unwrap();
+        export_one(
+            Path::new(&imp.path),
+            &out,
+            SpatialMode::Bypass,
+            ChannelLayout::Surround71,
+            params(),
+            OutFormat::parse("float32").unwrap(),
+            None,
+            true,
+            &cancel,
+            &mut |_| {},
+        )
+        .unwrap();
         let (round, _) = audio_decode::decode_file(&out).unwrap();
         assert_eq!(round.spec.channels, 8);
-        assert_eq!(round.samples, rendered.samples, "stems out and back in must reproduce the render exactly");
+        assert_eq!(
+            round.samples, rendered.samples,
+            "stems out and back in must reproduce the render exactly"
+        );
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_file(out);
         let _ = std::fs::remove_file(src);
@@ -1783,7 +2710,10 @@ mod tests {
     #[test]
     fn exporting_untouched_audio_gives_an_exact_copy_at_every_depth_with_the_limiter_on() {
         let cancel = AtomicBool::new(false);
-        for (bits, wav_fmt, name_fmt, flac_fmt) in [(24u32, WavFormat::Pcm24, "pcm24", "flac24"), (16, WavFormat::Pcm16, "pcm16", "flac16")] {
+        for (bits, wav_fmt, name_fmt, flac_fmt) in [
+            (24u32, WavFormat::Pcm24, "pcm24", "flac24"),
+            (16, WavFormat::Pcm16, "pcm16", "flac16"),
+        ] {
             // A source that really is `bits` deep: pink noise snapped to the grid, plus a stretch of digital silence.
             let scale = (1i64 << (bits - 1)) as f32;
             let mut buf = diag::pink_noise(44100, 3.0, 0.3, 2);
@@ -1791,27 +2721,77 @@ mod tests {
                 *v = (*v * scale).round() / scale;
             }
             let n = buf.samples.len();
-            buf.samples[n / 2..n / 2 + 20000].iter_mut().for_each(|v| *v = 0.0);
+            buf.samples[n / 2..n / 2 + 20000]
+                .iter_mut()
+                .for_each(|v| *v = 0.0);
             let src = tmp(&format!("exact_src_{bits}.wav"));
             write_wav(&src, &buf, wav_fmt, false).unwrap();
             let (source, _) = audio_decode::decode_file(&src).unwrap();
-            assert_eq!(source.samples, buf.samples, "the {bits}-bit source itself must be exact");
-            let params = || GraphParams { limiter_enabled: true, ..GraphParams::default() }; // default ceiling, as in the app
+            assert_eq!(
+                source.samples, buf.samples,
+                "the {bits}-bit source itself must be exact"
+            );
+            let params = || GraphParams {
+                limiter_enabled: true,
+                ..GraphParams::default()
+            }; // default ceiling, as in the app
             for fmt in [name_fmt, flac_fmt] {
-                let out = tmp(&format!("exact_out_{bits}_{fmt}.{}", if fmt.starts_with("flac") { "flac" } else { "wav" }));
-                export_one(&src, &out, SpatialMode::Bypass, ChannelLayout::Stereo, params(), OutFormat::parse(fmt).unwrap(), None, true, &cancel, &mut |_| {}).unwrap();
+                let out = tmp(&format!(
+                    "exact_out_{bits}_{fmt}.{}",
+                    if fmt.starts_with("flac") {
+                        "flac"
+                    } else {
+                        "wav"
+                    }
+                ));
+                export_one(
+                    &src,
+                    &out,
+                    SpatialMode::Bypass,
+                    ChannelLayout::Stereo,
+                    params(),
+                    OutFormat::parse(fmt).unwrap(),
+                    None,
+                    true,
+                    &cancel,
+                    &mut |_| {},
+                )
+                .unwrap();
                 let (back, _) = audio_decode::decode_file(&out).unwrap();
                 assert_eq!(back.spec.sample_rate, 44100);
                 assert_eq!(back.samples.len(), source.samples.len(), "{fmt}: length");
-                let bad = back.samples.iter().zip(&source.samples).filter(|(a, b)| a != b).count();
-                assert_eq!(bad, 0, "{fmt}: {bad} samples changed by an export that processes nothing");
+                let bad = back
+                    .samples
+                    .iter()
+                    .zip(&source.samples)
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert_eq!(
+                    bad, 0,
+                    "{fmt}: {bad} samples changed by an export that processes nothing"
+                );
                 let _ = std::fs::remove_file(out);
             }
             // float32 is the highest-quality container: also exact
             let out = tmp(&format!("exact_out_{bits}_f32.wav"));
-            export_one(&src, &out, SpatialMode::Bypass, ChannelLayout::Stereo, params(), OutFormat::parse("float32").unwrap(), None, true, &cancel, &mut |_| {}).unwrap();
+            export_one(
+                &src,
+                &out,
+                SpatialMode::Bypass,
+                ChannelLayout::Stereo,
+                params(),
+                OutFormat::parse("float32").unwrap(),
+                None,
+                true,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap();
             let (back, _) = audio_decode::decode_file(&out).unwrap();
-            assert_eq!(back.samples, source.samples, "float32 export of untouched {bits}-bit audio");
+            assert_eq!(
+                back.samples, source.samples,
+                "float32 export of untouched {bits}-bit audio"
+            );
             let _ = std::fs::remove_file(out);
             let _ = std::fs::remove_file(src);
         }

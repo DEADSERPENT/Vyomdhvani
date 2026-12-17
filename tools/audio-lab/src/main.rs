@@ -9,8 +9,8 @@ use audio_diagnostics as diag;
 use audio_export::{write_wav, WavFormat};
 use audio_graph::{BinauralOrbitParams, GraphConfig, Mode};
 use audio_spatial::OrbitParams;
-use audio_upmix::{LfeMode, UpmixParams};
 use audio_types::{AudioBuffer, ChannelLayout};
+use audio_upmix::{LfeMode, UpmixParams};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -62,7 +62,10 @@ impl Args {
         Self { pos, opts }
     }
     pub fn get(&self, k: &str) -> Option<&str> {
-        self.opts.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.as_deref())
+        self.opts
+            .iter()
+            .find(|(n, _)| n == k)
+            .and_then(|(_, v)| v.as_deref())
     }
     pub fn flag(&self, k: &str) -> bool {
         self.opts.iter().any(|(n, _)| n == k)
@@ -70,7 +73,9 @@ impl Args {
     pub fn num<T: std::str::FromStr>(&self, k: &str, default: T) -> Result<T, String> {
         match self.get(k) {
             None => Ok(default),
-            Some(v) => v.parse().map_err(|_| format!("invalid value for --{k}: {v}")),
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("invalid value for --{k}: {v}")),
         }
     }
     fn required(&self, k: &str) -> Result<&str, String> {
@@ -101,7 +106,12 @@ fn load(path: &str) -> Result<AudioBuffer, String> {
 
 fn print_metrics(buf: &AudioBuffer) {
     let m = diag::measure(buf);
-    println!("frames: {}  duration: {:.3}s  non-finite: {}", m.frames, buf.duration_secs(), m.non_finite);
+    println!(
+        "frames: {}  duration: {:.3}s  non-finite: {}",
+        m.frames,
+        buf.duration_secs(),
+        m.non_finite
+    );
     let names: Vec<&str> = buf
         .spec
         .layout
@@ -126,15 +136,40 @@ fn cmd_sofa(a: &Args) -> Result<(), String> {
     let i = audio_sofa::inspect_file(path).map_err(|e| e.to_string())?;
     let m = &i.metadata;
     println!("file:          {path}");
-    println!("convention:    {} {} (SOFA {}, {})", i.conventions, i.convention_version, i.sofa_version, i.data_type);
+    println!(
+        "convention:    {} {} (SOFA {}, {})",
+        i.conventions, i.convention_version, i.sofa_version, i.data_type
+    );
     println!("title:         {}", m.title);
-    println!("database:      {} / {}", m.database_name, m.listener_short_name);
+    println!(
+        "database:      {} / {}",
+        m.database_name, m.listener_short_name
+    );
     println!("organisation:  {}", m.organization);
-    println!("licence:       {}", if m.license.is_empty() { "(none stated)" } else { &m.license });
+    println!(
+        "licence:       {}",
+        if m.license.is_empty() {
+            "(none stated)"
+        } else {
+            &m.license
+        }
+    );
     println!("sample rate:   {} Hz", i.sample_rate_hz);
-    println!("measurements:  {} directions, {} receivers, {} samples ({:.2} ms)", i.measurements, i.receivers, i.samples, i.response_duration_ms());
-    println!("radius:        {:.2} to {:.2} m", i.radius_min_m, i.radius_max_m);
-    println!("elevation:     {:.0} to {:.0} degrees", i.elevation_min_deg, i.elevation_max_deg);
+    println!(
+        "measurements:  {} directions, {} receivers, {} samples ({:.2} ms)",
+        i.measurements,
+        i.receivers,
+        i.samples,
+        i.response_duration_ms()
+    );
+    println!(
+        "radius:        {:.2} to {:.2} m",
+        i.radius_min_m, i.radius_max_m
+    );
+    println!(
+        "elevation:     {:.0} to {:.0} degrees",
+        i.elevation_min_deg, i.elevation_max_deg
+    );
     println!("largest hole:  {:.1} degrees", i.max_gap_deg);
     for w in &i.warnings {
         println!("warning:       {w}");
@@ -148,7 +183,13 @@ fn cmd_inspect(a: &Args) -> Result<(), String> {
     println!("file:        {path}");
     println!("codec:       {}", i.codec);
     println!("sample rate: {} Hz", i.sample_rate);
-    println!("channels:    {} ({})", i.channels, i.layout.map(|l| l.to_string()).unwrap_or_else(|| "no standard layout".into()));
+    println!(
+        "channels:    {} ({})",
+        i.channels,
+        i.layout
+            .map(|l| l.to_string())
+            .unwrap_or_else(|| "no standard layout".into())
+    );
     if let Some(b) = i.bits_per_sample {
         println!("bit depth:   {b}");
     }
@@ -165,7 +206,12 @@ fn cmd_decode(a: &Args) -> Result<(), String> {
     let buf = load(input)?;
     let bytes: Vec<u8> = buf.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
     std::fs::write(out, bytes).map_err(|e| e.to_string())?;
-    println!("wrote {} frames, {} ch, {} Hz (interleaved f32le) to {out}", buf.frames(), buf.spec.channels, buf.spec.sample_rate);
+    println!(
+        "wrote {} frames, {} ch, {} Hz (interleaved f32le) to {out}",
+        buf.frames(),
+        buf.spec.channels,
+        buf.spec.sample_rate
+    );
     Ok(())
 }
 
@@ -178,7 +224,10 @@ fn parse_mode(a: &Args) -> Result<(Mode, ChannelLayout), String> {
             o => return Err(format!("unknown profile {o}")),
         };
         if a.flag("lfe") {
-            p.lfe = LfeMode::Synthetic { crossover_hz: 120.0, level_db: 0.0 };
+            p.lfe = LfeMode::Synthetic {
+                crossover_hz: 120.0,
+                level_db: 0.0,
+            };
         }
         Ok((Mode::Upmix(p), layout))
     };
@@ -237,7 +286,10 @@ fn cmd_render(a: &Args) -> Result<(), String> {
     }
     let (mode, mut layout) = parse_mode(a)?;
     if matches!(mode, Mode::Bypass) && src.spec.channels > 2 {
-        layout = src.spec.layout.ok_or("source has no known channel layout")?;
+        layout = src
+            .spec
+            .layout
+            .ok_or("source has no known channel layout")?;
     }
     let cfg = graph_config(a, mode, layout)?;
     let out = audio_export::render_offline(&src, cfg, layout).map_err(|e| e.to_string())?;
@@ -252,13 +304,24 @@ fn cmd_signal(a: &Args) -> Result<(), String> {
     if a.pos.get(1).map(String::as_str) != Some("generate") {
         return Err("usage: signal generate --kind ...".into());
     }
-    let (rate, secs, freq, ch): (u32, f64, f64, usize) =
-        (a.num("rate", 48000)?, a.num("secs", 2.0)?, a.num("freq", 1000.0)?, a.num("channels", 2)?);
+    let (rate, secs, freq, ch): (u32, f64, f64, usize) = (
+        a.num("rate", 48000)?,
+        a.num("secs", 2.0)?,
+        a.num("freq", 1000.0)?,
+        a.num("channels", 2)?,
+    );
     let buf = match a.required("kind")? {
         "silence" => diag::silence(rate, secs, ch),
         "impulse" => diag::impulse(rate, secs, ch),
         "sine" => diag::sine(rate, secs, freq, 0.5, ch),
-        "sweep" => diag::log_sweep(rate, secs, 20.0, 20000.0_f64.min(rate as f64 / 2.0 * 0.95), 0.5, ch),
+        "sweep" => diag::log_sweep(
+            rate,
+            secs,
+            20.0,
+            20000.0_f64.min(rate as f64 / 2.0 * 0.95),
+            0.5,
+            ch,
+        ),
         "white" => diag::white_noise(rate, secs, 0.5, ch),
         "pink" => diag::pink_noise(rate, secs, 0.5, ch),
         "phase-inverted" => diag::phase_inverted(rate, secs, freq, 0.5),
@@ -276,7 +339,8 @@ fn cmd_signal(a: &Args) -> Result<(), String> {
         k => return Err(format!("unknown signal kind {k}")),
     };
     let output = PathBuf::from(a.required("output")?);
-    let info = write_wav(&output, &buf, WavFormat::Float32, a.flag("force")).map_err(|e| e.to_string())?;
+    let info =
+        write_wav(&output, &buf, WavFormat::Float32, a.flag("force")).map_err(|e| e.to_string())?;
     println!("wrote {} : {:?}", output.display(), info);
     Ok(())
 }
@@ -292,10 +356,15 @@ fn cmd_channel_test(a: &Args) -> Result<(), String> {
     let buf = diag::channel_id(48000, layout, 2.0);
     println!("channel order and tones (2 s each, -30 dBFS, LFE limited to 1 s):");
     for p in layout.positions() {
-        println!("  {:<3} {:>5.0} Hz", p.short_name(), diag::channel_tone_hz(*p));
+        println!(
+            "  {:<3} {:>5.0} Hz",
+            p.short_name(),
+            diag::channel_tone_hz(*p)
+        );
     }
     if let Some(out) = a.get("output") {
-        let info = write_wav(Path::new(out), &buf, WavFormat::Float32, a.flag("force")).map_err(|e| e.to_string())?;
+        let info = write_wav(Path::new(out), &buf, WavFormat::Float32, a.flag("force"))
+            .map_err(|e| e.to_string())?;
         println!("wrote {out} : {info:?}");
     }
     if a.flag("device") {
@@ -306,7 +375,15 @@ fn cmd_channel_test(a: &Args) -> Result<(), String> {
             let _ = std::fs::remove_file(&tmp);
             write_wav(&tmp, &buf, WavFormat::Float32, false).map_err(|e| e.to_string())?;
             println!("Playing test tones at low level; each channel plays alone.");
-            let r = play_file(&tmp, a.get("device"), 0.5, Some(layout), Mode::Bypass, None, None);
+            let r = play_file(
+                &tmp,
+                a.get("device"),
+                0.5,
+                Some(layout),
+                Mode::Bypass,
+                None,
+                None,
+            );
             let _ = std::fs::remove_file(&tmp);
             return r;
         }
@@ -329,9 +406,16 @@ fn cmd_analyze(a: &Args) -> Result<(), String> {
     println!("{} Hz, {} ch", buf.spec.sample_rate, buf.spec.channels);
     print_metrics(&buf);
     let tp = diag::true_peak(&buf);
-    println!("  true peak: {}", tp.iter().map(|p| format!("{:.2} dBTP", diag::dbfs(*p))).collect::<Vec<_>>().join(", "));
+    println!(
+        "  true peak: {}",
+        tp.iter()
+            .map(|p| format!("{:.2} dBTP", diag::dbfs(*p)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let loud = audio_analysis::measure_loudness(&buf);
-    let fmt = |v: Option<f64>, unit: &str| v.map_or("n/a".to_string(), |x| format!("{x:.1} {unit}"));
+    let fmt =
+        |v: Option<f64>, unit: &str| v.map_or("n/a".to_string(), |x| format!("{x:.1} {unit}"));
     println!(
         "  loudness (BS.1770-4 / EBU R128): integrated {}, range {}, momentary max {}, short-term max {}",
         fmt(loud.integrated, "LUFS"),
@@ -377,16 +461,22 @@ fn cmd_analyze(a: &Args) -> Result<(), String> {
 
 #[cfg(windows)]
 fn cmd_volume(a: &Args) -> Result<(), String> {
-    let ctl = audio_output_wasapi::open_volume(a.get("device"), |_| {}).map_err(|e| e.to_string())?;
+    let ctl =
+        audio_output_wasapi::open_volume(a.get("device"), |_| {}).map_err(|e| e.to_string())?;
     if let Some(v) = a.get("set") {
         let v: f32 = v.parse().map_err(|_| "invalid --set (0..1)")?;
         ctl.set_volume(v).map_err(|e| e.to_string())?;
     }
     if let Some(m) = a.get("mute") {
-        ctl.set_mute(matches!(m, "on" | "true" | "1")).map_err(|e| e.to_string())?;
+        ctl.set_mute(matches!(m, "on" | "true" | "1"))
+            .map_err(|e| e.to_string())?;
     }
     let s = ctl.get().map_err(|e| e.to_string())?;
-    println!("system volume: {:.0} %  muted: {}", s.volume * 100.0, s.muted);
+    println!(
+        "system volume: {:.0} %  muted: {}",
+        s.volume * 100.0,
+        s.muted
+    );
     Ok(())
 }
 
@@ -399,7 +489,12 @@ fn cmd_volume(_: &Args) -> Result<(), String> {
 fn cmd_soak(a: &Args) -> Result<(), String> {
     let minutes: f64 = a.num("minutes", 2.0)?;
     let dir = PathBuf::from(a.get("dir").unwrap_or("Test Audio"));
-    soak::run(minutes, a.get("device").map(str::to_string), a.num("volume", 0.1)?, dir)
+    soak::run(
+        minutes,
+        a.get("device").map(str::to_string),
+        a.num("volume", 0.1)?,
+        dir,
+    )
 }
 
 #[cfg(not(windows))]
@@ -441,8 +536,17 @@ fn cmd_device(a: &Args) -> Result<(), String> {
     use audio_output_wasapi as w;
     match a.pos.get(1).map(String::as_str) {
         Some("list") => {
-            for (i, d) in w::list_devices().map_err(|e| e.to_string())?.iter().enumerate() {
-                println!("[{i}] {}{}\n    id: {}", d.name, if d.is_default { "  (default)" } else { "" }, d.id);
+            for (i, d) in w::list_devices()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .enumerate()
+            {
+                println!(
+                    "[{i}] {}{}\n    id: {}",
+                    d.name,
+                    if d.is_default { "  (default)" } else { "" },
+                    d.id
+                );
             }
             Ok(())
         }
@@ -451,7 +555,11 @@ fn cmd_device(a: &Args) -> Result<(), String> {
             println!("device:  {}\nid:      {}", r.name, r.id);
             println!("mix:     {}", r.mix);
             let ms = |h: i64| h as f64 / 10_000.0;
-            println!("device period: default {:.2} ms, minimum {:.2} ms", ms(r.device_period_hns.0), ms(r.device_period_hns.1));
+            println!(
+                "device period: default {:.2} ms, minimum {:.2} ms",
+                ms(r.device_period_hns.0),
+                ms(r.device_period_hns.1)
+            );
             match r.engine_periods {
                 Some(p) => {
                     let f = |n: u32| n as f64 * 1000.0 / r.mix.sample_rate as f64;
@@ -469,7 +577,13 @@ fn cmd_device(a: &Args) -> Result<(), String> {
                     w::Support::No => "no".to_string(),
                     w::Support::ClosestMatch(m) => format!("closest: {m}"),
                 };
-                println!("  {:<10} {:<8} shared: {:<14} exclusive: {}", f.layout.to_string(), format!("{:?}", f.kind), s, if f.exclusive { "yes" } else { "no" });
+                println!(
+                    "  {:<10} {:<8} shared: {:<14} exclusive: {}",
+                    f.layout.to_string(),
+                    format!("{:?}", f.kind),
+                    s,
+                    if f.exclusive { "yes" } else { "no" }
+                );
             }
             Ok(())
         }
@@ -483,7 +597,15 @@ fn cmd_device(_: &Args) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn play_file(path: &Path, device: Option<&str>, volume: f32, output: Option<ChannelLayout>, mode: Mode, seek: Option<f64>, max_secs: Option<f64>) -> Result<(), String> {
+fn play_file(
+    path: &Path,
+    device: Option<&str>,
+    volume: f32,
+    output: Option<ChannelLayout>,
+    mode: Mode,
+    seek: Option<f64>,
+    max_secs: Option<f64>,
+) -> Result<(), String> {
     use audio_engine::{Engine, SinkKind};
     let mut e = Engine::new(SinkKind::Device(device.map(str::to_string)));
     e.set_volume(volume);
@@ -496,10 +618,15 @@ fn play_file(path: &Path, device: Option<&str>, volume: f32, output: Option<Chan
         "track: {} Hz, {} ch ({}) -> {} Hz, {} output{}",
         info.source.sample_rate,
         info.source.channels,
-        info.source.layout.map(|l| l.to_string()).unwrap_or_else(|| "?".into()),
+        info.source
+            .layout
+            .map(|l| l.to_string())
+            .unwrap_or_else(|| "?".into()),
         info.output_rate,
         info.output_layout,
-        info.duration_secs.map(|d| format!(", {d:.1}s")).unwrap_or_default()
+        info.duration_secs
+            .map(|d| format!(", {d:.1}s"))
+            .unwrap_or_default()
     );
     if let Some(s) = seek {
         e.seek(s)?;
@@ -522,14 +649,34 @@ fn play_file(path: &Path, device: Option<&str>, volume: f32, output: Option<Chan
         }
         if last_print.elapsed().as_millis() > 500 {
             last_print = std::time::Instant::now();
-            let pk = st.peaks.iter().map(|p| format!("{:5.1}", diag::dbfs(*p as f64))).collect::<Vec<_>>().join(" ");
-            println!("  {:6.1}s  buffered {:4.0} ms  underruns {}  peaks dBFS [{pk}]  GR {:.1} dB", st.position_secs, st.buffered_ms, st.underruns, st.gain_reduction_db);
+            let pk = st
+                .peaks
+                .iter()
+                .map(|p| format!("{:5.1}", diag::dbfs(*p as f64)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            println!(
+                "  {:6.1}s  buffered {:4.0} ms  underruns {}  peaks dBFS [{pk}]  GR {:.1} dB",
+                st.position_secs, st.buffered_ms, st.underruns, st.gain_reduction_db
+            );
         }
         if st.device_lost {
-            return Err(format!("audio device was removed or invalidated{}", st.error.map(|e| format!(": {e}")).unwrap_or_default()));
+            return Err(format!(
+                "audio device was removed or invalidated{}",
+                st.error.map(|e| format!(": {e}")).unwrap_or_default()
+            ));
         }
         if st.finished || max_secs.map(|m| st.position_secs >= m).unwrap_or(false) {
-            println!("done: position {:.2}s, underruns {}, lowest buffer {:.0} ms", st.position_secs, st.underruns, if worst_buffer == f64::MAX { 0.0 } else { worst_buffer });
+            println!(
+                "done: position {:.2}s, underruns {}, lowest buffer {:.0} ms",
+                st.position_secs,
+                st.underruns,
+                if worst_buffer == f64::MAX {
+                    0.0
+                } else {
+                    worst_buffer
+                }
+            );
             if let Some(err) = st.error {
                 println!("note: {err}");
             }
@@ -554,9 +701,23 @@ fn cmd_play(a: &Args) -> Result<(), String> {
         Some("upmix-7.1") => Some(ChannelLayout::Surround71),
         _ => None,
     });
-    let secs: Option<f64> = a.get("secs").map(|s| s.parse().map_err(|_| "invalid --secs")).transpose()?;
-    let seek: Option<f64> = a.get("seek").map(|s| s.parse().map_err(|_| "invalid --seek")).transpose()?;
-    play_file(Path::new(path), a.get("device"), a.num("volume", 0.5)?, output, mode, seek, secs.map(|s| s + seek.unwrap_or(0.0)))
+    let secs: Option<f64> = a
+        .get("secs")
+        .map(|s| s.parse().map_err(|_| "invalid --secs"))
+        .transpose()?;
+    let seek: Option<f64> = a
+        .get("seek")
+        .map(|s| s.parse().map_err(|_| "invalid --seek"))
+        .transpose()?;
+    play_file(
+        Path::new(path),
+        a.get("device"),
+        a.num("volume", 0.5)?,
+        output,
+        mode,
+        seek,
+        secs.map(|s| s + seek.unwrap_or(0.0)),
+    )
 }
 
 #[cfg(not(windows))]

@@ -3,10 +3,12 @@ name = "audio-output-wasapi"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 audio-types.workspace = true
+audio-encode.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-core.workspace = true
@@ -25,3 +27,6 @@ windows = { workspace = true, features = [
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_Devices_FunctionDiscovery",
 ] }
+
+[lints]
+workspace = true

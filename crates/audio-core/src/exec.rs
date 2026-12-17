@@ -20,7 +20,10 @@
 //!   the block size; every other graph is independent of how the host chops the stream.
 
 use crate::automation::*;
-use crate::{AutomationKind, GraphError, GraphSnapshot, LatencySamples, NodeDesc, NodeId, PortId, PortKind, ProcessConfig, Tap};
+use crate::{
+    AutomationKind, GraphError, GraphSnapshot, LatencySamples, NodeDesc, NodeId, PortId, PortKind,
+    ProcessConfig, Tap,
+};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -97,7 +100,13 @@ impl GraphSnapshot {
         let audible = self.audible();
         let soloed: Vec<NodeId> = self.nodes.iter().filter(|n| n.solo).map(|n| n.id).collect();
         let solo_keep = self.solo_keep(&soloed);
-        self.nodes.iter().map(|n| NodeMask { audible: audible.contains(&n.id), solo_ok: soloed.is_empty() || solo_keep.contains(&n.id) }).collect()
+        self.nodes
+            .iter()
+            .map(|n| NodeMask {
+                audible: audible.contains(&n.id),
+                solo_ok: soloed.is_empty() || solo_keep.contains(&n.id),
+            })
+            .collect()
     }
 }
 
@@ -123,7 +132,12 @@ struct Ramp {
 
 impl Ramp {
     fn at(v: f32) -> Self {
-        Self { cur: v, target: v, step: 0.0, left: 0 }
+        Self {
+            cur: v,
+            target: v,
+            step: 0.0,
+            left: 0,
+        }
     }
 
     fn set_target(&mut self, t: f32, frames: u32) {
@@ -216,7 +230,12 @@ pub(crate) struct DelayLine {
 
 impl DelayLine {
     pub(crate) fn new(frames: usize, ch: usize) -> Self {
-        Self { buf: vec![0.0; frames * ch], pos: 0, frames, ch }
+        Self {
+            buf: vec![0.0; frames * ch],
+            pos: 0,
+            frames,
+            ch,
+        }
     }
 
     pub(crate) fn process(&mut self, io: &mut [f32]) {
@@ -248,7 +267,9 @@ impl Peaks {
 
     /// The largest absolute sample the node has produced since the previous call, linear.
     pub fn take(&self, node_index: usize) -> f32 {
-        self.0.get(node_index).map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)))
+        self.0
+            .get(node_index)
+            .map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)))
     }
 
     pub fn len(&self) -> usize {
@@ -368,26 +389,47 @@ fn perr<T>(s: String) -> Result<T, GraphError> {
 
 impl Executor {
     /// Build a runnable graph. Allocates freely; never call from the render thread.
-    pub fn prepare(snap: &GraphSnapshot, config: &ProcessConfig, factory: &dyn ProcessorFactory, opts: PrepareOptions) -> Result<Self, GraphError> {
+    pub fn prepare(
+        snap: &GraphSnapshot,
+        config: &ProcessConfig,
+        factory: &dyn ProcessorFactory,
+        opts: PrepareOptions,
+    ) -> Result<Self, GraphError> {
         let schedule = snap.compile(config)?;
         let n = snap.nodes.len();
         if snap.nodes.windows(2).any(|w| w[0].id >= w[1].id) {
             return perr("a snapshot's nodes must be sorted by id".into());
         }
         let ids: Vec<NodeId> = snap.nodes.iter().map(|x| x.id).collect();
-        let index = |id: NodeId| ids.binary_search(&id).map_err(|_| GraphError::UnknownNode(id));
+        let index = |id: NodeId| {
+            ids.binary_search(&id)
+                .map_err(|_| GraphError::UnknownNode(id))
+        };
         if snap.edges.len() > MAX_AUTOMATED_EDGES {
-            return perr(format!("a graph is limited to {MAX_AUTOMATED_EDGES} connections"));
+            return perr(format!(
+                "a graph is limited to {MAX_AUTOMATED_EDGES} connections"
+            ));
         }
 
         // audio ports only; control connections are validated by the model but are not executable
         let audio_ports = |d: &NodeDesc, dir_in: bool| -> Vec<usize> {
             let list = if dir_in { &d.inputs } else { &d.outputs };
-            list.iter().enumerate().filter(|(_, p)| p.kind == PortKind::Audio).map(|(i, _)| i).collect()
+            list.iter()
+                .enumerate()
+                .filter(|(_, p)| p.kind == PortKind::Audio)
+                .map(|(i, _)| i)
+                .collect()
         };
-        let slot_of = |d: &NodeDesc, dir_in: bool, port: u8| -> Option<usize> { audio_ports(d, dir_in).iter().position(|&p| p == port as usize) };
+        let slot_of = |d: &NodeDesc, dir_in: bool, port: u8| -> Option<usize> {
+            audio_ports(d, dir_in)
+                .iter()
+                .position(|&p| p == port as usize)
+        };
         for e in &snap.edges {
-            let (a, b) = (&snap.nodes[index(e.from.node)?], &snap.nodes[index(e.to.node)?]);
+            let (a, b) = (
+                &snap.nodes[index(e.from.node)?],
+                &snap.nodes[index(e.to.node)?],
+            );
             if slot_of(a, false, e.from.index).is_none() || slot_of(b, true, e.to.index).is_none() {
                 return perr(format!("control connection from {} to {}: control ports are validated but not executed; use automation", label(a), label(b)));
             }
@@ -400,7 +442,10 @@ impl Executor {
         for (ni, d) in snap.nodes.iter().enumerate() {
             let (nin, nout) = (audio_ports(d, true).len(), audio_ports(d, false).len());
             if nin > MAX_PORTS || nout > MAX_PORTS {
-                return perr(format!("{} has more than {MAX_PORTS} audio ports on a side", label(d)));
+                return perr(format!(
+                    "{} has more than {MAX_PORTS} audio ports on a side",
+                    label(d)
+                ));
             }
             roles.push(match d.kind.as_str() {
                 KIND_INPUT => {
@@ -425,8 +470,16 @@ impl Executor {
         }
 
         // resolve channel counts in run order
-        let mut in_ch: Vec<Vec<usize>> = snap.nodes.iter().map(|d| vec![0; audio_ports(d, true).len()]).collect();
-        let mut out_ch: Vec<Vec<usize>> = snap.nodes.iter().map(|d| vec![0; audio_ports(d, false).len()]).collect();
+        let mut in_ch: Vec<Vec<usize>> = snap
+            .nodes
+            .iter()
+            .map(|d| vec![0; audio_ports(d, true).len()])
+            .collect();
+        let mut out_ch: Vec<Vec<usize>> = snap
+            .nodes
+            .iter()
+            .map(|d| vec![0; audio_ports(d, false).len()])
+            .collect();
         for id in &schedule.order {
             let ni = index(*id)?;
             let d = &snap.nodes[ni];
@@ -442,7 +495,11 @@ impl Executor {
                             out_ch[si][ss]
                         }
                         None => {
-                            return Err(GraphError::Unconnected { node: d.id, kind: d.kind.clone(), port: d.inputs[port].name.clone() });
+                            return Err(GraphError::Unconnected {
+                                node: d.id,
+                                kind: d.kind.clone(),
+                                port: d.inputs[port].name.clone(),
+                            });
                         }
                     },
                 };
@@ -460,12 +517,19 @@ impl Executor {
         for ni in &outputs {
             let d = &snap.nodes[*ni];
             if !snap.edges.iter().any(|e| e.to.node == d.id) {
-                return Err(GraphError::Unconnected { node: d.id, kind: d.kind.clone(), port: d.inputs[0].name.clone() });
+                return Err(GraphError::Unconnected {
+                    node: d.id,
+                    kind: d.kind.clone(),
+                    port: d.inputs[0].name.clone(),
+                });
             }
         }
         for e in &snap.edges {
             let (si, ti) = (index(e.from.node)?, index(e.to.node)?);
-            let (ss, ts) = (slot_of(&snap.nodes[si], false, e.from.index).unwrap_or(0), slot_of(&snap.nodes[ti], true, e.to.index).unwrap_or(0));
+            let (ss, ts) = (
+                slot_of(&snap.nodes[si], false, e.from.index).unwrap_or(0),
+                slot_of(&snap.nodes[ti], true, e.to.index).unwrap_or(0),
+            );
             if out_ch[si][ss] != in_ch[ti][ts] {
                 return perr(format!(
                     "{} outputs {} channels but {} takes {}; insert a channel-conversion node, formats are never converted silently",
@@ -485,29 +549,75 @@ impl Executor {
         let mut nodes: Vec<NodeRt> = Vec::with_capacity(n);
         for (ni, d) in snap.nodes.iter().enumerate() {
             let in_ports = audio_ports(d, true);
-            let fan_in: Vec<usize> = in_ports.iter().map(|&p| snap.edges.iter().filter(|e| !e.feedback && e.to == PortId::input(d.id, p as u8)).count()).collect();
-            let (proc, specs): (Option<Box<dyn Processor>>, &'static [ParamSpec]) = if roles[ni] == Role::Proc {
-                let ctx = NodeCtx { desc: d, config: *config, in_channels: in_ch[ni].clone(), out_channels: out_ch[ni].clone(), fan_in };
-                let p = factory.create(&ctx).map_err(|e| GraphError::Prepare(format!("{} could not be built: {e}", label(d))))?;
-                if p.latency() != d.latency.0 {
-                    return perr(format!("{} declares {} frames of latency but its processor reports {}", label(d), d.latency.0, p.latency()));
-                }
-                let sp = p.params();
-                if sp.iter().any(|s| s.id > MAX_PROCESSOR_PARAM) {
-                    return perr(format!("{} uses a parameter id in the executor's reserved range", label(d)));
-                }
-                (Some(p), sp)
-            } else {
-                (None, &[])
-            };
-            if d.bypass && roles[ni] == Role::Proc && (in_ch[ni].len() != 1 || out_ch[ni].len() != 1 || in_ch[ni][0] != out_ch[ni][0]) {
+            let fan_in: Vec<usize> = in_ports
+                .iter()
+                .map(|&p| {
+                    snap.edges
+                        .iter()
+                        .filter(|e| !e.feedback && e.to == PortId::input(d.id, p as u8))
+                        .count()
+                })
+                .collect();
+            let (proc, specs): (Option<Box<dyn Processor>>, &'static [ParamSpec]) =
+                if roles[ni] == Role::Proc {
+                    let ctx = NodeCtx {
+                        desc: d,
+                        config: *config,
+                        in_channels: in_ch[ni].clone(),
+                        out_channels: out_ch[ni].clone(),
+                        fan_in,
+                    };
+                    let p = factory.create(&ctx).map_err(|e| {
+                        GraphError::Prepare(format!("{} could not be built: {e}", label(d)))
+                    })?;
+                    if p.latency() != d.latency.0 {
+                        return perr(format!(
+                            "{} declares {} frames of latency but its processor reports {}",
+                            label(d),
+                            d.latency.0,
+                            p.latency()
+                        ));
+                    }
+                    let sp = p.params();
+                    if sp.iter().any(|s| s.id > MAX_PROCESSOR_PARAM) {
+                        return perr(format!(
+                            "{} uses a parameter id in the executor's reserved range",
+                            label(d)
+                        ));
+                    }
+                    (Some(p), sp)
+                } else {
+                    (None, &[])
+                };
+            if d.bypass
+                && roles[ni] == Role::Proc
+                && (in_ch[ni].len() != 1 || out_ch[ni].len() != 1 || in_ch[ni][0] != out_ch[ni][0])
+            {
                 return perr(format!("{} cannot be bypassed: bypass needs one input and one output with the same channel count", label(d)));
             }
             for s in specs {
                 catalog.insert(d.id, *s);
             }
-            catalog.insert(d.id, ParamSpec { id: PARAM_NODE_GAIN_DB, name: "fader (dB)", min: -120.0, max: 24.0, default: d.gain_db });
-            catalog.insert(d.id, ParamSpec { id: PARAM_NODE_MUTE, name: "mute", min: 0.0, max: 1.0, default: 0.0 });
+            catalog.insert(
+                d.id,
+                ParamSpec {
+                    id: PARAM_NODE_GAIN_DB,
+                    name: "fader (dB)",
+                    min: -120.0,
+                    max: 24.0,
+                    default: d.gain_db,
+                },
+            );
+            catalog.insert(
+                d.id,
+                ParamSpec {
+                    id: PARAM_NODE_MUTE,
+                    name: "mute",
+                    min: 0.0,
+                    max: 1.0,
+                    default: 0.0,
+                },
+            );
             let m = masks[ni];
             let mut rt = NodeRt {
                 role: roles[ni],
@@ -552,7 +662,11 @@ impl Executor {
                 mute: e.mute,
                 level: Ramp::at(1.0),
                 delay: None,
-                fb: if e.feedback { vec![0.0; max * ch] } else { Vec::new() },
+                fb: if e.feedback {
+                    vec![0.0; max * ch]
+                } else {
+                    Vec::new()
+                },
                 fb_len: 0,
             };
             er.level = Ramp::at(er.level_target());
@@ -566,7 +680,12 @@ impl Executor {
         }
 
         // line every output up to the latest one (and to the requested padding)
-        let latest = outputs.iter().map(|&o| schedule.arrival[&snap.nodes[o].id].0).max().unwrap_or(0).max(opts.pad_latency);
+        let latest = outputs
+            .iter()
+            .map(|&o| schedule.arrival[&snap.nodes[o].id].0)
+            .max()
+            .unwrap_or(0)
+            .max(opts.pad_latency);
         for &o in &outputs {
             let pad = latest - schedule.arrival[&snap.nodes[o].id].0;
             if pad > 0 {
@@ -574,9 +693,21 @@ impl Executor {
             }
         }
 
-        let max_ch = nodes.iter().flat_map(|n| n.in_ch.iter().chain(n.out_ch.iter())).copied().max().unwrap_or(1);
-        let order: Vec<usize> = schedule.order.iter().map(|id| index(*id)).collect::<Result<_, _>>()?;
-        let sig = IoSignature { inputs: inputs.iter().map(|&i| nodes[i].out_ch[0]).collect(), outputs: outputs.iter().map(|&i| nodes[i].in_ch[0]).collect() };
+        let max_ch = nodes
+            .iter()
+            .flat_map(|n| n.in_ch.iter().chain(n.out_ch.iter()))
+            .copied()
+            .max()
+            .unwrap_or(1);
+        let order: Vec<usize> = schedule
+            .order
+            .iter()
+            .map(|id| index(*id))
+            .collect::<Result<_, _>>()?;
+        let sig = IoSignature {
+            inputs: inputs.iter().map(|&i| nodes[i].out_ch[0]).collect(),
+            outputs: outputs.iter().map(|&i| nodes[i].in_ch[0]).collect(),
+        };
         Ok(Self {
             sig,
             version: snap.version,
@@ -653,7 +784,9 @@ impl Executor {
 
     /// Offer `msg` to one node's processor.
     pub fn control(&mut self, node: NodeId, msg: &mut dyn std::any::Any) -> bool {
-        let Some(ni) = self.node_index(node) else { return false };
+        let Some(ni) = self.node_index(node) else {
+            return false;
+        };
         self.nodes[ni].proc.as_mut().is_some_and(|p| p.control(msg))
     }
 
@@ -680,7 +813,9 @@ impl Executor {
             }
             return;
         }
-        let Some(ni) = self.node_index(node) else { return };
+        let Some(ni) = self.node_index(node) else {
+            return;
+        };
         let fade = self.fade_frames;
         let n = &mut self.nodes[ni];
         match param {
@@ -695,7 +830,9 @@ impl Executor {
                 n.fader.set_target(t, fade);
             }
             _ => {
-                if let (Some(spec), Some(p)) = (n.specs.iter().find(|s| s.id == param), n.proc.as_mut()) {
+                if let (Some(spec), Some(p)) =
+                    (n.specs.iter().find(|s| s.id == param), n.proc.as_mut())
+                {
                     p.set_param(param, value.clamp(spec.min, spec.max));
                 }
             }
@@ -713,7 +850,8 @@ impl Executor {
             n.solo_ok = m.solo_ok;
             let t = n.fader_target();
             n.fader.set_target(t, fade);
-            n.solo_gate.set_target(if m.solo_ok { 1.0 } else { 0.0 }, fade);
+            n.solo_gate
+                .set_target(if m.solo_ok { 1.0 } else { 0.0 }, fade);
         }
     }
 
@@ -741,7 +879,14 @@ impl Executor {
             self.set_param(e.node, e.param, v);
             if let AutomationKind::RampTo { value, frames } = e.kind {
                 if frame >= e.frame && frame < e.frame + frames as u64 {
-                    self.auto.start_ramp(ActiveRamp { node: e.node, param: e.param, from: e.from, to: value, start: e.frame, frames });
+                    self.auto.start_ramp(ActiveRamp {
+                        node: e.node,
+                        param: e.param,
+                        from: e.from,
+                        to: value,
+                        start: e.frame,
+                        frames,
+                    });
                 }
             }
         });
@@ -753,8 +898,18 @@ impl Executor {
     /// control thread, keeps those faults off the render thread when the graph is adopted. Leaves the graph as new.
     pub fn warm_up(&mut self) {
         let max = self.config.max_block_frames;
-        let ins: Vec<Vec<f32>> = self.sig.inputs.iter().map(|&c| vec![0.0; max * c]).collect();
-        let mut outs: Vec<Vec<f32>> = self.sig.outputs.iter().map(|&c| vec![0.0; max * c]).collect();
+        let ins: Vec<Vec<f32>> = self
+            .sig
+            .inputs
+            .iter()
+            .map(|&c| vec![0.0; max * c])
+            .collect();
+        let mut outs: Vec<Vec<f32>> = self
+            .sig
+            .outputs
+            .iter()
+            .map(|&c| vec![0.0; max * c])
+            .collect();
         for _ in 0..2 {
             let in_refs: Vec<&[f32]> = ins.iter().map(|v| v.as_slice()).collect();
             let mut out_refs: Vec<&mut [f32]> = outs.iter_mut().map(|v| v.as_mut_slice()).collect();
@@ -830,8 +985,7 @@ impl Executor {
 
     fn apply_automation(&mut self, abs: u64) {
         // events due at or before this frame
-        loop {
-            let Some(plan) = self.auto.plan.take() else { break };
+        while let Some(plan) = self.auto.plan.take() {
             if self.auto.cursor >= plan.len() || plan.event(self.auto.cursor).frame > abs {
                 self.auto.plan = Some(plan);
                 break;
@@ -848,7 +1002,14 @@ impl Executor {
                     if frames == 0 {
                         self.auto.cancel(e.node, e.param);
                         self.set_param(e.node, e.param, value);
-                    } else if self.auto.start_ramp(ActiveRamp { node: e.node, param: e.param, from: e.from, to: value, start: e.frame, frames }) {
+                    } else if self.auto.start_ramp(ActiveRamp {
+                        node: e.node,
+                        param: e.param,
+                        from: e.from,
+                        to: value,
+                        start: e.frame,
+                        frames,
+                    }) {
                         self.set_param(e.node, e.param, e.from);
                     } else {
                         self.set_param(e.node, e.param, value);
@@ -862,7 +1023,11 @@ impl Executor {
                 if let Some(r) = self.auto.ramps[i] {
                     // evaluated on the fixed grid (or at the ramp's own start), never at an arbitrary block edge,
                     // so the result does not depend on where the host happened to cut the stream
-                    let at = if abs >= r.end() { abs } else { (abs - abs % RAMP_QUANTUM).max(r.start) };
+                    let at = if abs >= r.end() {
+                        abs
+                    } else {
+                        (abs - abs % RAMP_QUANTUM).max(r.start)
+                    };
                     self.set_param(r.node, r.param, r.value_at(at));
                     if abs >= r.end() {
                         self.auto.ramps[i] = None;
@@ -873,7 +1038,13 @@ impl Executor {
         }
     }
 
-    fn process_chunk(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], at: usize, len: usize) {
+    fn process_chunk(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        at: usize,
+        len: usize,
+    ) {
         for oi in 0..self.order.len() {
             let ni = self.order[oi];
 
@@ -928,7 +1099,10 @@ impl Executor {
                     }
                     node.fader.apply(buf, ch);
                     self.peaks.note(ni, peak(buf));
-                    if let Some(dst) = outputs.get_mut(k).and_then(|b| b.get_mut(at * ch..(at + len) * ch)) {
+                    if let Some(dst) = outputs
+                        .get_mut(k)
+                        .and_then(|b| b.get_mut(at * ch..(at + len) * ch))
+                    {
                         dst.copy_from_slice(buf);
                     }
                     continue;
@@ -944,11 +1118,16 @@ impl Executor {
                         for (i, b) in node.in_bufs.iter().enumerate() {
                             in_s[i] = &b[..len * node.in_ch[i]];
                         }
-                        let mut out_s: [&mut [f32]; MAX_PORTS] = [&mut [], &mut [], &mut [], &mut []];
+                        let mut out_s: [&mut [f32]; MAX_PORTS] =
+                            [&mut [], &mut [], &mut [], &mut []];
                         for (i, b) in outs.iter_mut().enumerate() {
                             out_s[i] = &mut b[..len * node.out_ch[i]];
                         }
-                        proc.process(&in_s[..node.in_bufs.len()], &mut out_s[..node.out_ch.len()], len);
+                        proc.process(
+                            &in_s[..node.in_bufs.len()],
+                            &mut out_s[..node.out_ch.len()],
+                            len,
+                        );
                     }
                     node.out_bufs = outs;
                 }
@@ -987,7 +1166,11 @@ impl Executor {
         for e in &mut self.edges {
             if e.feedback {
                 let src = &self.nodes[e.from_node];
-                let s = if e.tap == Tap::PreFader { &src.pre_bufs[e.from_slot] } else { &src.out_bufs[e.from_slot] };
+                let s = if e.tap == Tap::PreFader {
+                    &src.pre_bufs[e.from_slot]
+                } else {
+                    &src.out_bufs[e.from_slot]
+                };
                 let n = (len * src.out_ch[e.from_slot]).min(s.len()).min(e.fb.len());
                 e.fb[..n].copy_from_slice(&s[..n]);
                 e.fb_len = n;
@@ -1000,4 +1183,3 @@ impl Executor {
 fn peak(buf: &[f32]) -> f32 {
     buf.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
-

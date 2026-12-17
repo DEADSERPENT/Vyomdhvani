@@ -19,10 +19,7 @@ members = [
   "crates/plugin-host",
   "crates/ambisonics",
   "crates/spatial-engine",
-  "crates/audio-effects",
-  "crates/audio-dynamics",
   "crates/audio-io",
-  "crates/audio-buffer",
   "crates/audio-core",
   "crates/audio-encode",
   "tools/audio-lab",
@@ -30,11 +27,20 @@ members = [
   "setup/src-tauri",
 ]
 
+[workspace.lints.clippy]
+# Index loops over several parallel buffers, and fixed-size frame loops, are the normal shape of DSP code; rewriting them with
+# iterator adaptors or `as_chunks` would trade clarity for nothing.
+needless_range_loop = "allow"
+chunks_exact_to_as_chunks = "allow"
+
 [workspace.package]
 authors = ["Deadserpent Studios"]
 version = "0.1.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+# Vyomdhvani is proprietary software of Deadserpent Studios (see NOTICE.md). The crates are internal and never published, so
+# there is no SPDX identifier to claim: they inherit the licence file instead.
+license-file = "NOTICE.md"
+publish = false
 
 [workspace.dependencies]
 symphonia = { version = "0.6.1", default-features = false, features = [
@@ -61,13 +67,8 @@ rtrb = "0.4.1"
 flacenc = { version = "0.5.1", default-features = false }
 audio-output-wasapi = { path = "crates/audio-output-wasapi" }
 audio-hwtest = { path = "crates/audio-hwtest" }
-plugin-host = { path = "crates/plugin-host" }
 ambisonics = { path = "crates/ambisonics" }
-spatial-engine = { path = "crates/spatial-engine" }
-audio-effects = { path = "crates/audio-effects" }
-audio-dynamics = { path = "crates/audio-dynamics" }
 audio-io = { path = "crates/audio-io" }
-audio-buffer = { path = "crates/audio-buffer" }
 audio-core = { path = "crates/audio-core" }
 audio-encode = { path = "crates/audio-encode" }
 windows = "0.101.0"

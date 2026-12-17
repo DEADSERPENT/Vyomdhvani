@@ -1,3 +1,4 @@
+import { SlotBar } from "../components/SlotBar";
 import { LevelReadout } from "../components/LevelReadout";
 import { Headphones, Power, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -46,6 +47,7 @@ export default function Equalizer() {
       <Panel
         fig="Fig. 08" title="Magnitude response" bodyClass="p-0" className="min-h-[300px] flex-1"
         aside={<>
+          <SlotBar />
           <AutoGain />
           {params.eqSolo != null && <span className="chip chip-on">Solo band {params.eqSolo + 1}</span>}
           <span className={`chip ${active ? "chip-on" : ""}`}>{active ? `${active} active` : "flat · bit-exact"}</span>

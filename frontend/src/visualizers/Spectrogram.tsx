@@ -32,9 +32,35 @@ export function levelColour(db: number): [number, number, number] {
  * engine measures; time runs left to right, frequency runs up (20 Hz at the bottom, 20 kHz at the top).
  */
 export function Spectrogram({ active }: { active: boolean }) {
-  const cols = useRef<Float32Array[]>([]);
   const image = useRef<HTMLCanvasElement | null>(null);
-  const bands = useRef(128);
+  const bands = useRef(0);
+  const column = useRef<ImageData | null>(null);
+
+  /** The history lives in an offscreen canvas: a new frame scrolls it one pixel and paints one column, nothing else. */
+  const pushColumn = (levels: number[]) => {
+    const n = levels.length;
+    if (!image.current) image.current = document.createElement("canvas");
+    const off = image.current;
+    const octx = off.getContext("2d");
+    if (!octx) return;
+    if (off.width !== COLUMNS || off.height !== n || bands.current !== n) {
+      off.width = COLUMNS;
+      off.height = n;
+      bands.current = n;
+      octx.fillStyle = "rgb(17,16,14)";
+      octx.fillRect(0, 0, COLUMNS, n);
+      column.current = null;
+    }
+    octx.drawImage(off, -1, 0);
+    if (!column.current || column.current.height !== n) column.current = octx.createImageData(1, n);
+    const px = column.current.data;
+    for (let y = 0; y < n; y++) {
+      const [r, g, b] = levelColour(levels[n - 1 - y] ?? FLOOR_DB);
+      const i = y * 4;
+      px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = 255;
+    }
+    octx.putImageData(column.current, COLUMNS - 1, 0);
+  };
 
   useEffect(() => {
     if (!active) return;
@@ -42,9 +68,7 @@ export function Spectrogram({ active }: { active: boolean }) {
     const tick = async () => {
       const s = await bridge.spectrum().catch(() => null);
       if (!live || !s) return;
-      bands.current = s.post.length;
-      cols.current.push(Float32Array.from(s.post));
-      if (cols.current.length > COLUMNS) cols.current.shift();
+      pushColumn(s.post);
     };
     void tick();
     const id = window.setInterval(() => void tick(), 80);
@@ -52,33 +76,16 @@ export function Spectrogram({ active }: { active: boolean }) {
       live = false;
       window.clearInterval(id);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
+  // Only redraw while frames are arriving; paused, the picture is still and costs nothing.
   const ref = useCanvas(
     (ctx, w, h) => {
       const L = 38, B = 16, pw = Math.max(1, w - L - 6), ph = Math.max(1, h - B - 6);
-      const n = bands.current, count = cols.current.length;
-      if (!image.current) image.current = document.createElement("canvas");
-      const off = image.current;
-      if (off.width !== COLUMNS || off.height !== n) {
-        off.width = COLUMNS;
-        off.height = n;
-      }
-      const octx = off.getContext("2d");
-      if (octx) {
-        const img = octx.createImageData(COLUMNS, n);
-        const px = img.data;
-        for (let x = 0; x < COLUMNS; x++) {
-          const col = cols.current[x - (COLUMNS - count)];
-          for (let y = 0; y < n; y++) {
-            const [r, g, b] = col ? levelColour(col[n - 1 - y] ?? FLOOR_DB) : [17, 16, 14];
-            const i = (y * COLUMNS + x) * 4;
-            px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = 255;
-          }
-        }
-        octx.putImageData(img, 0, 0);
+      if (image.current && bands.current > 0) {
         ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(off, L, 6, pw, ph);
+        ctx.drawImage(image.current, L, 6, pw, ph);
       }
       ctx.strokeStyle = C.rule;
       ctx.strokeRect(L + 0.5, 6.5, pw - 1, ph - 1);
@@ -98,8 +105,8 @@ export function Spectrogram({ active }: { active: boolean }) {
       ctx.textAlign = "right";
       ctx.fillText("now", L + pw, h - 6);
     },
-    [],
-    true,
+    [active],
+    active,
   );
 
   return <canvas ref={ref} className="block h-full w-full" role="img" aria-label="Spectrogram of the output: frequency upward, time to the right, level as colour" />;

@@ -45,7 +45,11 @@ fn k_weighting(fs: f64) -> [Biquad; 2] {
     let vb = vh.powf(0.4996667741545416);
     let a0 = 1.0 + k / q + k * k;
     let pre = Biquad {
-        b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
+        b: [
+            (vh + vb * k / q + k * k) / a0,
+            2.0 * (k * k - vh) / a0,
+            (vh - vb * k / q + k * k) / a0,
+        ],
         a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
         z: [0.0; 2],
     };
@@ -53,14 +57,23 @@ fn k_weighting(fs: f64) -> [Biquad; 2] {
     let (f0, q) = (38.13547087602444, 0.5003270373238773);
     let k = (PI * f0 / fs).tan();
     let a0 = 1.0 + k / q + k * k;
-    let rlb = Biquad { b: [1.0, -2.0, 1.0], a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0], z: [0.0; 2] };
+    let rlb = Biquad {
+        b: [1.0, -2.0, 1.0],
+        a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
+        z: [0.0; 2],
+    };
     [pre, rlb]
 }
 
 fn channel_weight(p: Option<SpeakerPosition>) -> f64 {
     match p {
         Some(SpeakerPosition::Lfe) => 0.0,
-        Some(SpeakerPosition::BackLeft | SpeakerPosition::BackRight | SpeakerPosition::SideLeft | SpeakerPosition::SideRight) => 1.41,
+        Some(
+            SpeakerPosition::BackLeft
+            | SpeakerPosition::BackRight
+            | SpeakerPosition::SideLeft
+            | SpeakerPosition::SideRight,
+        ) => 1.41,
         _ => 1.0,
     }
 }
@@ -131,14 +144,20 @@ pub fn measure_loudness(buf: &AudioBuffer) -> Loudness {
         if subs.len() < n {
             return Vec::new();
         }
-        subs.windows(n).map(|w| w.iter().sum::<f64>() / n as f64).collect()
+        subs.windows(n)
+            .map(|w| w.iter().sum::<f64>() / n as f64)
+            .collect()
     };
     let momentary = windows(4); // 400 ms, 100 ms hop (75 % overlap)
     let short_term = windows(30); // 3 s
 
     // Integrated: absolute gate, then relative gate 10 LU below the absolute-gated mean.
     let integrated = {
-        let above: Vec<f64> = momentary.iter().copied().filter(|&m| lufs(m) > ABSOLUTE_GATE_LUFS).collect();
+        let above: Vec<f64> = momentary
+            .iter()
+            .copied()
+            .filter(|&m| lufs(m) > ABSOLUTE_GATE_LUFS)
+            .collect();
         if above.is_empty() {
             None
         } else {
@@ -150,7 +169,11 @@ pub fn measure_loudness(buf: &AudioBuffer) -> Loudness {
 
     // Loudness range (Tech 3342): 3 s blocks, relative gate 20 LU, 10th to 95th percentile.
     let range_lu = {
-        let above: Vec<f64> = short_term.iter().copied().filter(|&m| lufs(m) > ABSOLUTE_GATE_LUFS).collect();
+        let above: Vec<f64> = short_term
+            .iter()
+            .copied()
+            .filter(|&m| lufs(m) > ABSOLUTE_GATE_LUFS)
+            .collect();
         if above.len() < 2 {
             None
         } else {
@@ -171,8 +194,16 @@ pub fn measure_loudness(buf: &AudioBuffer) -> Loudness {
             .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))))
             .filter(|x| x.is_finite())
     };
-    let tp = audio_diagnostics::true_peak(buf).into_iter().fold(0.0f64, f64::max);
-    let db = |x: f64| if x > 0.0 { 20.0 * x.log10() } else { f64::NEG_INFINITY };
+    let tp = audio_diagnostics::true_peak(buf)
+        .into_iter()
+        .fold(0.0f64, f64::max);
+    let db = |x: f64| {
+        if x > 0.0 {
+            20.0 * x.log10()
+        } else {
+            f64::NEG_INFINITY
+        }
+    };
 
     Loudness {
         integrated,
@@ -220,7 +251,11 @@ pub struct Checks {
 }
 
 fn db(x: f64) -> f64 {
-    if x <= 1e-12 { f64::NEG_INFINITY } else { 20.0 * x.log10() }
+    if x <= 1e-12 {
+        f64::NEG_INFINITY
+    } else {
+        20.0 * x.log10()
+    }
 }
 
 /// Measure `buf`. Non-finite samples are treated as silence.
@@ -244,7 +279,11 @@ pub fn measure_checks(buf: &AudioBuffer) -> Checks {
     }
     let n = frames.max(1) as f64;
     let rms: Vec<f64> = sq.iter().map(|q| (q / n).sqrt()).collect();
-    let crest_factor_db = peak.iter().zip(&rms).map(|(p, r)| if *r <= 1e-12 { 0.0 } else { db(*p) - db(*r) }).collect();
+    let crest_factor_db = peak
+        .iter()
+        .zip(&rms)
+        .map(|(p, r)| if *r <= 1e-12 { 0.0 } else { db(*p) - db(*r) })
+        .collect();
 
     // silence: 100 ms windows whose RMS over all channels is below the threshold, merged into spans
     let rate = buf.spec.sample_rate.max(1) as f64;
@@ -253,7 +292,11 @@ pub fn measure_checks(buf: &AudioBuffer) -> Checks {
     let mut start = 0usize;
     while start < frames {
         let end = (start + win).min(frames);
-        let mean_sq: f64 = buf.samples[start * ch..end * ch].iter().map(|v| (clean(*v) as f64).powi(2)).sum::<f64>() / ((end - start) * ch) as f64;
+        let mean_sq: f64 = buf.samples[start * ch..end * ch]
+            .iter()
+            .map(|v| (clean(*v) as f64).powi(2))
+            .sum::<f64>()
+            / ((end - start) * ch) as f64;
         silent_windows.push(db(mean_sq.sqrt()) < SILENCE_THRESHOLD_DB);
         start = end;
     }
@@ -265,20 +308,40 @@ pub fn measure_checks(buf: &AudioBuffer) -> Checks {
             while i < silent_windows.len() && silent_windows[i] {
                 i += 1;
             }
-            let (a, b) = (from as f64 * win as f64 / rate, (i * win).min(frames) as f64 / rate);
+            let (a, b) = (
+                from as f64 * win as f64 / rate,
+                (i * win).min(frames) as f64 / rate,
+            );
             if b - a >= MIN_SILENCE_SECS {
-                silence.push(SilenceSpan { start_secs: a, end_secs: b });
+                silence.push(SilenceSpan {
+                    start_secs: a,
+                    end_secs: b,
+                });
             }
         } else {
             i += 1;
         }
     }
     let duration = frames as f64 / rate;
-    let leading = silence.first().filter(|s| s.start_secs == 0.0).map_or(0.0, |s| s.end_secs);
-    let trailing = silence.last().filter(|s| (s.end_secs - duration).abs() < 1e-9).map_or(0.0, |s| s.end_secs - s.start_secs);
+    let leading = silence
+        .first()
+        .filter(|s| s.start_secs == 0.0)
+        .map_or(0.0, |s| s.end_secs);
+    let trailing = silence
+        .last()
+        .filter(|s| (s.end_secs - duration).abs() < 1e-9)
+        .map_or(0.0, |s| s.end_secs - s.start_secs);
 
     let balance_db = (ch == 2 && rms[0] > 1e-9 && rms[1] > 1e-9).then(|| db(rms[0]) - db(rms[1]));
-    Checks { crest_factor_db, dc_offset: sum.iter().map(|s| s / n).collect(), silence, leading_silence_secs: leading, trailing_silence_secs: trailing, balance_db, clipped_samples: clipped }
+    Checks {
+        crest_factor_db,
+        dc_offset: sum.iter().map(|s| s / n).collect(),
+        silence,
+        leading_silence_secs: leading,
+        trailing_silence_secs: trailing,
+        balance_db,
+        clipped_samples: clipped,
+    }
 }
 
 #[cfg(test)]
@@ -301,24 +364,43 @@ mod tests {
             assert!((i - -20.0).abs() < 0.1, "{rate} Hz: integrated {i:.3} LUFS");
             assert!((l.momentary_max.unwrap() - -20.0).abs() < 0.1);
             assert!((l.short_term_max.unwrap() - -20.0).abs() < 0.1);
-            assert!(l.range_lu.unwrap() < 0.1, "steady tone has no loudness range");
+            assert!(
+                l.range_lu.unwrap() < 0.1,
+                "steady tone has no loudness range"
+            );
         }
     }
 
     #[test]
     fn loudness_tracks_level_one_for_one() {
-        let a = measure_loudness(&diag::sine(48000, 10.0, 997.0, db_amp(-30.0), 2)).integrated.unwrap();
-        let b = measure_loudness(&diag::sine(48000, 10.0, 997.0, db_amp(-18.0), 2)).integrated.unwrap();
-        assert!((b - a - 12.0).abs() < 0.01, "12 dB louder must read 12 LU louder, got {}", b - a);
+        let a = measure_loudness(&diag::sine(48000, 10.0, 997.0, db_amp(-30.0), 2))
+            .integrated
+            .unwrap();
+        let b = measure_loudness(&diag::sine(48000, 10.0, 997.0, db_amp(-18.0), 2))
+            .integrated
+            .unwrap();
+        assert!(
+            (b - a - 12.0).abs() < 0.01,
+            "12 dB louder must read 12 LU louder, got {}",
+            b - a
+        );
     }
 
     #[test]
     fn silence_and_quiet_material_are_gated_out() {
-        assert!(measure_loudness(&diag::silence(48000, 5.0, 2)).integrated.is_none());
+        assert!(measure_loudness(&diag::silence(48000, 5.0, 2))
+            .integrated
+            .is_none());
         // -80 LUFS tone sits below the absolute gate.
-        assert!(measure_loudness(&diag::sine(48000, 5.0, 997.0, db_amp(-80.0), 2)).integrated.is_none());
+        assert!(
+            measure_loudness(&diag::sine(48000, 5.0, 997.0, db_amp(-80.0), 2))
+                .integrated
+                .is_none()
+        );
         // Shorter than one 400 ms block: no gated measurement.
-        assert!(measure_loudness(&diag::sine(48000, 0.3, 997.0, 0.5, 2)).integrated.is_none());
+        assert!(measure_loudness(&diag::sine(48000, 0.3, 997.0, 0.5, 2))
+            .integrated
+            .is_none());
     }
 
     #[test]
@@ -326,7 +408,8 @@ mod tests {
         // 10 s at -20 dBFS, then 10 s at -50 dBFS: the quiet part is more than 10 LU down, so the
         // integrated value is that of the loud part alone.
         let mut b = diag::sine(48000, 10.0, 997.0, db_amp(-20.0), 2);
-        b.samples.extend(diag::sine(48000, 10.0, 997.0, db_amp(-50.0), 2).samples);
+        b.samples
+            .extend(diag::sine(48000, 10.0, 997.0, db_amp(-50.0), 2).samples);
         let i = measure_loudness(&b).integrated.unwrap();
         assert!((i - -20.0).abs() < 0.1, "gated integrated {i:.3}");
     }
@@ -335,7 +418,8 @@ mod tests {
     fn loudness_range_reflects_a_level_step() {
         // 30 s at -20 and 30 s at -30 dBFS: short-term blocks split between the two levels.
         let mut b = diag::sine(48000, 30.0, 997.0, db_amp(-20.0), 2);
-        b.samples.extend(diag::sine(48000, 30.0, 997.0, db_amp(-30.0), 2).samples);
+        b.samples
+            .extend(diag::sine(48000, 30.0, 997.0, db_amp(-30.0), 2).samples);
         let lra = measure_loudness(&b).range_lu.unwrap();
         assert!((lra - 10.0).abs() < 0.5, "LRA {lra:.2} LU for a 10 dB step");
     }
@@ -346,9 +430,13 @@ mod tests {
         let mut buf = AudioBuffer::new(AudioSpec::new(48000, ChannelLayout::Surround51));
         let tone = diag::sine(48000, 5.0, 100.0, 0.5, 1);
         for s in &tone.samples {
-            buf.samples.extend_from_slice(&[0.0, 0.0, 0.0, *s, 0.0, 0.0]);
+            buf.samples
+                .extend_from_slice(&[0.0, 0.0, 0.0, *s, 0.0, 0.0]);
         }
-        assert!(measure_loudness(&buf).integrated.is_none(), "LFE-only material must not register");
+        assert!(
+            measure_loudness(&buf).integrated.is_none(),
+            "LFE-only material must not register"
+        );
 
         // The same tone in a surround channel reads 1.41 (+1.5 dB) higher than in a front channel.
         let place = |ch: usize| {
@@ -377,7 +465,10 @@ mod tests {
 
         fn stereo(l: impl Fn(usize) -> f32, r: impl Fn(usize) -> f32, secs: f64) -> AudioBuffer {
             let n = (48000.0 * secs) as usize;
-            AudioBuffer { spec: AudioSpec::new(48000, ChannelLayout::Stereo), samples: (0..n).flat_map(|i| [l(i), r(i)]).collect() }
+            AudioBuffer {
+                spec: AudioSpec::new(48000, ChannelLayout::Stereo),
+                samples: (0..n).flat_map(|i| [l(i), r(i)]).collect(),
+            }
         }
         fn sine(a: f32) -> impl Fn(usize) -> f32 {
             move |i| a * (2.0 * PI * 1000.0 * i as f64 / 48000.0).sin() as f32
@@ -385,21 +476,48 @@ mod tests {
 
         #[test]
         fn crest_factor_of_a_sine_is_3_db_and_of_a_square_is_0_db() {
-            let c = measure_checks(&stereo(sine(0.5), |i| if (i / 24) % 2 == 0 { 0.5 } else { -0.5 }, 1.0));
-            assert!((c.crest_factor_db[0] - 3.0103).abs() < 0.02, "{:?}", c.crest_factor_db);
+            let c = measure_checks(&stereo(
+                sine(0.5),
+                |i| if (i / 24) % 2 == 0 { 0.5 } else { -0.5 },
+                1.0,
+            ));
+            assert!(
+                (c.crest_factor_db[0] - 3.0103).abs() < 0.02,
+                "{:?}",
+                c.crest_factor_db
+            );
             assert!(c.crest_factor_db[1].abs() < 0.02, "{:?}", c.crest_factor_db);
         }
 
         #[test]
         fn dc_offset_balance_and_clipping_are_measured() {
             let c = measure_checks(&stereo(|i| 0.1 + sine(0.2)(i), sine(0.1), 1.0));
-            assert!((c.dc_offset[0] - 0.1).abs() < 1e-3 && c.dc_offset[1].abs() < 1e-3, "{:?}", c.dc_offset);
-            assert!(c.balance_db.unwrap() > 3.0, "the left is louder: {:?}", c.balance_db);
+            assert!(
+                (c.dc_offset[0] - 0.1).abs() < 1e-3 && c.dc_offset[1].abs() < 1e-3,
+                "{:?}",
+                c.dc_offset
+            );
+            assert!(
+                c.balance_db.unwrap() > 3.0,
+                "the left is louder: {:?}",
+                c.balance_db
+            );
             let c = measure_checks(&stereo(sine(0.3), sine(0.3), 1.0));
             assert!(c.balance_db.unwrap().abs() < 0.01 && c.clipped_samples == 0);
-            let hot = measure_checks(&stereo(|i| if i % 1000 == 0 { 1.0 } else { 0.1 }, |_| 0.1, 1.0));
-            assert_eq!(hot.clipped_samples, 48, "one clipped sample every 1000 frames over a second");
-            assert_eq!(measure_checks(&stereo(sine(0.3), |_| 0.0, 1.0)).balance_db, None, "a silent side has no balance");
+            let hot = measure_checks(&stereo(
+                |i| if i % 1000 == 0 { 1.0 } else { 0.1 },
+                |_| 0.1,
+                1.0,
+            ));
+            assert_eq!(
+                hot.clipped_samples, 48,
+                "one clipped sample every 1000 frames over a second"
+            );
+            assert_eq!(
+                measure_checks(&stereo(sine(0.3), |_| 0.0, 1.0)).balance_db,
+                None,
+                "a silent side has no balance"
+            );
         }
 
         #[test]
@@ -408,30 +526,64 @@ mod tests {
             let seg = |i: usize| -> f32 {
                 let t = i as f64 / 48000.0;
                 let tone = t < 1.0 || (2.0..2.3).contains(&t) || (2.6..3.1).contains(&t);
-                if tone { sine(0.3)(i) } else { 0.0 }
+                if tone {
+                    sine(0.3)(i)
+                } else {
+                    0.0
+                }
             };
             let c = measure_checks(&stereo(seg, seg, 4.3));
-            let spans: Vec<(f64, f64)> = c.silence.iter().map(|s| (s.start_secs, s.end_secs)).collect();
+            let spans: Vec<(f64, f64)> = c
+                .silence
+                .iter()
+                .map(|s| (s.start_secs, s.end_secs))
+                .collect();
             assert_eq!(spans.len(), 2, "{spans:?}");
-            assert!((spans[0].0 - 1.0).abs() < 0.11 && (spans[0].1 - 2.0).abs() < 0.11, "{spans:?}");
-            assert!((spans[1].0 - 3.1).abs() < 0.11 && (spans[1].1 - 4.3).abs() < 0.11, "{spans:?}");
+            assert!(
+                (spans[0].0 - 1.0).abs() < 0.11 && (spans[0].1 - 2.0).abs() < 0.11,
+                "{spans:?}"
+            );
+            assert!(
+                (spans[1].0 - 3.1).abs() < 0.11 && (spans[1].1 - 4.3).abs() < 0.11,
+                "{spans:?}"
+            );
             assert_eq!(c.leading_silence_secs, 0.0);
-            assert!((c.trailing_silence_secs - 1.2).abs() < 0.11, "{}", c.trailing_silence_secs);
+            assert!(
+                (c.trailing_silence_secs - 1.2).abs() < 0.11,
+                "{}",
+                c.trailing_silence_secs
+            );
             // leading silence
             let lead = |i: usize| if i < 24000 { 0.0 } else { sine(0.3)(i) };
             let c = measure_checks(&stereo(lead, lead, 2.0));
-            assert!((c.leading_silence_secs - 0.5).abs() < 0.11, "{}", c.leading_silence_secs);
+            assert!(
+                (c.leading_silence_secs - 0.5).abs() < 0.11,
+                "{}",
+                c.leading_silence_secs
+            );
         }
 
         #[test]
         fn degenerate_input_is_safe() {
-            let empty = AudioBuffer { spec: AudioSpec::new(48000, ChannelLayout::Stereo), samples: vec![] };
+            let empty = AudioBuffer {
+                spec: AudioSpec::new(48000, ChannelLayout::Stereo),
+                samples: vec![],
+            };
             let c = measure_checks(&empty);
-            assert_eq!((c.clipped_samples, c.silence.len(), c.balance_db), (0, 0, None));
-            let bad = AudioBuffer { spec: AudioSpec::new(48000, ChannelLayout::Mono), samples: vec![f32::NAN, f32::INFINITY, 0.5] };
+            assert_eq!(
+                (c.clipped_samples, c.silence.len(), c.balance_db),
+                (0, 0, None)
+            );
+            let bad = AudioBuffer {
+                spec: AudioSpec::new(48000, ChannelLayout::Mono),
+                samples: vec![f32::NAN, f32::INFINITY, 0.5],
+            };
             let c = measure_checks(&bad);
             assert!(c.crest_factor_db[0].is_finite() && c.dc_offset[0].is_finite());
-            let quiet = AudioBuffer { spec: AudioSpec::new(48000, ChannelLayout::Mono), samples: vec![0.0; 48000] };
+            let quiet = AudioBuffer {
+                spec: AudioSpec::new(48000, ChannelLayout::Mono),
+                samples: vec![0.0; 48000],
+            };
             let c = measure_checks(&quiet);
             assert_eq!(c.crest_factor_db, vec![0.0]);
             assert_eq!(c.silence.len(), 1);

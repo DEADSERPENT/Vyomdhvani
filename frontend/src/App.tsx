@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, FolderOpen, Info, Redo2, Undo2, X } from "lucide-react";
+import { Activity, AlertTriangle, AudioLines, BookOpen, FolderOpen, Gauge, Headphones, Info, Library as LibraryIcon, Orbit, Redo2, Settings2, SlidersVertical, Undo2, Upload, X, type LucideIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./services/audioBridge";
 import { Transport } from "./components/Transport";
 import { channelNames, fmtRate, fmtTime } from "./lib/format";
@@ -21,17 +22,17 @@ const SpatialLab = lazy(() => import("./pages/SpatialLab"));
 
 const VERSION = "0.1.0";
 
-const PAGES: { id: PageId; no: string; label: string }[] = [
-  { id: "bench", no: "01", label: "Bench" },
-  { id: "library", no: "02", label: "Library" },
-  { id: "spatial", no: "03", label: "Spatial" },
-  { id: "eq", no: "04", label: "EQ" },
-  { id: "dsp", no: "05", label: "DSP" },
-  { id: "mastering", no: "06", label: "Mastering" },
-  { id: "devices", no: "07", label: "Devices" },
-  { id: "export", no: "08", label: "Export" },
-  { id: "guide", no: "09", label: "Guide" },
-  { id: "settings", no: "10", label: "Settings" },
+const PAGES: { id: PageId; no: string; label: string; icon: LucideIcon }[] = [
+  { id: "bench", no: "01", label: "Bench", icon: Activity },
+  { id: "library", no: "02", label: "Library", icon: LibraryIcon },
+  { id: "spatial", no: "03", label: "Spatial", icon: Orbit },
+  { id: "eq", no: "04", label: "EQ", icon: SlidersVertical },
+  { id: "dsp", no: "05", label: "DSP", icon: AudioLines },
+  { id: "mastering", no: "06", label: "Mastering", icon: Gauge },
+  { id: "devices", no: "07", label: "Devices", icon: Headphones },
+  { id: "export", no: "08", label: "Export", icon: Upload },
+  { id: "guide", no: "09", label: "Guide", icon: BookOpen },
+  { id: "settings", no: "10", label: "Settings", icon: Settings2 },
 ];
 
 function Glyph({ size = 30 }: { size?: number }) {
@@ -47,7 +48,7 @@ function Glyph({ size = 30 }: { size?: number }) {
 function Rail({ onAbout }: { onAbout: () => void }) {
   const page = useStore((s) => s.page);
   return (
-    <nav className="hair-r flex w-[92px] shrink-0 flex-col items-center justify-between py-3" aria-label="Sections">
+    <nav className="rail-chassis flex w-[128px] shrink-0 flex-col items-center justify-between py-3" aria-label="Sections">
       <div className="flex flex-col items-center gap-5">
         <button type="button" onClick={onAbout} aria-label="About Vyomdhvani" className="cursor-pointer border-0 bg-transparent p-0 text-bone transition-colors hover:text-signal">
           <Glyph />
@@ -58,12 +59,12 @@ function Rail({ onAbout }: { onAbout: () => void }) {
             return (
               <li key={p.id}>
                 <button
-                  type="button" onClick={() => actions.setPage(p.id)} aria-current={on ? "page" : undefined}
-                  className={`group relative flex w-[82px] cursor-pointer flex-col items-start gap-0 border-0 px-3 py-1.5 text-left font-[inherit] transition-colors ${on ? "bg-signal/10 text-bone" : "bg-transparent text-mute hover:bg-bone/5 hover:text-bone-dim"}`}
+                  type="button" onClick={() => actions.setPage(p.id)} aria-current={on ? "page" : undefined} title={`${p.label}`}
+                  className="rail-key" data-on={on}
                 >
-                  {on && <motion.span layoutId="rail-mark" className="absolute top-0 bottom-0 left-0 w-[3px] bg-signal" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
-                  <span className={`num text-[10.5px] tracking-[0.2em] ${on ? "text-signal" : ""}`}>{p.no}</span>
-                  <span className="text-[11px] tracking-[0.1em] uppercase">{p.label}</span>
+                  <span className="hw-led" data-on={on} style={{ width: 6, height: 6 }} />
+                  <p.icon size={16} strokeWidth={1.6} aria-hidden />
+                  <span className="rail-legend"><span className="num">{p.no}</span>{p.label}</span>
                 </button>
               </li>
             );
@@ -95,7 +96,7 @@ function SignalStrip() {
   );
   const live = p.engine === "playing";
   return (
-    <div className="flex flex-col items-end gap-1" aria-label="Signal path">
+    <div className="lcd flex flex-col items-end gap-1 px-3 py-1.5" aria-label="Signal path">
       <div className="grid grid-cols-[auto_minmax(0,190px)_minmax(0,250px)] items-start gap-x-4 min-[1180px]:grid-cols-[auto_minmax(0,190px)_minmax(0,250px)_minmax(0,120px)] min-[1500px]:grid-cols-[auto_minmax(0,120px)_minmax(0,190px)_minmax(0,250px)_minmax(0,150px)]">
         <div className="pr-1" title={`Engine ${p.engine}`}>
           <div className="label">Engine</div>
@@ -140,7 +141,7 @@ function Header() {
   const title = PAGES.find((p) => p.id === page)!;
 
   return (
-    <header className="hair-b flex h-[78px] shrink-0 items-center justify-between gap-4 px-5 max-[1279px]:px-4 [@media(max-height:700px)]:h-[68px]">
+    <header className="chassis-top flex h-[78px] shrink-0 items-center justify-between gap-4 px-5 max-[1279px]:px-4 [@media(max-height:700px)]:h-[68px]">
       <div className="min-w-0">
         <div className="label mb-0.5 flex items-center gap-2 text-[10.5px]">
           <span className="fig">{title.no}</span><span>{title.label === "EQ" ? "Equaliser" : title.label === "Spatial" ? "Spatial lab" : title.label === "Mastering" ? "Mastering lab" : title.label}</span>
@@ -254,7 +255,7 @@ export default function App() {
 
   // The interface has rendered: let the shell swap the splash for this window.
   useEffect(() => {
-    if (isTauri) void import("@tauri-apps/api/core").then(({ invoke }) => invoke("show_main")).catch(() => {});
+    if (isTauri) void invoke("show_main").catch(() => {});
   }, []);
 
   // Warm up the Spatial page in the background: its 3D code and the listener's head scan, so opening it is instant.

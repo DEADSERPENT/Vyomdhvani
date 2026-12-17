@@ -75,7 +75,11 @@ pub struct AmbiBuffer {
 
 impl AmbiBuffer {
     pub fn silent(order: usize, sample_rate: u32, frames: usize) -> Self {
-        Self { order: order.min(MAX_ORDER), sample_rate, samples: vec![0.0; frames * channels_for(order.min(MAX_ORDER))] }
+        Self {
+            order: order.min(MAX_ORDER),
+            sample_rate,
+            samples: vec![0.0; frames * channels_for(order.min(MAX_ORDER))],
+        }
     }
 
     pub fn channels(&self) -> usize {
@@ -112,7 +116,13 @@ impl AmbiBuffer {
 }
 
 /// Encode one mono signal into a new buffer.
-pub fn encode_mono(mono: &[f32], sample_rate: u32, order: usize, azimuth_deg: f64, elevation_deg: f64) -> AmbiBuffer {
+pub fn encode_mono(
+    mono: &[f32],
+    sample_rate: u32,
+    order: usize,
+    azimuth_deg: f64,
+    elevation_deg: f64,
+) -> AmbiBuffer {
     let mut b = AmbiBuffer::silent(order, sample_rate, mono.len());
     b.add_mono(mono, azimuth_deg, elevation_deg, 1.0);
     b
@@ -127,7 +137,9 @@ fn invert(m: &mut [f64], n: usize) -> bool {
         inv[i * n + i] = 1.0;
     }
     for col in 0..n {
-        let piv = (col..n).max_by(|a, b| m[a * n + col].abs().total_cmp(&m[b * n + col].abs())).unwrap_or(col);
+        let piv = (col..n)
+            .max_by(|a, b| m[a * n + col].abs().total_cmp(&m[b * n + col].abs()))
+            .unwrap_or(col);
         if m[piv * n + col].abs() < 1e-14 {
             return false;
         }
@@ -197,7 +209,11 @@ impl Rotation {
         let rz = [cy, -sy, 0.0, sy, cy, 0.0, 0.0, 0.0, 1.0];
         let ry = [cp, 0.0, sp, 0.0, 1.0, 0.0, -sp, 0.0, cp];
         let rx = [1.0, 0.0, 0.0, 0.0, cr, -sr, 0.0, sr, cr];
-        Rotation(matmul(&matmul(&rz, &ry, 3, 3, 3), &rx, 3, 3, 3).try_into().unwrap_or([0.0; 9]))
+        Rotation(
+            matmul(&matmul(&rz, &ry, 3, 3, 3), &rx, 3, 3, 3)
+                .try_into()
+                .unwrap_or([0.0; 9]),
+        )
     }
 
     /// Turn the scene clockwise seen from above (the app's azimuth direction) by `deg`.
@@ -207,7 +223,11 @@ impl Rotation {
 
     pub fn apply(&self, v: [f64; 3]) -> [f64; 3] {
         let m = &self.0;
-        [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]]
+        [
+            m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+            m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+            m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+        ]
     }
 }
 
@@ -251,7 +271,9 @@ pub fn rotate(buf: &AmbiBuffer, r: &Rotation) -> AmbiBuffer {
     let mut out = AmbiBuffer::silent(buf.order, buf.sample_rate, buf.frames());
     for f in 0..buf.frames() {
         for i in 0..n {
-            out.samples[f * n + i] = (0..n).map(|j| d[i * n + j] as f32 * buf.samples[f * n + j]).sum();
+            out.samples[f * n + i] = (0..n)
+                .map(|j| d[i * n + j] as f32 * buf.samples[f * n + j])
+                .sum();
         }
     }
     out
@@ -281,7 +303,9 @@ fn legendre(n: usize, x: f64) -> f64 {
 /// Per-order weights g_n = P_n(cos(137.9 deg / (order + 1.51))) (Daniel), 1 for order 0.
 pub fn max_re_weights(order: usize) -> Vec<f64> {
     let theta = (137.9f64 / (order as f64 + 1.51)).to_radians();
-    (0..=order.min(MAX_ORDER)).map(|n| legendre(n, theta.cos())).collect()
+    (0..=order.min(MAX_ORDER))
+        .map(|n| legendre(n, theta.cos()))
+        .collect()
 }
 
 /// A decoder from Ambisonics to a speaker array.
@@ -328,11 +352,19 @@ impl Decoder {
                 }
             }
         }
-        Some(Self { order, speakers: l, matrix, dirs })
+        Some(Self {
+            order,
+            speakers: l,
+            matrix,
+            dirs,
+        })
     }
 
     pub fn from_speakers(order: usize, speakers: &[Speaker], weighting: Weighting) -> Option<Self> {
-        let dirs: Vec<(f64, f64)> = speakers.iter().map(|s| (s.azimuth_deg, s.elevation_deg)).collect();
+        let dirs: Vec<(f64, f64)> = speakers
+            .iter()
+            .map(|s| (s.azimuth_deg, s.elevation_deg))
+            .collect();
         Self::new(order, &dirs, weighting)
     }
 
@@ -347,7 +379,13 @@ impl Decoder {
     /// Speaker feeds for one frame of Ambisonic coefficients.
     pub fn decode_frame(&self, coeffs: &[f64]) -> Vec<f64> {
         let n = channels_for(self.order);
-        (0..self.speakers).map(|r| (0..n.min(coeffs.len())).map(|c| self.matrix[r * n + c] * coeffs[c]).sum()).collect()
+        (0..self.speakers)
+            .map(|r| {
+                (0..n.min(coeffs.len()))
+                    .map(|c| self.matrix[r * n + c] * coeffs[c])
+                    .sum()
+            })
+            .collect()
     }
 
     /// Decode a whole buffer to interleaved speaker feeds.
@@ -357,7 +395,9 @@ impl Decoder {
         let mut out = vec![0.0f32; src.frames() * self.speakers];
         for f in 0..src.frames() {
             for r in 0..self.speakers {
-                out[f * self.speakers + r] = (0..n).map(|c| self.matrix[r * n + c] as f32 * src.samples[f * n + c]).sum();
+                out[f * self.speakers + r] = (0..n)
+                    .map(|c| self.matrix[r * n + c] as f32 * src.samples[f * n + c])
+                    .sum();
             }
         }
         out
@@ -382,12 +422,18 @@ impl Decoder {
             return 180.0;
         }
         let s = direction(azimuth_deg, elevation_deg);
-        ((v[0] * s[0] + v[1] * s[1] + v[2] * s[2]) / norm).clamp(-1.0, 1.0).acos().to_degrees()
+        ((v[0] * s[0] + v[1] * s[1] + v[2] * s[2]) / norm)
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees()
     }
 
     /// Sum of squared speaker gains for a unit source: how loud it comes out (constant for a good array).
     pub fn power_gain(&self, azimuth_deg: f64, elevation_deg: f64) -> f64 {
-        self.decode_frame(&encode_gains(self.order, azimuth_deg, elevation_deg)).iter().map(|x| x * x).sum()
+        self.decode_frame(&encode_gains(self.order, azimuth_deg, elevation_deg))
+            .iter()
+            .map(|x| x * x)
+            .sum()
     }
 }
 
@@ -396,7 +442,9 @@ mod tests {
     use super::*;
 
     fn lcg(seed: &mut u64) -> f64 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (*seed >> 11) as f64 / (1u64 << 53) as f64
     }
 
@@ -436,13 +484,34 @@ mod tests {
     fn first_order_matches_the_ambix_definition_in_the_apps_directions() {
         let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-12);
         // W, Y (left), Z (up), X (front)
-        assert!(near(&encode_gains(1, 0.0, 0.0), &[1.0, 0.0, 0.0, 1.0]), "front");
-        assert!(near(&encode_gains(1, -90.0, 0.0), &[1.0, 1.0, 0.0, 0.0]), "the app's -90 degrees is the listener's left");
-        assert!(near(&encode_gains(1, 90.0, 0.0), &[1.0, -1.0, 0.0, 0.0]), "right");
-        assert!(near(&encode_gains(1, 0.0, 90.0), &[1.0, 0.0, 1.0, 0.0]), "up");
-        assert!(near(&encode_gains(1, 180.0, 0.0), &[1.0, 0.0, 0.0, -1.0]), "behind");
-        assert_eq!((channels_for(0), channels_for(1), channels_for(3)), (1, 4, 16));
-        assert_eq!((order_for(9), order_for(10), degree_of(15), degree_of(4)), (Some(2), None, 3, 2));
+        assert!(
+            near(&encode_gains(1, 0.0, 0.0), &[1.0, 0.0, 0.0, 1.0]),
+            "front"
+        );
+        assert!(
+            near(&encode_gains(1, -90.0, 0.0), &[1.0, 1.0, 0.0, 0.0]),
+            "the app's -90 degrees is the listener's left"
+        );
+        assert!(
+            near(&encode_gains(1, 90.0, 0.0), &[1.0, -1.0, 0.0, 0.0]),
+            "right"
+        );
+        assert!(
+            near(&encode_gains(1, 0.0, 90.0), &[1.0, 0.0, 1.0, 0.0]),
+            "up"
+        );
+        assert!(
+            near(&encode_gains(1, 180.0, 0.0), &[1.0, 0.0, 0.0, -1.0]),
+            "behind"
+        );
+        assert_eq!(
+            (channels_for(0), channels_for(1), channels_for(3)),
+            (1, 4, 16)
+        );
+        assert_eq!(
+            (order_for(9), order_for(10), degree_of(15), degree_of(4)),
+            (Some(2), None, 3, 2)
+        );
     }
 
     #[test]
@@ -464,8 +533,16 @@ mod tests {
         }
         for i in 0..n {
             for j in 0..n {
-                let want = if i == j { 4.0 * PI / (2 * degree_of(i) + 1) as f64 } else { 0.0 };
-                assert!((gram[i * n + j] - want).abs() < 1e-10, "<Y{i},Y{j}> = {} want {want}", gram[i * n + j]);
+                let want = if i == j {
+                    4.0 * PI / (2 * degree_of(i) + 1) as f64
+                } else {
+                    0.0
+                };
+                assert!(
+                    (gram[i * n + j] - want).abs() < 1e-10,
+                    "<Y{i},Y{j}> = {} want {want}",
+                    gram[i * n + j]
+                );
             }
         }
     }
@@ -479,8 +556,14 @@ mod tests {
             let cosg = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             let (ya, yb) = (harmonics(3, a), harmonics(3, b));
             for deg in 0..=3usize {
-                let sum: f64 = (deg * deg..(deg + 1) * (deg + 1)).map(|i| ya[i] * yb[i]).sum();
-                assert!((sum - legendre(deg, cosg)).abs() < 1e-12, "degree {deg}: {sum} vs {}", legendre(deg, cosg));
+                let sum: f64 = (deg * deg..(deg + 1) * (deg + 1))
+                    .map(|i| ya[i] * yb[i])
+                    .sum();
+                assert!(
+                    (sum - legendre(deg, cosg)).abs() < 1e-12,
+                    "degree {deg}: {sum} vs {}",
+                    legendre(deg, cosg)
+                );
             }
         }
     }
@@ -492,7 +575,9 @@ mod tests {
             let d = random_dir(&mut seed);
             let y = harmonics(3, d);
             for deg in 0..=3usize {
-                let e: f64 = (deg * deg..(deg + 1) * (deg + 1)).map(|i| y[i] * y[i]).sum();
+                let e: f64 = (deg * deg..(deg + 1) * (deg + 1))
+                    .map(|i| y[i] * y[i])
+                    .sum();
                 assert!((e - 1.0).abs() < 1e-12, "degree {deg}: {e}");
             }
         }
@@ -504,18 +589,27 @@ mod tests {
         for order in 1..=3usize {
             let n = channels_for(order);
             for _ in 0..8 {
-                let r = Rotation::from_euler_deg(360.0 * lcg(&mut seed) - 180.0, 180.0 * lcg(&mut seed) - 90.0, 360.0 * lcg(&mut seed) - 180.0);
+                let r = Rotation::from_euler_deg(
+                    360.0 * lcg(&mut seed) - 180.0,
+                    180.0 * lcg(&mut seed) - 90.0,
+                    360.0 * lcg(&mut seed) - 180.0,
+                );
                 let d = rotation_matrix(order, &r);
                 let dt = transpose(&d, n, n);
                 let id = matmul(&d, &dt, n, n, n);
                 for i in 0..n {
                     for j in 0..n {
-                        assert!((id[i * n + j] - if i == j { 1.0 } else { 0.0 }).abs() < 1e-9, "order {order}: D D^T not identity at {i},{j}");
+                        assert!(
+                            (id[i * n + j] - if i == j { 1.0 } else { 0.0 }).abs() < 1e-9,
+                            "order {order}: D D^T not identity at {i},{j}"
+                        );
                     }
                 }
                 let src = random_dir(&mut seed);
                 let a = harmonics(order, src);
-                let rotated: Vec<f64> = (0..n).map(|i| (0..n).map(|j| d[i * n + j] * a[j]).sum()).collect();
+                let rotated: Vec<f64> = (0..n)
+                    .map(|i| (0..n).map(|j| d[i * n + j] * a[j]).sum())
+                    .collect();
                 let want = harmonics(order, r.apply(src));
                 for (x, y) in rotated.iter().zip(&want) {
                     assert!((x - y).abs() < 1e-9, "order {order}: {x} vs {y}");
@@ -530,18 +624,42 @@ mod tests {
         let scene = encode_mono(&mono, 48000, 3, 20.0, 15.0);
         let turned = rotate(&scene, &Rotation::clockwise_deg(75.0));
         let expect = encode_mono(&mono, 48000, 3, 95.0, 15.0);
-        let worst = turned.samples.iter().zip(&expect.samples).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 1e-5, "yaw by 75 degrees differs from re-encoding at 95 degrees by {worst}");
+        let worst = turned
+            .samples
+            .iter()
+            .zip(&expect.samples)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-5,
+            "yaw by 75 degrees differs from re-encoding at 95 degrees by {worst}"
+        );
         let back = rotate(&turned, &Rotation::clockwise_deg(-75.0));
-        assert!(back.samples.iter().zip(&scene.samples).all(|(a, b)| (a - b).abs() < 1e-5), "rotating back restores the scene");
+        assert!(
+            back.samples
+                .iter()
+                .zip(&scene.samples)
+                .all(|(a, b)| (a - b).abs() < 1e-5),
+            "rotating back restores the scene"
+        );
         // pitch: a source straight ahead lifted by 30 degrees
-        let up = rotate(&encode_mono(&mono, 48000, 2, 0.0, 0.0), &Rotation::from_euler_deg(0.0, -30.0, 0.0));
+        let up = rotate(
+            &encode_mono(&mono, 48000, 2, 0.0, 0.0),
+            &Rotation::from_euler_deg(0.0, -30.0, 0.0),
+        );
         let want = encode_mono(&mono, 48000, 2, 0.0, 30.0);
-        assert!(up.samples.iter().zip(&want.samples).all(|(a, b)| (a - b).abs() < 1e-5));
+        assert!(up
+            .samples
+            .iter()
+            .zip(&want.samples)
+            .all(|(a, b)| (a - b).abs() < 1e-5));
     }
 
     fn dome(n: usize) -> Vec<(f64, f64)> {
-        sphere_points(n).into_iter().map(|p| (-p[1].atan2(p[0]).to_degrees(), p[2].asin().to_degrees())).collect()
+        sphere_points(n)
+            .into_iter()
+            .map(|p| (-p[1].atan2(p[0]).to_degrees(), p[2].asin().to_degrees()))
+            .collect()
     }
 
     #[test]
@@ -560,7 +678,11 @@ mod tests {
             hi = hi.max(p);
         }
         assert!(worst < 3.0, "worst localisation error {worst} degrees");
-        assert!(hi / lo < 1.2, "loudness varies by {} dB across the sphere", 10.0 * (hi / lo).log10());
+        assert!(
+            hi / lo < 1.2,
+            "loudness varies by {} dB across the sphere",
+            10.0 * (hi / lo).log10()
+        );
     }
 
     #[test]
@@ -569,7 +691,9 @@ mod tests {
         let dec = Decoder::new(3, &spk, Weighting::MaxRe).unwrap();
         for (k, (az, el)) in spk.iter().enumerate() {
             let g = dec.decode_frame(&encode_gains(3, *az, *el));
-            let best = (0..g.len()).max_by(|a, b| g[*a].abs().total_cmp(&g[*b].abs())).unwrap();
+            let best = (0..g.len())
+                .max_by(|a, b| g[*a].abs().total_cmp(&g[*b].abs()))
+                .unwrap();
             assert_eq!(best, k, "a source at speaker {k} peaks at speaker {best}");
         }
     }
@@ -580,7 +704,11 @@ mod tests {
         let ring: Vec<(f64, f64)> = (0..8).map(|i| (i as f64 * 45.0 - 180.0, 0.0)).collect();
         let dec = Decoder::new(3, &ring, Weighting::MaxRe).unwrap();
         for az in [-170.0, -100.0, -45.0, 0.0, 30.0, 90.0, 135.0] {
-            assert!(dec.localisation_error_deg(az, 0.0) < 8.0, "{az}: {}", dec.localisation_error_deg(az, 0.0));
+            assert!(
+                dec.localisation_error_deg(az, 0.0) < 8.0,
+                "{az}: {}",
+                dec.localisation_error_deg(az, 0.0)
+            );
         }
         let g = dec.decode_frame(&encode_gains(3, 0.0, 0.0));
         let front = ring.iter().position(|s| s.0 == 0.0).unwrap();
@@ -590,7 +718,10 @@ mod tests {
         let l = st.decode_frame(&encode_gains(1, -30.0, 0.0));
         let r = st.decode_frame(&encode_gains(1, 30.0, 0.0));
         assert!(l.iter().chain(&r).all(|x| x.is_finite()));
-        assert!((l[0] - r[1]).abs() < 1e-9 && (l[1] - r[0]).abs() < 1e-9, "symmetric");
+        assert!(
+            (l[0] - r[1]).abs() < 1e-9 && (l[1] - r[0]).abs() < 1e-9,
+            "symmetric"
+        );
         assert!(l[0] > l[1], "a source at the left speaker favours it");
         assert!(Decoder::new(1, &[], Weighting::Basic).is_none());
     }
@@ -603,17 +734,28 @@ mod tests {
         scene.add_mono(&tone, 90.0, 0.0, 0.5);
         // a left and a right copy of the same signal: the left-right harmonic cancels, front and height are zero
         let ch = scene.channels();
-        assert!(scene.samples.chunks_exact(ch).all(|f| f[1].abs() < 1e-6 && f[2].abs() < 1e-6 && f[3].abs() < 1e-6));
+        assert!(scene
+            .samples
+            .chunks_exact(ch)
+            .all(|f| f[1].abs() < 1e-6 && f[2].abs() < 1e-6 && f[3].abs() < 1e-6));
         let w0: f32 = scene.samples.chunks_exact(ch).map(|f| f[0]).sum();
         assert!(w0.abs() > 1.0, "the omni channel carries the sum");
         let fo = scene.with_order(1);
         assert_eq!((fo.channels(), fo.frames()), (4, 480));
         assert_eq!(scene.with_order(3).channels(), 16);
-        let quad = Decoder::new(2, &[(-45.0, 0.0), (45.0, 0.0), (-135.0, 0.0), (135.0, 0.0)], Weighting::MaxRe).unwrap();
+        let quad = Decoder::new(
+            2,
+            &[(-45.0, 0.0), (45.0, 0.0), (-135.0, 0.0), (135.0, 0.0)],
+            Weighting::MaxRe,
+        )
+        .unwrap();
         let out = quad.decode(&scene);
         assert_eq!(out.len(), 480 * 4);
         assert!(out.iter().all(|x| x.is_finite()));
         let w = max_re_weights(3);
-        assert!(w[0] == 1.0 && w.windows(2).all(|p| p[1] < p[0]) && w[3] > 0.0, "{w:?}");
+        assert!(
+            w[0] == 1.0 && w.windows(2).all(|p| p[1] < p[0]) && w[3] > 0.0,
+            "{w:?}"
+        );
     }
 }

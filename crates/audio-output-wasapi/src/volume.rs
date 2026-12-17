@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::core::implement;
-use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl};
+use windows::Win32::Media::Audio::Endpoints::{
+    IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
+};
 use windows::Win32::Media::Audio::AUDIO_VOLUME_NOTIFICATION_DATA;
 use windows::Win32::System::Com::CLSCTX_ALL;
 
@@ -36,7 +38,10 @@ impl IAudioEndpointVolumeCallback_Impl for Notifier_Impl {
         if !pnotify.is_null() {
             // SAFETY: Windows passes a valid notification record for the duration of the call.
             let d = unsafe { &*pnotify };
-            (self.cb)(VolumeState { volume: d.fMasterVolume.clamp(0.0, 1.0), muted: d.bMuted.as_bool() });
+            (self.cb)(VolumeState {
+                volume: d.fMasterVolume.clamp(0.0, 1.0),
+                muted: d.bMuted.as_bool(),
+            });
         }
         Ok(())
     }
@@ -68,8 +73,13 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
 impl VolumeController {
     fn ask<T>(&self, make: impl FnOnce(mpsc::Sender<Result<T>>) -> Cmd) -> Result<T> {
         let (rtx, rrx) = mpsc::channel();
-        self.tx.as_ref().ok_or_else(|| WasapiError("volume controller closed".into()))?.send(make(rtx)).map_err(|_| WasapiError("volume thread exited".into()))?;
-        rrx.recv_timeout(REPLY_TIMEOUT).map_err(|_| WasapiError("volume request timed out".into()))?
+        self.tx
+            .as_ref()
+            .ok_or_else(|| WasapiError("volume controller closed".into()))?
+            .send(make(rtx))
+            .map_err(|_| WasapiError("volume thread exited".into()))?;
+        rrx.recv_timeout(REPLY_TIMEOUT)
+            .map_err(|_| WasapiError("volume request timed out".into()))?
     }
 
     pub fn get(&self) -> Result<VolumeState> {
@@ -88,7 +98,10 @@ impl VolumeController {
 /// Open the volume control of a render endpoint (`None` = default). `on_change` runs on a Windows
 /// audio service thread whenever the volume or mute changes from anywhere (keyboard keys, mixer,
 /// this app); keep it quick and non-blocking.
-pub fn open_volume(selector: Option<&str>, on_change: impl Fn(VolumeState) + Send + Sync + 'static) -> Result<VolumeController> {
+pub fn open_volume(
+    selector: Option<&str>,
+    on_change: impl Fn(VolumeState) + Send + Sync + 'static,
+) -> Result<VolumeController> {
     let selector = selector.map(str::to_string);
     let cb: Callback = Arc::new(on_change);
     let (tx, rx) = mpsc::channel::<Cmd>();
@@ -97,19 +110,25 @@ pub fn open_volume(selector: Option<&str>, on_change: impl Fn(VolumeState) + Sen
     let join = std::thread::Builder::new()
         .name("wasapi-volume".into())
         .spawn(move || {
-            let setup = (|| -> Result<(ComGuard, IAudioEndpointVolume, IAudioEndpointVolumeCallback)> {
-                let com = ComGuard::new()?;
-                let dev = open_device(selector.as_deref())?;
-                let ep: IAudioEndpointVolume = unsafe { dev.Activate(CLSCTX_ALL, None)? };
-                let client: IAudioEndpointVolumeCallback = Notifier { cb }.into();
-                unsafe { ep.RegisterControlChangeNotify(&client)? };
-                Ok((com, ep, client))
-            })();
+            let setup =
+                (|| -> Result<(ComGuard, IAudioEndpointVolume, IAudioEndpointVolumeCallback)> {
+                    let com = ComGuard::new()?;
+                    let dev = open_device(selector.as_deref())?;
+                    let ep: IAudioEndpointVolume = unsafe { dev.Activate(CLSCTX_ALL, None)? };
+                    let client: IAudioEndpointVolumeCallback = Notifier { cb }.into();
+                    unsafe { ep.RegisterControlChangeNotify(&client)? };
+                    Ok((com, ep, client))
+                })();
             match setup {
                 Ok((_com, ep, client)) => {
                     let _ = ready_tx.send(Ok(()));
                     let state = |ep: &IAudioEndpointVolume| -> Result<VolumeState> {
-                        unsafe { Ok(VolumeState { volume: ep.GetMasterVolumeLevelScalar()?, muted: ep.GetMute()?.as_bool() }) }
+                        unsafe {
+                            Ok(VolumeState {
+                                volume: ep.GetMasterVolumeLevelScalar()?,
+                                muted: ep.GetMute()?.as_bool(),
+                            })
+                        }
                     };
                     while let Ok(cmd) = rx.recv() {
                         match cmd {
@@ -117,10 +136,15 @@ pub fn open_volume(selector: Option<&str>, on_change: impl Fn(VolumeState) + Sen
                                 let _ = r.send(state(&ep));
                             }
                             Cmd::SetVolume(v, r) => {
-                                let _ = r.send(unsafe { ep.SetMasterVolumeLevelScalar(v, std::ptr::null()) }.map_err(Into::into));
+                                let _ = r.send(
+                                    unsafe { ep.SetMasterVolumeLevelScalar(v, std::ptr::null()) }
+                                        .map_err(Into::into),
+                                );
                             }
                             Cmd::SetMute(m, r) => {
-                                let _ = r.send(unsafe { ep.SetMute(m, std::ptr::null()) }.map_err(Into::into));
+                                let _ = r.send(
+                                    unsafe { ep.SetMute(m, std::ptr::null()) }.map_err(Into::into),
+                                );
                             }
                         }
                     }
@@ -137,7 +161,10 @@ pub fn open_volume(selector: Option<&str>, on_change: impl Fn(VolumeState) + Sen
         .map_err(|e| WasapiError(format!("could not start the volume thread: {e}")))?;
 
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(VolumeController { tx: Some(tx), join: Some(join) }),
+        Ok(Ok(())) => Ok(VolumeController {
+            tx: Some(tx),
+            join: Some(join),
+        }),
         Ok(Err(e)) => {
             let _ = join.join();
             Err(e)
@@ -163,7 +190,11 @@ mod tests {
         assert!((0.0..=1.0).contains(&original.volume));
 
         // Nudge by 1% and restore: inaudible, but proves set, get and the change notification.
-        let nudged = if original.volume > 0.5 { original.volume - 0.01 } else { original.volume + 0.01 };
+        let nudged = if original.volume > 0.5 {
+            original.volume - 0.01
+        } else {
+            original.volume + 0.01
+        };
         ctl.set_volume(nudged).expect("set volume");
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while events.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
@@ -173,10 +204,23 @@ mod tests {
         ctl.set_volume(original.volume).expect("restore volume");
         let restored = ctl.get().unwrap();
 
-        assert!((got.volume - nudged).abs() < 0.02, "wrote {nudged}, read back {}", got.volume);
-        assert!((restored.volume - original.volume).abs() < 0.02, "volume not restored");
-        assert!(!events.lock().unwrap().is_empty(), "no change notification arrived");
-        assert_eq!(restored.muted, original.muted, "mute state must be untouched");
+        assert!(
+            (got.volume - nudged).abs() < 0.02,
+            "wrote {nudged}, read back {}",
+            got.volume
+        );
+        assert!(
+            (restored.volume - original.volume).abs() < 0.02,
+            "volume not restored"
+        );
+        assert!(
+            !events.lock().unwrap().is_empty(),
+            "no change notification arrived"
+        );
+        assert_eq!(
+            restored.muted, original.muted,
+            "mute state must be untouched"
+        );
     }
 
     #[test]

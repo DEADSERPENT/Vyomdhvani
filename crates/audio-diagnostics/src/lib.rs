@@ -13,7 +13,11 @@ fn mono_to_buffer(rate: u32, mono: Vec<f32>, channels: usize) -> AudioBuffer {
         }
     }
     AudioBuffer {
-        spec: AudioSpec { sample_rate: rate, channels, layout: ChannelLayout::from_channel_count(channels) },
+        spec: AudioSpec {
+            sample_rate: rate,
+            channels,
+            layout: ChannelLayout::from_channel_count(channels),
+        },
         samples,
     }
 }
@@ -24,7 +28,9 @@ pub fn silence(rate: u32, secs: f64, channels: usize) -> AudioBuffer {
 
 pub fn sine(rate: u32, secs: f64, freq: f64, amp: f32, channels: usize) -> AudioBuffer {
     let n = (secs * rate as f64) as usize;
-    let v = (0..n).map(|i| (amp as f64 * (2.0 * PI * freq * i as f64 / rate as f64).sin()) as f32).collect();
+    let v = (0..n)
+        .map(|i| (amp as f64 * (2.0 * PI * freq * i as f64 / rate as f64).sin()) as f32)
+        .collect();
     mono_to_buffer(rate, v, channels)
 }
 
@@ -63,20 +69,25 @@ impl XorShift {
 pub fn white_noise(rate: u32, secs: f64, amp: f32, channels: usize) -> AudioBuffer {
     let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
     let n = (secs * rate as f64) as usize;
-    mono_to_buffer(rate, (0..n).map(|_| rng.next_f32() * amp).collect(), channels)
+    mono_to_buffer(
+        rate,
+        (0..n).map(|_| rng.next_f32() * amp).collect(),
+        channels,
+    )
 }
 
 /// Deterministic pink noise (Paul Kellet filter).
 pub fn pink_noise(rate: u32, secs: f64, amp: f32, channels: usize) -> AudioBuffer {
     let mut rng = XorShift(0xD1B5_4A32_D192_ED03);
-    let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5, mut b6) = (0f32, 0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
+    let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5, mut b6) =
+        (0f32, 0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
     let n = (secs * rate as f64) as usize;
     let v = (0..n)
         .map(|_| {
             let w = rng.next_f32();
             b0 = 0.99886 * b0 + w * 0.0555179;
             b1 = 0.99332 * b1 + w * 0.0750759;
-            b2 = 0.96900 * b2 + w * 0.1538520;
+            b2 = 0.96900 * b2 + w * 0.153_852;
             b3 = 0.86650 * b3 + w * 0.3104856;
             b4 = 0.55000 * b4 + w * 0.5329522;
             b5 = -0.7616 * b5 - w * 0.0168980;
@@ -92,20 +103,27 @@ pub fn pink_noise(rate: u32, secs: f64, amp: f32, channels: usize) -> AudioBuffe
 pub fn stereo_tones(rate: u32, secs: f64, left_hz: f64, right_hz: f64, amp: f32) -> AudioBuffer {
     let n = (secs * rate as f64) as usize;
     let tone = |f: f64, i: usize| {
-        if f == 0.0 { 0.0 } else { (amp as f64 * (2.0 * PI * f * i as f64 / rate as f64).sin()) as f32 }
+        if f == 0.0 {
+            0.0
+        } else {
+            (amp as f64 * (2.0 * PI * f * i as f64 / rate as f64).sin()) as f32
+        }
     };
     let mut samples = Vec::with_capacity(n * 2);
     for i in 0..n {
         samples.push(tone(left_hz, i));
         samples.push(tone(right_hz, i));
     }
-    AudioBuffer { spec: AudioSpec::new(rate, ChannelLayout::Stereo), samples }
+    AudioBuffer {
+        spec: AudioSpec::new(rate, ChannelLayout::Stereo),
+        samples,
+    }
 }
 
 /// Phase-inverted stereo (L = -R) fixture.
 pub fn phase_inverted(rate: u32, secs: f64, freq: f64, amp: f32) -> AudioBuffer {
     let mut b = stereo_tones(rate, secs, freq, freq, amp);
-    for f in b.samples.chunks_exact_mut(2) {
+    for f in b.samples.as_chunks_mut::<2>().0 {
         f[1] = -f[0];
     }
     b
@@ -138,14 +156,21 @@ pub fn channel_id(rate: u32, layout: ChannelLayout, secs_each: f64) -> AudioBuff
     for (c, pos) in layout.positions().iter().enumerate() {
         let f = channel_tone_hz(*pos);
         // The LFE test is time-limited to 1 s.
-        let len = if *pos == SpeakerPosition::Lfe { seg.min(rate as usize) } else { seg };
+        let len = if *pos == SpeakerPosition::Lfe {
+            seg.min(rate as usize)
+        } else {
+            seg
+        };
         for i in 0..len {
             let env = (i.min(len - 1 - i).min(fade) as f64 / fade as f64).min(1.0);
             let v = amp * env * (2.0 * PI * f * i as f64 / rate as f64).sin();
             samples[(c * seg + i) * ch + c] = v as f32;
         }
     }
-    AudioBuffer { spec: AudioSpec::new(rate, layout), samples }
+    AudioBuffer {
+        spec: AudioSpec::new(rate, layout),
+        samples,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -163,7 +188,11 @@ pub struct Metrics {
 }
 
 pub fn dbfs(x: f64) -> f64 {
-    if x <= 0.0 { f64::NEG_INFINITY } else { 20.0 * x.log10() }
+    if x <= 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        20.0 * x.log10()
+    }
 }
 
 pub fn measure(buf: &AudioBuffer) -> Metrics {
@@ -190,7 +219,11 @@ pub fn measure(buf: &AudioBuffer) -> Metrics {
         frames,
         non_finite,
         channels: (0..ch)
-            .map(|c| ChannelMetrics { rms: (sq[c] / n).sqrt(), peak: peak[c], dc: sum[c] / n })
+            .map(|c| ChannelMetrics {
+                rms: (sq[c] / n).sqrt(),
+                peak: peak[c],
+                dc: sum[c] / n,
+            })
             .collect(),
     }
 }
@@ -205,7 +238,11 @@ pub fn correlation(buf: &AudioBuffer, a: usize, b: usize) -> f64 {
         aa += x * x;
         bb += y * y;
     }
-    if aa == 0.0 || bb == 0.0 { 0.0 } else { ab / (aa * bb).sqrt() }
+    if aa == 0.0 || bb == 0.0 {
+        0.0
+    } else {
+        ab / (aa * bb).sqrt()
+    }
 }
 
 /// Inter-sample (true) peak estimate per channel using 4x oversampling with a 32-tap
@@ -223,7 +260,11 @@ pub fn true_peak(buf: &AudioBuffer) -> Vec<f64> {
         let frac = p as f64 / PHASES as f64;
         for (i, tap) in k.iter_mut().enumerate() {
             let x = (i as f64 - TAPS as f64 + 1.0) - frac; // distance from the interpolation point
-            let sinc = if x.abs() < 1e-12 { 1.0 } else { (PI * x).sin() / (PI * x) };
+            let sinc = if x.abs() < 1e-12 {
+                1.0
+            } else {
+                (PI * x).sin() / (PI * x)
+            };
             let t = PI * x / TAPS as f64;
             let w = 0.42 + 0.5 * t.cos() + 0.08 * (2.0 * t).cos();
             *tap = (sinc * w) as f32;
@@ -273,8 +314,18 @@ mod tests {
                 (env * (2.0 * PI * 0.25 * i as f64 + PI / 4.0).sin()) as f32
             })
             .collect();
-        let b = AudioBuffer { spec: AudioSpec { sample_rate: 48000, channels: 1, layout: Some(ChannelLayout::Mono) }, samples };
-        assert!((measure(&b).channels[0].peak - 0.7071).abs() < 1e-3, "sample peak should sit at 0.707");
+        let b = AudioBuffer {
+            spec: AudioSpec {
+                sample_rate: 48000,
+                channels: 1,
+                layout: Some(ChannelLayout::Mono),
+            },
+            samples,
+        };
+        assert!(
+            (measure(&b).channels[0].peak - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3,
+            "sample peak should sit at 0.707"
+        );
         let tp = true_peak(&b)[0];
         assert!(tp > 0.995 && tp < 1.005, "true peak {tp}");
     }

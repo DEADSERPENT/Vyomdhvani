@@ -219,3 +219,160 @@ select.field { cursor: pointer; }
 /* chosen in Settings: reduced motion regardless of the system preference */
 html.reduce-motion .pulse, html.reduce-motion .busy-bar::after, html.reduce-motion .flow, html.reduce-motion .polar-sweep, html.reduce-motion .polar-wave { animation: none; }
 html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after { transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+
+
+/* ======================================================================================================
+   Hardware skin. Every key, lamp, fader, knob and window is drawn like the physical part it replaces:
+   moulded keys that sink when pressed, latching keys that stay down, jewelled LEDs, recessed readout glass,
+   and brushed faceplates held by screws. Unlayered on purpose: it sits above the utility classes but only sets
+   shape, gradient and shadow, never the state colours, so on/off/selected colouring keeps working.
+   ====================================================================================================== */
+:root {
+  --hw-lit: inset 0 1px 0 rgb(255 255 255 / 0.13), inset 0 -2px 0 rgb(0 0 0 / 0.38), 0 1px 0 rgb(255 255 255 / 0.04), 0 2px 4px rgb(0 0 0 / 0.55);
+  --hw-down: inset 0 2px 5px rgb(0 0 0 / 0.7), inset 0 0 0 1px rgb(0 0 0 / 0.35), 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+/* the moulded key: slight dome (light top to dark base), bevel, contact shadow */
+.btn, button[class*="border-rule-strong"], .hw-key {
+  border-radius: 3px;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.1) 0%, rgb(255 255 255 / 0.025) 46%, rgb(0 0 0 / 0.22) 100%);
+  box-shadow: var(--hw-lit);
+  text-shadow: 0 -1px 0 rgb(0 0 0 / 0.5);
+  transition: background-color 120ms var(--ease-out), box-shadow 90ms, transform 60ms, color 120ms, border-color 120ms;
+}
+.btn:hover:not(:disabled), button[class*="border-rule-strong"]:hover:not(:disabled), .hw-key:hover:not(:disabled) {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.16) 0%, rgb(255 255 255 / 0.05) 46%, rgb(0 0 0 / 0.18) 100%);
+}
+.btn:active:not(:disabled), button[class*="border-rule-strong"]:active:not(:disabled), .hw-key:active:not(:disabled) {
+  transform: translateY(1px);
+  background-image: linear-gradient(180deg, rgb(0 0 0 / 0.3) 0%, rgb(0 0 0 / 0.1) 100%);
+  box-shadow: var(--hw-down);
+}
+.btn:disabled, button[class*="border-rule-strong"]:disabled { box-shadow: none; background-image: none; text-shadow: none; }
+/* icon-only keys keep their moulded look instead of floating flat */
+.btn-ghost { border-color: rgb(0 0 0 / 0.55); }
+/* the lacquered signal key, the one you press to make something happen */
+.btn-signal {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.3) 0%, rgb(255 255 255 / 0.04) 50%, rgb(0 0 0 / 0.28) 100%);
+  border-color: #b8391f; text-shadow: 0 1px 0 rgb(255 255 255 / 0.25);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), inset 0 -2px 0 rgb(0 0 0 / 0.3), 0 0 14px rgb(255 90 54 / 0.28), 0 2px 4px rgb(0 0 0 / 0.55);
+}
+/* latching keys (switches, toggles, selected presets) stay physically down while engaged */
+button[aria-pressed="true"]:not(:disabled), button[role="switch"][aria-checked="true"]:not(:disabled), button[role="radio"][aria-checked="true"]:not(:disabled) {
+  background-image: linear-gradient(180deg, rgb(0 0 0 / 0.34) 0%, rgb(0 0 0 / 0.08) 100%);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.65), inset 0 0 0 1px rgb(0 0 0 / 0.3), 0 1px 0 rgb(255 255 255 / 0.05), 0 0 10px rgb(255 90 54 / 0.16);
+}
+
+/* jewelled LED: dark bezel, glass lens, bright core when lit */
+.hw-led {
+  position: relative; display: block; width: 9px; height: 9px; border-radius: 50%; flex: none;
+  background: radial-gradient(circle at 36% 30%, #5a554b 0%, #28251f 62%, #14120f 100%);
+  box-shadow: 0 0 0 1px #070605, 0 1px 0 rgb(255 255 255 / 0.08), inset 0 -1px 2px rgb(0 0 0 / 0.7);
+}
+.hw-led[data-on="true"] {
+  background: radial-gradient(circle at 36% 30%, #ffd2c4 0%, #ff6a45 34%, #d23a1a 100%);
+  box-shadow: 0 0 0 1px #3a0f06, 0 0 9px 1px rgb(255 90 54 / 0.8), 0 0 2px rgb(255 190 170 / 0.9), inset 0 -1px 2px rgb(120 20 0 / 0.5);
+}
+
+/* faceplate: brushed metal grain, bevelled edge, screws */
+.panel {
+  background:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0) 60px, rgb(0 0 0 / 0.18)),
+    var(--color-panel);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 -1px 0 rgb(0 0 0 / 0.5), inset 1px 0 0 rgb(255 255 255 / 0.025), 0 3px 8px rgb(0 0 0 / 0.45);
+  border-color: #0a0908; border-radius: 3px;
+}
+/* screws would collide with the registration ticks and header text, so the faceplate keeps bevel and grain only */
+.panel::before, .panel::after { border-color: rgb(233 228 216 / 0.35); }
+.module-head { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), inset 0 -1px 0 rgb(0 0 0 / 0.55), 0 1px 0 rgb(255 255 255 / 0.03); background: linear-gradient(180deg, rgb(255 255 255 / 0.06), rgb(0 0 0 / 0.14)); }
+
+/* readout glass and text fields sit below the faceplate */
+.lcd, .field {
+  border-radius: 2px; border-color: #0a0908;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.2) 70%, rgb(255 255 255 / 0.02)), #0c0b09;
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.75), inset 0 0 0 1px rgb(255 255 255 / 0.04), 0 1px 0 rgb(255 255 255 / 0.07);
+}
+.field:focus { box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.75), 0 0 0 1px var(--color-signal), 0 0 8px rgb(255 90 54 / 0.35); }
+.numeric-field input { border-radius: 2px; box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.7), 0 1px 0 rgb(255 255 255 / 0.06); }
+
+/* printed legend plates */
+.chip { border-radius: 2px; border-color: rgb(0 0 0 / 0.6); background-image: linear-gradient(180deg, rgb(255 255 255 / 0.07), rgb(0 0 0 / 0.2)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 1px 2px rgb(0 0 0 / 0.5); }
+.chip-on { text-shadow: 0 0 8px rgb(255 90 54 / 0.6); }
+
+/* slide pots in the slider: machined groove and a metal thumb */
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.07); }
+input[type="range"]::-webkit-slider-thumb {
+  width: 12px; height: 20px; margin-top: -8px; border-radius: 2px; border: 1px solid #070605;
+  background: linear-gradient(90deg, #7d786b 0%, #d9d3c4 38%, #f3eee2 50%, #a9a394 66%, #5c584d 100%);
+  box-shadow: 0 2px 3px rgb(0 0 0 / 0.65), inset 0 0 0 1px rgb(255 255 255 / 0.15);
+}
+input[type="range"]:hover::-webkit-slider-thumb { background: linear-gradient(90deg, #8a8576 0%, #e6e0d1 38%, #fff 50%, #b5afa0 66%, #686356 100%); transform: none; }
+input[type="range"]:active::-webkit-slider-thumb { background: linear-gradient(90deg, #8a3a28 0%, #ff8466 40%, #ffb09a 50%, #d4583a 66%, #7a2c1c 100%); }
+
+.knob-cap, .fader-cap rect { filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.65)); }
+
+/* the big transport key: a round, deep-dished button; lit vermilion while playing */
+button.hw-play { border-radius: 9999px; box-shadow: inset 0 2px 0 rgb(255 255 255 / 0.16), inset 0 -4px 6px rgb(0 0 0 / 0.45), 0 0 0 3px #0a0908, 0 0 0 4px rgb(255 255 255 / 0.07), 0 4px 8px rgb(0 0 0 / 0.6); background-image: radial-gradient(circle at 50% 22%, rgb(255 255 255 / 0.2), rgb(255 255 255 / 0) 58%); }
+.hw-play.bg-signal { box-shadow: inset 0 2px 0 rgb(255 255 255 / 0.4), inset 0 -4px 6px rgb(120 20 0 / 0.5), 0 0 0 3px #0a0908, 0 0 0 4px rgb(255 90 54 / 0.35), 0 0 18px rgb(255 90 54 / 0.45), 0 4px 8px rgb(0 0 0 / 0.6); }
+
+/* ---------- signal rack (Bench) ---------- */
+.rack-unit {
+  position: relative; display: grid; grid-template-columns: 22px 22px minmax(0, 1fr) auto 12px; align-items: center; gap: 10px;
+  padding: 5px 8px; border-radius: 3px; border: 1px solid #0a0908;
+  background: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.014) 0 1px, transparent 1px 3px), linear-gradient(180deg, rgb(255 255 255 / 0.06), rgb(0 0 0 / 0.2)), var(--color-panel-2);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 -1px 0 rgb(0 0 0 / 0.55), 0 2px 4px rgb(0 0 0 / 0.5);
+}
+.rack-off { opacity: 0.62; }
+.rack-num { font-size: 10px; letter-spacing: 0.1em; color: var(--color-mute); text-align: center; }
+.rack-led-btn { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 50%; }
+.rack-led-btn:is(span) { cursor: default; }
+.rack-body { display: grid; gap: 4px; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.rack-body:hover .rack-name { color: var(--color-signal); }
+.rack-name { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--color-bone-dim); text-shadow: 0 -1px 0 rgb(0 0 0 / 0.6); }
+.rack-lcd { display: block; padding: 3px 8px; font-size: 12px; line-height: 1.4; color: var(--color-bone); white-space: normal; overflow-wrap: anywhere; }
+.rack-off .rack-lcd { color: var(--color-mute); }
+.rack-ladder { display: grid; grid-auto-flow: column; gap: 2px; padding: 3px; border-radius: 2px; background: #0a0908; box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 255 255 / 0.06); }
+.rack-ladder i { display: block; width: 4px; height: 13px; border-radius: 1px; background: #1c1a16; }
+.rack-ladder[data-none="true"] { opacity: 0.25; }
+.rack-jack { width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, #050504 0 28%, #6a6558 30% 55%, #2a2722 58%); box-shadow: 0 1px 0 rgb(255 255 255 / 0.08); }
+/* the patch cable between two units: a rubber-coated lead with a signal pulse running down it while audio plays */
+.rack-cable { position: absolute; left: 31px; top: -1px; bottom: -1px; width: 4px; border-radius: 2px; overflow: hidden; background: linear-gradient(90deg, #2a1410, #7a2a1a 45%, #2a1410); box-shadow: 0 0 0 1px #0a0908; }
+.rack-cable[data-flow="true"]::after { content: ""; position: absolute; left: 0; right: 0; height: 5px; background: linear-gradient(180deg, transparent, #ffb09a, transparent); animation: flow 0.9s linear infinite; }
+@media (max-width: 1100px) { .rack-ladder i { width: 3px; } .rack-unit { gap: 8px; } }
+
+/* ---------- console chassis: rail, header, transport ---------- */
+.rail-chassis {
+  background: repeating-linear-gradient(0deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px), linear-gradient(90deg, #1b1a16, #14130f);
+  box-shadow: inset -1px 0 0 rgb(0 0 0 / 0.7), inset -2px 0 0 rgb(255 255 255 / 0.04), 2px 0 10px rgb(0 0 0 / 0.5); position: relative; z-index: 2;
+}
+.chassis-top {
+  align-items: center; justify-content: space-between; gap: 1rem; padding: 0 1.25rem; position: relative; z-index: 2;
+  background: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px), linear-gradient(180deg, #211f1a, #15130f);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), inset 0 -1px 0 rgb(0 0 0 / 0.7), 0 2px 10px rgb(0 0 0 / 0.5);
+}
+.console-bar {
+  position: relative; z-index: 2;
+  background: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px), linear-gradient(180deg, #1d1b17, #121110);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 2px 0 rgb(0 0 0 / 0.5), 0 -3px 10px rgb(0 0 0 / 0.45);
+}
+/* section selector: a row of interlocked keys, the active one sunk and lit */
+.rail-key {
+  position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 8px; width: 112px; margin: 2px 0; padding: 7px 8px;
+  border-radius: 3px; border: 1px solid #0a0908; font: inherit; color: var(--color-mute); cursor: pointer; text-align: left;
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.015) 50%, rgb(0 0 0 / 0.25));
+  background-color: #1f1d18; box-shadow: var(--hw-lit); transition: color 120ms, transform 60ms;
+}
+.rail-key > .hw-led { position: absolute; top: 5px; right: 5px; }
+.rail-key:hover { color: var(--color-bone); }
+.rail-key:active { transform: translateY(1px); }
+.rail-key[data-on="true"] {
+  color: var(--color-bone); background-color: #17150f;
+  background-image: linear-gradient(180deg, rgb(0 0 0 / 0.38), rgb(0 0 0 / 0.08));
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.75), inset 0 0 0 1px rgb(0 0 0 / 0.3), 0 1px 0 rgb(255 255 255 / 0.05), 0 0 12px rgb(255 90 54 / 0.14);
+}
+.rail-key[data-on="true"] svg { color: var(--color-signal); filter: drop-shadow(0 0 4px rgb(255 90 54 / 0.7)); }
+.rail-legend { display: grid; line-height: 1.15; font-size: 9.5px; letter-spacing: 0.03em; min-width: 0; overflow: hidden; text-transform: uppercase; text-shadow: 0 -1px 0 rgb(0 0 0 / 0.6); }
+.rail-legend .num { font-size: 8.5px; letter-spacing: 0.2em; color: var(--color-mute); }
+/* the title plate in the header and every instrument module head share the engraved strip */
+.hair-b.module-head { border-bottom-color: #0a0908; }

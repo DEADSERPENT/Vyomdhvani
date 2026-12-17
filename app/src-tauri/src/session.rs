@@ -54,14 +54,20 @@ pub fn parse(text: &str) -> Result<SessionFile, String> {
     if text.len() as u64 > MAX_BYTES {
         return Err("that file is too large to be a session".into());
     }
-    let mut s: SessionFile = serde_json::from_str(text).map_err(|e| format!("not a valid session file: {e}"))?;
+    let mut s: SessionFile =
+        serde_json::from_str(text).map_err(|e| format!("not a valid session file: {e}"))?;
     if s.format != FORMAT {
         return Err("this is not a Vyomdhvani session file".into());
     }
     if s.version == 0 || s.version > VERSION {
-        return Err(format!("this session was saved by a newer version of Vyomdhvani (format {})", s.version));
+        return Err(format!(
+            "this session was saved by a newer version of Vyomdhvani (format {})",
+            s.version
+        ));
     }
-    s.params.validate().map_err(|e| format!("the session has invalid settings: {e}"))?;
+    s.params
+        .validate()
+        .map_err(|e| format!("the session has invalid settings: {e}"))?;
     if s.name.chars().count() > MAX_NAME_CHARS || s.saved_with.chars().count() > MAX_NAME_CHARS {
         return Err("the session name is too long".into());
     }
@@ -85,24 +91,33 @@ pub fn parse(text: &str) -> Result<SessionFile, String> {
         }
     }
     if let Some(text) = &s.layout {
-        audio_spatial::layout_file::parse_layout(text).map_err(|e| format!("the session's speaker array is invalid: {e}"))?;
+        audio_spatial::layout_file::parse_layout(text)
+            .map_err(|e| format!("the session's speaker array is invalid: {e}"))?;
     }
     Ok(s)
 }
 
 /// Queue entries that no longer exist on disk, for the "missing files" notice.
 pub fn missing_files(s: &SessionFile) -> Vec<String> {
-    s.queue.iter().filter(|p| !Path::new(p).is_file()).cloned().collect()
+    s.queue
+        .iter()
+        .filter(|p| !Path::new(p).is_file())
+        .cloned()
+        .collect()
 }
 
 /// Validate, then write atomically. Returns the normalised text that was written.
 pub fn save(path: &Path, text: &str) -> Result<String, String> {
     let s = parse(text)?;
     let json = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
-    let mut tmp_name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     tmp_name.push(".part");
     let tmp = path.with_file_name(tmp_name);
-    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("cannot write the session file: {e}"))?;
+    std::fs::write(&tmp, json.as_bytes())
+        .map_err(|e| format!("cannot write the session file: {e}"))?;
     if path.exists() {
         std::fs::remove_file(path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -124,7 +139,8 @@ pub fn load(path: &Path) -> Result<SessionFile, String> {
     if meta.len() > MAX_BYTES {
         return Err("that file is too large to be a session".into());
     }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read the session file: {e}"))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("cannot read the session file: {e}"))?;
     parse(&text)
 }
 
@@ -133,7 +149,16 @@ mod tests {
     use super::*;
 
     fn params() -> crate::dto::ParamsDto {
-        crate::dto::ParamsDto { gain_db: 0.0, limiter_enabled: true, limiter_ceiling_db: -1.0, bass_management: false, eq: Vec::new(), fx: crate::dto::FxDto::default(), eq_solo: None, eq_auto_gain: false }
+        crate::dto::ParamsDto {
+            gain_db: 0.0,
+            limiter_enabled: true,
+            limiter_ceiling_db: -1.0,
+            bass_management: false,
+            eq: Vec::new(),
+            fx: crate::dto::FxDto::default(),
+            eq_solo: None,
+            eq_auto_gain: false,
+        }
     }
 
     fn sample() -> String {
@@ -149,7 +174,8 @@ mod tests {
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("vyom-session-test-{}-{name}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("vyom-session-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -166,7 +192,10 @@ mod tests {
         assert_eq!(back.queue_index, 1);
         assert_eq!(back.position_secs, 12.5);
         assert_eq!(back.hrtf.as_deref(), Some("builtin:mit_kemar_normal_pinna"));
-        assert!(!dir.join("mix.vydsession.part").exists(), "no temp file is left behind");
+        assert!(
+            !dir.join("mix.vydsession.part").exists(),
+            "no temp file is left behind"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -230,7 +259,10 @@ mod tests {
         let real = dir.join("real.wav");
         std::fs::write(&real, b"x").unwrap();
         let mut v: serde_json::Value = serde_json::from_str(&sample()).unwrap();
-        v["queue"] = serde_json::json!([real.display().to_string(), dir.join("gone.wav").display().to_string()]);
+        v["queue"] = serde_json::json!([
+            real.display().to_string(),
+            dir.join("gone.wav").display().to_string()
+        ]);
         let s = parse(&v.to_string()).unwrap();
         let missing = missing_files(&s);
         assert_eq!(missing.len(), 1);

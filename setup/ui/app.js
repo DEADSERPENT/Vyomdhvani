@@ -16,7 +16,6 @@ const S = {
   flow: "install",
   verify: null,
   steps: [],
-  log: [],
 };
 
 const I = {
@@ -59,6 +58,7 @@ function fillWave(pct) {
 }
 
 // ---------------------------------------------------------------- helpers
+const clock = (s) => { s = Math.max(0, Math.round(s)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`; };
 const mb = (n) => (n ? `${n} MB` : "");
 function set(html, cls = "") {
   view.className = "view " + cls;
@@ -92,7 +92,7 @@ function welcome() {
      </div></div>
      <div class="spacer"></div>
      <div class="actions"><button class="btn primary" data-act="install">Install</button><button class="btn ghost" data-act="customize">Customize</button></div>
-     <div class="note"><span>FOR YOUR ACCOUNT</span><span>${mb(i.payload_mb)}</span><span>NO ADMINISTRATOR RIGHTS</span></div>`,
+     <div class="note"><span>FOR YOUR ACCOUNT</span><span>${i.payload_mb ? `ABOUT ${i.payload_mb} MB OF DISK SPACE` : ""}</span><span>NO ADMINISTRATOR RIGHTS</span></div>`,
     S.customOpen ? "custom" : ""
   );
 }
@@ -104,7 +104,7 @@ const STAGE_INDEX = { prepare: 0, application: 1, audio: 2, resources: 3, regist
 function progress(label, title, steps) {
   showArt(S.flow === "remove" ? "dissolve" : "ribbons");
   S.steps = steps;
-  S.log = [];
+  S.t0 = performance.now();
   shell.classList.add("working");
   fillWave(0);
   set(
@@ -114,9 +114,8 @@ function progress(label, title, steps) {
      <div class="bar"><i id="bar"></i></div>
      <ul class="steps">${steps.map(([id, t], n) => `<li data-n="${n}"><span class="dot"></span>${t}</li>`).join("")}</ul>
      <div class="current mono" id="cur">&nbsp;</div>
-     <div class="spacer"></div>
-     <div class="log" id="log" aria-label="Details"></div>
-     <div class="actions"><button class="link" data-act="details">Show details</button></div>`
+     <div class="meta mono" id="meta"><span id="m-size">&nbsp;</span><span id="m-time">&nbsp;</span></div>
+     <div class="spacer"></div>`
   );
 }
 function onProgress({ percent, stage, message }) {
@@ -130,13 +129,13 @@ function onProgress({ percent, stage, message }) {
     const n = +li.dataset.n;
     li.className = stage === "done" || n < idx ? "done" : n === idx ? "active" : "";
   });
-  $("#cur").textContent = message;
-  if (S.log[S.log.length - 1] !== message) {
-    S.log.push(message);
-    const log = $("#log");
-    log.textContent = S.log.join("\n");
-    log.scrollTop = log.scrollHeight;
-  }
+  // The status line names the stage only; file names are never shown.
+  $("#cur").textContent = message.split(": ")[0];
+  const secs = (performance.now() - S.t0) / 1000;
+  const total = S.info?.payload_mb;
+  $("#m-size").textContent = total && stage !== "done" ? `${Math.min(total, Math.round((percent / 100) * total))} of ${total} MB` : "";
+  $("#m-time").textContent = percent >= 100 || stage === "done" ? `Finished in ${clock(secs)}`
+    : percent >= 8 && secs > 1.5 ? `${clock(secs)} elapsed · about ${clock(secs * (100 - percent) / percent)} remaining` : `${clock(secs)} elapsed`;
 }
 
 function done(problems) {
@@ -301,10 +300,6 @@ const actions = {
     if (f) S.opts.dir = f.value.trim();
     S.info.dir = "";
     startInstall("install");
-  },
-  details() {
-    const open = $("#log").classList.toggle("open");
-    $(".actions .link").textContent = open ? "Hide details" : "Show details";
   },
   doc(el) {
     invoke("open_document", { dir: S.opts.dir || S.info.dir, name: el.dataset.name });

@@ -5,8 +5,9 @@ use audio_types::ChannelLayout;
 use windows::core::{Interface, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, EDataFlow, IAudioClient, IAudioClient3, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    eConsole, eRender, EDataFlow, IAudioClient, IAudioClient3, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE,
+    AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
@@ -35,10 +36,18 @@ fn device_id(d: &IMMDevice) -> Result<String> {
 
 fn device_name(d: &IMMDevice) -> String {
     unsafe {
-        let Ok(store) = d.OpenPropertyStore(STGM_READ) else { return "(unknown)".into() };
-        let Ok(mut pv) = store.GetValue(&PKEY_Device_FriendlyName) else { return "(unknown)".into() };
+        let Ok(store) = d.OpenPropertyStore(STGM_READ) else {
+            return "(unknown)".into();
+        };
+        let Ok(mut pv) = store.GetValue(&PKEY_Device_FriendlyName) else {
+            return "(unknown)".into();
+        };
         let p = pv.Anonymous.Anonymous.Anonymous.pwszVal;
-        let name = if p.is_null() { "(unnamed)".to_string() } else { p.to_string().unwrap_or_default() };
+        let name = if p.is_null() {
+            "(unnamed)".to_string()
+        } else {
+            p.to_string().unwrap_or_default()
+        };
         let _ = PropVariantClear(&mut pv);
         name
     }
@@ -47,14 +56,20 @@ fn device_name(d: &IMMDevice) -> String {
 pub fn list_devices() -> Result<Vec<DeviceInfo>> {
     let _com = ComGuard::new()?;
     let en = enumerator()?;
-    let default_id = unsafe { en.GetDefaultAudioEndpoint(eRender, eConsole) }.ok().and_then(|d| device_id(&d).ok());
+    let default_id = unsafe { en.GetDefaultAudioEndpoint(eRender, eConsole) }
+        .ok()
+        .and_then(|d| device_id(&d).ok());
     let coll = unsafe { en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)? };
     let n = unsafe { coll.GetCount()? };
     let mut out = Vec::new();
     for i in 0..n {
         let d = unsafe { coll.Item(i)? };
         let id = device_id(&d)?;
-        out.push(DeviceInfo { is_default: default_id.as_deref() == Some(id.as_str()), name: device_name(&d), id });
+        out.push(DeviceInfo {
+            is_default: default_id.as_deref() == Some(id.as_str()),
+            name: device_name(&d),
+            id,
+        });
     }
     Ok(out)
 }
@@ -63,7 +78,8 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>> {
 /// given a new ID by a driver change).
 pub const DEVICE_UNAVAILABLE: &str =
     "The selected output device is not available. It may be unplugged or disabled, or its ID changed after a driver update.";
-pub const DEVICE_AMBIGUOUS: &str = "More than one output device matches that name. Choose one from the list.";
+pub const DEVICE_AMBIGUOUS: &str =
+    "More than one output device matches that name. Choose one from the list.";
 
 /// Resolve a selector to a device: `None`/"default" is the default render endpoint; otherwise an
 /// exact endpoint ID, then a unique case-insensitive name substring.
@@ -145,7 +161,13 @@ pub struct ProbeReport {
 /// Ask the shared-mode engine whether it accepts exactly this format.
 pub(crate) fn check_support(client: &IAudioClient, w: &WAVEFORMATEXTENSIBLE) -> Result<Support> {
     let mut closest: *mut WAVEFORMATEX = std::ptr::null_mut();
-    let hr = unsafe { client.IsFormatSupported(AUDCLNT_SHAREMODE_SHARED, std::ptr::addr_of!(*w) as *const WAVEFORMATEX, Some(&mut closest)) };
+    let hr = unsafe {
+        client.IsFormatSupported(
+            AUDCLNT_SHAREMODE_SHARED,
+            std::ptr::addr_of!(*w) as *const WAVEFORMATEX,
+            Some(&mut closest),
+        )
+    };
     let support = if hr.0 == 0 {
         Support::Yes
     } else if hr.0 == 1 && !closest.is_null() {
@@ -156,7 +178,10 @@ pub(crate) fn check_support(client: &IAudioClient, w: &WAVEFORMATEXTENSIBLE) -> 
         if !closest.is_null() {
             unsafe { CoTaskMemFree(Some(closest as *const _)) };
         }
-        return Err(WasapiError(format!("IsFormatSupported failed: 0x{:08X}", hr.0 as u32)));
+        return Err(WasapiError(format!(
+            "IsFormatSupported failed: 0x{:08X}",
+            hr.0 as u32
+        )));
     };
     if !closest.is_null() {
         unsafe { CoTaskMemFree(Some(closest as *const _)) };
@@ -166,7 +191,14 @@ pub(crate) fn check_support(client: &IAudioClient, w: &WAVEFORMATEXTENSIBLE) -> 
 
 /// Ask the endpoint whether it accepts exactly this format in exclusive mode (bypassing the mixer).
 pub(crate) fn check_exclusive(client: &IAudioClient, w: &WAVEFORMATEXTENSIBLE) -> bool {
-    unsafe { client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, std::ptr::addr_of!(*w) as *const WAVEFORMATEX, None) }.0 == 0
+    unsafe {
+        client.IsFormatSupported(
+            AUDCLNT_SHAREMODE_EXCLUSIVE,
+            std::ptr::addr_of!(*w) as *const WAVEFORMATEX,
+            None,
+        )
+    }
+    .0 == 0
 }
 
 pub fn probe_device(selector: Option<&str>) -> Result<ProbeReport> {
@@ -182,7 +214,12 @@ pub fn probe_device(selector: Option<&str>) -> Result<ProbeReport> {
             let (mut d, mut f, mut mn, mut mx) = (0u32, 0u32, 0u32, 0u32);
             c3.GetSharedModeEnginePeriod(mix_ptr, &mut d, &mut f, &mut mn, &mut mx)
                 .ok()
-                .map(|_| EnginePeriods { default: d, fundamental: f, min: mn, max: mx })
+                .map(|_| EnginePeriods {
+                    default: d,
+                    fundamental: f,
+                    min: mn,
+                    max: mx,
+                })
         })
     };
     unsafe { CoTaskMemFree(Some(mix_ptr as *const _)) };
@@ -191,16 +228,41 @@ pub fn probe_device(selector: Option<&str>) -> Result<ProbeReport> {
     unsafe { client.GetDevicePeriod(Some(&mut def), Some(&mut min))? };
 
     let mut formats = Vec::new();
-    for layout in [ChannelLayout::Stereo, ChannelLayout::Surround51, ChannelLayout::Surround71, ChannelLayout::Surround71Wide] {
-        for kind in [SampleKind::Float32, SampleKind::Pcm32, SampleKind::Pcm24, SampleKind::Pcm16] {
-            let Some(w) = make_format(mix.sample_rate, layout, kind) else { continue };
+    for layout in [
+        ChannelLayout::Stereo,
+        ChannelLayout::Surround51,
+        ChannelLayout::Surround71,
+        ChannelLayout::Surround71Wide,
+    ] {
+        for kind in [
+            SampleKind::Float32,
+            SampleKind::Pcm32,
+            SampleKind::Pcm24,
+            SampleKind::Pcm16,
+        ] {
+            let Some(w) = make_format(mix.sample_rate, layout, kind) else {
+                continue;
+            };
             let support = check_support(&client, &w)?;
             let exclusive = check_exclusive(&client, &w);
-            formats.push(FormatProbe { layout, kind, sample_rate: mix.sample_rate, support, exclusive });
+            formats.push(FormatProbe {
+                layout,
+                kind,
+                sample_rate: mix.sample_rate,
+                support,
+                exclusive,
+            });
         }
     }
 
-    Ok(ProbeReport { name: device_name(&dev), id: device_id(&dev)?, mix, device_period_hns: (def, min), engine_periods, formats })
+    Ok(ProbeReport {
+        name: device_name(&dev),
+        id: device_id(&dev)?,
+        mix,
+        device_period_hns: (def, min),
+        engine_periods,
+        formats,
+    })
 }
 
 #[cfg(test)]
@@ -216,7 +278,10 @@ mod tests {
             Err(e) => e.to_string(),
         };
         assert_eq!(err, DEVICE_UNAVAILABLE);
-        assert!(!err.contains("0000") && !err.contains('{'), "no raw ID in the message: {err}");
+        assert!(
+            !err.contains("0000") && !err.contains('{'),
+            "no raw ID in the message: {err}"
+        );
     }
 
     /// Hosted CI machines have no audio hardware, so there is nothing to resolve. On a real machine
@@ -226,7 +291,10 @@ mod tests {
         let _com = ComGuard::new().unwrap();
         let has_endpoint = list_devices().map(|d| !d.is_empty()).unwrap_or(false);
         if !has_endpoint {
-            assert!(std::env::var("VYOM_REQUIRE_AUDIO_DEVICE").map_or(true, |v| v != "1"), "VYOM_REQUIRE_AUDIO_DEVICE=1 but this machine has no active render endpoint");
+            assert!(
+                std::env::var("VYOM_REQUIRE_AUDIO_DEVICE").map_or(true, |v| v != "1"),
+                "VYOM_REQUIRE_AUDIO_DEVICE=1 but this machine has no active render endpoint"
+            );
             eprintln!("skipped: no active audio render endpoint on this machine");
             return;
         }

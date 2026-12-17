@@ -15,6 +15,9 @@ use audio_types::ChannelLayout;
 /// Most sources the object mode handles. Importable multichannel files are 1, 2, 6 or 8 channels.
 pub const MAX_OBJECTS: usize = 8;
 
+/// Most main speakers an object layout can have (7.1 has seven); sizes the stack buffer used to pan a source.
+const MAX_PANNED: usize = 16;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObjectPos {
     /// Degrees, clockwise from straight ahead (positive is to the right).
@@ -29,12 +32,24 @@ pub struct ObjectPos {
 
 impl ObjectPos {
     pub const fn at(azimuth_deg: f32, elevation_deg: f32) -> Self {
-        Self { azimuth_deg, elevation_deg, gain_db: 0.0, mute: false, lfe: false }
+        Self {
+            azimuth_deg,
+            elevation_deg,
+            gain_db: 0.0,
+            mute: false,
+            lfe: false,
+        }
     }
 
     /// The same value with every field forced into its valid range. A NaN becomes the neutral value.
     pub fn sanitised(self) -> Self {
-        let fin = |v: f32, lo: f32, hi: f32, neutral: f32| if v.is_finite() { v.clamp(lo, hi) } else { neutral };
+        let fin = |v: f32, lo: f32, hi: f32, neutral: f32| {
+            if v.is_finite() {
+                v.clamp(lo, hi)
+            } else {
+                neutral
+            }
+        };
         Self {
             azimuth_deg: fin(self.azimuth_deg, -720.0, 720.0, 0.0),
             elevation_deg: fin(self.elevation_deg, -90.0, 90.0, 0.0),
@@ -45,7 +60,11 @@ impl ObjectPos {
     }
 
     fn linear(&self) -> f32 {
-        if self.mute { 0.0 } else { 10f32.powf(self.gain_db / 20.0) }
+        if self.mute {
+            0.0
+        } else {
+            10f32.powf(self.gain_db / 20.0)
+        }
     }
 }
 
@@ -74,7 +93,13 @@ impl ObjectsParams {
             n => {
                 if let Some(sp) = standard_speakers(n) {
                     for (o, s) in objects.iter_mut().zip(&sp) {
-                        *o = ObjectPos { azimuth_deg: s.azimuth_deg, elevation_deg: s.elevation_deg, gain_db: 0.0, mute: false, lfe: !s.spatialize };
+                        *o = ObjectPos {
+                            azimuth_deg: s.azimuth_deg,
+                            elevation_deg: s.elevation_deg,
+                            gain_db: 0.0,
+                            mute: false,
+                            lfe: !s.spatialize,
+                        };
                     }
                 } else {
                     // any other count: spread evenly round the listener
@@ -84,7 +109,12 @@ impl ObjectsParams {
                 }
             }
         }
-        Self { count: channels.min(MAX_OBJECTS), objects, listener_yaw_deg: 0.0, target: ChannelLayout::Stereo }
+        Self {
+            count: channels.min(MAX_OBJECTS),
+            objects,
+            listener_yaw_deg: 0.0,
+            target: ChannelLayout::Stereo,
+        }
     }
 
     pub fn sanitised(mut self) -> Self {
@@ -92,7 +122,11 @@ impl ObjectsParams {
         for o in &mut self.objects {
             *o = o.sanitised();
         }
-        self.listener_yaw_deg = if self.listener_yaw_deg.is_finite() { self.listener_yaw_deg.clamp(-720.0, 720.0) } else { 0.0 };
+        self.listener_yaw_deg = if self.listener_yaw_deg.is_finite() {
+            self.listener_yaw_deg.clamp(-720.0, 720.0)
+        } else {
+            0.0
+        };
         self
     }
 
@@ -103,8 +137,19 @@ impl ObjectsParams {
 
 enum Kind {
     /// Speaker output: `matrix[o * out + c]` glides toward `target`.
-    Speakers { panner: Panner, speaker_channels: Vec<usize>, lfe_channel: Option<usize>, out_channels: usize, cur: Vec<f32>, target: Vec<f32>, k: f32 },
-    Headphones { vs: VirtualSurround, scratch: Vec<f32> },
+    Speakers {
+        panner: Panner,
+        speaker_channels: Vec<usize>,
+        lfe_channel: Option<usize>,
+        out_channels: usize,
+        cur: Vec<f32>,
+        target: Vec<f32>,
+        k: f32,
+    },
+    Headphones {
+        vs: VirtualSurround,
+        scratch: Vec<f32>,
+    },
 }
 
 /// The renderer for one chain.
@@ -116,19 +161,31 @@ pub struct ObjectsProc {
 
 impl ObjectsProc {
     /// `sources` is the number of input channels (1 to 8).
-    pub fn new(sample_rate: u32, sources: usize, target: ChannelLayout, params: ObjectsParams, max_frames: usize) -> Result<Self, String> {
+    pub fn new(
+        sample_rate: u32,
+        sources: usize,
+        target: ChannelLayout,
+        params: ObjectsParams,
+        max_frames: usize,
+    ) -> Result<Self, String> {
         if sources == 0 || sources > MAX_OBJECTS {
-            return Err(format!("object mode handles 1 to {MAX_OBJECTS} source channels, not {sources}"));
+            return Err(format!(
+                "object mode handles 1 to {MAX_OBJECTS} source channels, not {sources}"
+            ));
         }
         let params = params.sanitised();
         let kind = match target {
             ChannelLayout::Stereo => {
                 let speakers = Self::virtual_speakers(sources, &params);
-                Kind::Headphones { vs: VirtualSurround::with_speakers(sample_rate, speakers)?, scratch: vec![0.0; max_frames * sources] }
+                Kind::Headphones {
+                    vs: VirtualSurround::with_speakers(sample_rate, speakers)?,
+                    scratch: vec![0.0; max_frames * sources],
+                }
             }
             ChannelLayout::Surround51 | ChannelLayout::Surround71 => {
                 let out_channels = target.channel_count();
-                let layout = standard_speakers(out_channels).ok_or("no speaker positions for this layout")?;
+                let layout = standard_speakers(out_channels)
+                    .ok_or("no speaker positions for this layout")?;
                 let mut dirs = Vec::new();
                 let mut speaker_channels = Vec::new();
                 let mut lfe_channel = None;
@@ -141,31 +198,63 @@ impl ObjectsProc {
                     }
                 }
                 let panner = Panner::new(&dirs)?;
+                if panner.speakers() > MAX_PANNED {
+                    return Err("too many speakers for object mode".into());
+                }
                 // 10 ms glide, independent of the block size
                 let k = 1.0 - (-1.0 / (0.010 * sample_rate as f64)).exp() as f32;
-                let mut me = Kind::Speakers { panner, speaker_channels, lfe_channel, out_channels, cur: vec![0.0; sources * out_channels], target: vec![0.0; sources * out_channels], k };
+                let mut me = Kind::Speakers {
+                    panner,
+                    speaker_channels,
+                    lfe_channel,
+                    out_channels,
+                    cur: vec![0.0; sources * out_channels],
+                    target: vec![0.0; sources * out_channels],
+                    k,
+                };
                 Self::fill_targets(&mut me, sources, &params);
                 if let Kind::Speakers { cur, target, .. } = &mut me {
                     cur.copy_from_slice(target); // start where we are going: no glide at the first sample
                 }
                 me
             }
-            other => return Err(format!("object mode renders to stereo headphones or a 5.1 / 7.1 layout, not {other}")),
+            other => {
+                return Err(format!(
+                    "object mode renders to stereo headphones or a 5.1 / 7.1 layout, not {other}"
+                ))
+            }
         };
-        Ok(Self { kind, sources, params })
+        Ok(Self {
+            kind,
+            sources,
+            params,
+        })
     }
 
     fn virtual_speakers(sources: usize, p: &ObjectsParams) -> Vec<VirtualSpeaker> {
         (0..sources)
             .map(|i| {
                 let o = &p.objects[i];
-                VirtualSpeaker { azimuth_deg: p.heard_azimuth(o), elevation_deg: o.elevation_deg, gain: o.linear(), spatialize: !o.lfe }
+                VirtualSpeaker {
+                    azimuth_deg: p.heard_azimuth(o),
+                    elevation_deg: o.elevation_deg,
+                    gain: o.linear(),
+                    spatialize: !o.lfe,
+                }
             })
             .collect()
     }
 
     fn fill_targets(kind: &mut Kind, sources: usize, p: &ObjectsParams) {
-        if let Kind::Speakers { panner, speaker_channels, lfe_channel, out_channels, target, .. } = kind {
+        if let Kind::Speakers {
+            panner,
+            speaker_channels,
+            lfe_channel,
+            out_channels,
+            target,
+            ..
+        } = kind
+        {
             target.fill(0.0);
             for i in 0..sources {
                 let o = &p.objects[i];
@@ -176,7 +265,12 @@ impl ObjectsProc {
                     }
                     continue;
                 }
-                let gains = panner.gains(p.heard_azimuth(o) as f64, o.elevation_deg as f64);
+                let mut gains = [0.0f64; MAX_PANNED];
+                panner.gains_into(
+                    p.heard_azimuth(o) as f64,
+                    o.elevation_deg as f64,
+                    &mut gains,
+                );
                 for (s, c) in speaker_channels.iter().enumerate() {
                     target[i * *out_channels + *c] = gains[s] as f32 * g;
                 }
@@ -209,13 +303,12 @@ impl ObjectsProc {
         let sources = self.sources;
         match &mut self.kind {
             Kind::Headphones { vs, .. } => {
-                let sp: Vec<(f32, f32, f32)> = (0..sources)
-                    .map(|i| {
-                        let o = &p.objects[i];
-                        (p.heard_azimuth(o), o.elevation_deg, o.linear())
-                    })
-                    .collect();
-                vs.set_directions(&sp);
+                // a fixed-size array on the stack: this runs on the render thread, so it must not allocate
+                let mut sp = [(0.0f32, 0.0f32, 0.0f32); MAX_OBJECTS];
+                for (slot, o) in sp.iter_mut().zip(&p.objects).take(sources) {
+                    *slot = (p.heard_azimuth(o), o.elevation_deg, o.linear());
+                }
+                vs.set_directions(&sp[..sources]);
             }
             kind @ Kind::Speakers { .. } => Self::fill_targets(kind, sources, &p),
         }
@@ -239,15 +332,25 @@ impl ObjectsProc {
                     // a mono source arrives widened to two channels: use the first
                     let frames = input.len() / in_channels;
                     for f in 0..frames {
-                        scratch[f * sources..(f + 1) * sources].copy_from_slice(&input[f * in_channels..f * in_channels + sources]);
+                        scratch[f * sources..(f + 1) * sources]
+                            .copy_from_slice(&input[f * in_channels..f * in_channels + sources]);
                     }
                     vs.process(&scratch[..frames * sources], output);
                 }
             }
-            Kind::Speakers { out_channels, cur, target, k, .. } => {
+            Kind::Speakers {
+                out_channels,
+                cur,
+                target,
+                k,
+                ..
+            } => {
                 let oc = *out_channels;
                 let frames = input.len() / in_channels;
-                let settled = cur.iter().zip(target.iter()).all(|(a, b)| (a - b).abs() < 1e-7);
+                let settled = cur
+                    .iter()
+                    .zip(target.iter())
+                    .all(|(a, b)| (a - b).abs() < 1e-7);
                 for f in 0..frames {
                     let out = &mut output[f * oc..(f + 1) * oc];
                     out.fill(0.0);
@@ -265,7 +368,12 @@ impl ObjectsProc {
                         }
                     }
                 }
-                if !settled && cur.iter().zip(target.iter()).all(|(a, b)| (a - b).abs() < 1e-7) {
+                if !settled
+                    && cur
+                        .iter()
+                        .zip(target.iter())
+                        .all(|(a, b)| (a - b).abs() < 1e-7)
+                {
                     cur.copy_from_slice(target);
                 }
             }
@@ -284,12 +392,25 @@ mod tests {
         let n = (rate as f64 * secs) as usize;
         let mut samples = vec![0.0f32; n * channels];
         for i in 0..n {
-            samples[i * channels + on] = amp * (2.0 * std::f64::consts::PI * hz * i as f64 / rate as f64).sin() as f32;
+            samples[i * channels + on] =
+                amp * (2.0 * std::f64::consts::PI * hz * i as f64 / rate as f64).sin() as f32;
         }
-        AudioBuffer { spec: audio_types::AudioSpec { sample_rate: rate, channels, layout: ChannelLayout::from_channel_count(channels) }, samples }
+        AudioBuffer {
+            spec: audio_types::AudioSpec {
+                sample_rate: rate,
+                channels,
+                layout: ChannelLayout::from_channel_count(channels),
+            },
+            samples,
+        }
     }
 
-    fn render(params: ObjectsParams, input: &AudioBuffer, target: ChannelLayout, block: usize) -> Vec<f32> {
+    fn render(
+        params: ObjectsParams,
+        input: &AudioBuffer,
+        target: ChannelLayout,
+        block: usize,
+    ) -> Vec<f32> {
         let mut cfg = GraphConfig::new(Mode::Objects(ObjectsParams { target, ..params }));
         cfg.params.limiter_enabled = false;
         let (ic, oc) = (input.spec.channels, target.channel_count());
@@ -299,7 +420,10 @@ mod tests {
         let mut step = 1;
         while pos < input.frames() {
             let n = (step * 37 % block.max(2) + 1).min(input.frames() - pos);
-            g.process(&input.samples[pos * ic..(pos + n) * ic], &mut out[pos * oc..(pos + n) * oc]);
+            g.process(
+                &input.samples[pos * ic..(pos + n) * ic],
+                &mut out[pos * oc..(pos + n) * oc],
+            );
             pos += n;
             step += 1;
         }
@@ -307,7 +431,13 @@ mod tests {
     }
 
     fn rms(x: &[f32], ch: usize, c: usize, skip: usize) -> f64 {
-        let v: Vec<f64> = x.iter().skip(c).step_by(ch).skip(skip).map(|s| *s as f64).collect();
+        let v: Vec<f64> = x
+            .iter()
+            .skip(c)
+            .step_by(ch)
+            .skip(skip)
+            .map(|s| *s as f64)
+            .collect();
         (v.iter().map(|s| s * s).sum::<f64>() / v.len().max(1) as f64).sqrt()
     }
 
@@ -322,8 +452,16 @@ mod tests {
         let mut p = ObjectsParams::default_for(6);
         p.target = ChannelLayout::Surround51;
         let out = render(p, &input, ChannelLayout::Surround51, 512);
-        let worst = input.samples.iter().zip(&out).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(worst < 1e-4, "a bed on the speaker positions must come out as it went in, off by {worst}");
+        let worst = input
+            .samples
+            .iter()
+            .zip(&out)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst < 1e-4,
+            "a bed on the speaker positions must come out as it went in, off by {worst}"
+        );
     }
 
     #[test]
@@ -334,13 +472,20 @@ mod tests {
         p.objects[1].mute = true;
         let out = render(p, &input, ChannelLayout::Surround51, 256);
         let r: Vec<f64> = (0..6).map(|c| rms(&out, 6, c, 4800)).collect();
-        assert!(r[0] > 0.1 && r[2] > 0.1, "FL and FC both carry the source: {r:?}");
+        assert!(
+            r[0] > 0.1 && r[2] > 0.1,
+            "FL and FC both carry the source: {r:?}"
+        );
         for c in [1usize, 3, 4, 5] {
             assert!(r[c] < 1e-4, "channel {c} must be silent, got {}", r[c]);
         }
         let total = (r.iter().map(|x| x * x).sum::<f64>()).sqrt();
         let want = 0.5 / 2f64.sqrt();
-        assert!((db(total / want)).abs() < 0.1, "VBAP keeps the power constant: {:+.3} dB", db(total / want));
+        assert!(
+            (db(total / want)).abs() < 0.1,
+            "VBAP keeps the power constant: {:+.3} dB",
+            db(total / want)
+        );
     }
 
     #[test]
@@ -354,7 +499,10 @@ mod tests {
         assert!(rms(&out, 6, 0, 2000) < 1e-6, "muted FL is silent");
         let ratio = db(rms(&out, 6, 1, 2000) / rms(&input.samples, 6, 1, 2000));
         assert!((ratio + 6.0).abs() < 0.05, "FR is 6 dB down: {ratio:.3}");
-        assert!((db(rms(&out, 6, 3, 2000) / rms(&input.samples, 6, 3, 2000))).abs() < 0.05, "the LFE object feeds the LFE channel at unity");
+        assert!(
+            (db(rms(&out, 6, 3, 2000) / rms(&input.samples, 6, 3, 2000))).abs() < 0.05,
+            "the LFE object feeds the LFE channel at unity"
+        );
     }
 
     #[test]
@@ -377,13 +525,20 @@ mod tests {
                     assert!(g.update_mode_params(Mode::Objects(q)));
                     moved = true;
                 }
-                g.process(&input.samples[pos * 2..(pos + n) * 2], &mut out[pos * 6..(pos + n) * 6]);
+                g.process(
+                    &input.samples[pos * 2..(pos + n) * 2],
+                    &mut out[pos * 6..(pos + n) * 6],
+                );
                 pos += n;
             }
             out
         };
         // 100 and 1000 both reach frame 30 000 on a block boundary, so the move lands on the same sample
-        assert_eq!(mk(100), mk(1000), "the gain glide is per sample, so the block size cannot matter");
+        assert_eq!(
+            mk(100),
+            mk(1000),
+            "the gain glide is per sample, so the block size cannot matter"
+        );
     }
 
     #[test]
@@ -395,7 +550,12 @@ mod tests {
         cfg.params.limiter_enabled = false;
         let mut g = Graph::new(48000, 2, ChannelLayout::Surround51, cfg, 256).unwrap();
         let mut out = vec![0.0f32; input.frames() * 6];
-        for (i, (src, dst)) in input.samples.chunks(512).zip(out.chunks_mut(256 * 6)).enumerate() {
+        for (i, (src, dst)) in input
+            .samples
+            .chunks(512)
+            .zip(out.chunks_mut(256 * 6))
+            .enumerate()
+        {
             let n = src.len() / 2;
             if i % 8 == 0 {
                 let mut q = p;
@@ -412,31 +572,60 @@ mod tests {
             }
         }
         // a 200 Hz tone at 0.5 changes by at most 2*pi*200/48000*0.5 = 0.013 per sample; a click would be far larger
-        assert!(worst < 0.03, "largest step between samples {worst}: a moving source is clicking");
+        assert!(
+            worst < 0.03,
+            "largest step between samples {worst}: a moving source is clicking"
+        );
     }
 
     #[test]
     fn bad_numbers_are_made_safe_and_the_wrong_shapes_are_refused() {
         let mut p = ObjectsParams::default_for(2);
-        p.objects[0] = ObjectPos { azimuth_deg: f32::NAN, elevation_deg: 1e9, gain_db: f32::INFINITY, mute: false, lfe: false };
+        p.objects[0] = ObjectPos {
+            azimuth_deg: f32::NAN,
+            elevation_deg: 1e9,
+            gain_db: f32::INFINITY,
+            mute: false,
+            lfe: false,
+        };
         p.listener_yaw_deg = f32::NAN;
         let s = p.sanitised();
-        assert_eq!((s.objects[0].azimuth_deg, s.objects[0].elevation_deg, s.objects[0].gain_db, s.listener_yaw_deg), (0.0, 90.0, 0.0, 0.0));
+        assert_eq!(
+            (
+                s.objects[0].azimuth_deg,
+                s.objects[0].elevation_deg,
+                s.objects[0].gain_db,
+                s.listener_yaw_deg
+            ),
+            (0.0, 90.0, 0.0, 0.0)
+        );
         let input = diag::pink_noise(48000, 0.5, 0.3, 2);
         let out = render(p, &input, ChannelLayout::Surround51, 256);
         assert!(out.iter().all(|v| v.is_finite()));
-        assert!(ObjectsProc::new(48000, 9, ChannelLayout::Surround51, p, 256).is_err(), "more than 8 sources");
-        assert!(ObjectsProc::new(48000, 2, ChannelLayout::Mono, p, 256).is_err(), "mono is not an object target");
+        assert!(
+            ObjectsProc::new(48000, 9, ChannelLayout::Surround51, p, 256).is_err(),
+            "more than 8 sources"
+        );
+        assert!(
+            ObjectsProc::new(48000, 2, ChannelLayout::Mono, p, 256).is_err(),
+            "mono is not an object target"
+        );
         let mut cfg = GraphConfig::new(Mode::Objects(p));
         cfg.params.limiter_enabled = false;
-        assert!(Graph::new(48000, 3, ChannelLayout::Stereo, cfg, 256).is_err(), "3-channel sources are not importable");
+        assert!(
+            Graph::new(48000, 3, ChannelLayout::Stereo, cfg, 256).is_err(),
+            "3-channel sources are not importable"
+        );
     }
 
     #[test]
     fn headphones_hear_a_source_on_the_side_it_is_placed() {
         if !audio_hrtf::availability().available {
             // same convention as the other tests that need the licensed Steam Audio binary
-            assert!(std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"), "Steam Audio SDK required but missing");
+            assert!(
+                std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"),
+                "Steam Audio SDK required but missing"
+            );
             eprintln!("SKIPPED: Steam Audio SDK not available");
             return;
         }
@@ -456,10 +645,16 @@ mod tests {
         p.objects[0] = ObjectPos::at(0.0, 0.0);
         let out = render(p, &noise, ChannelLayout::Stereo, 512);
         let ahead = db(rms(&out, 2, 0, 8000) / rms(&out, 2, 1, 8000));
-        assert!(ahead.abs() < 1.5, "straight ahead is balanced, left minus right is {ahead:.2} dB");
+        assert!(
+            ahead.abs() < 1.5,
+            "straight ahead is balanced, left minus right is {ahead:.2} dB"
+        );
         // turning the listener to the right moves a front source to the left
         p.listener_yaw_deg = 60.0;
         let out = render(p, &input, ChannelLayout::Stereo, 512);
-        assert!(db(rms(&out, 2, 0, 8000) / rms(&out, 2, 1, 8000)) > 3.0, "the world swings left when the listener turns right");
+        assert!(
+            db(rms(&out, 2, 0, 8000) / rms(&out, 2, 1, 8000)) > 3.0,
+            "the world swings left when the listener turns right"
+        );
     }
 }

@@ -3,7 +3,8 @@ name = "audio-export"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 audio-types.workspace = true
@@ -11,3 +12,6 @@ audio-encode.workspace = true
 audio-graph.workspace = true
 flacenc.workspace = true
 audio-decode.workspace = true
+
+[lints]
+workspace = true

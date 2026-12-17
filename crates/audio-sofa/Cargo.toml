@@ -3,7 +3,8 @@ name = "audio-sofa"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [dependencies]
 audio-spatial.workspace = true
@@ -11,3 +12,6 @@ hdf5-reader = { version = "0.13", default-features = false, features = ["lz4"] }
 
 [dev-dependencies]
 hdf5-writer = "0.13"
+
+[lints]
+workspace = true

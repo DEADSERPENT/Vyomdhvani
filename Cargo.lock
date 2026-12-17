@@ -97,13 +97,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "audio-buffer"
-version = "0.1.0"
-dependencies = [
- "audio-types",
-]
-
-[[package]]
 name = "audio-codec-algorithms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -143,20 +136,6 @@ dependencies = [
 [[package]]
 name = "audio-dsp"
 version = "0.1.0"
-
-[[package]]
-name = "audio-dynamics"
-version = "0.1.0"
-dependencies = [
- "audio-dsp",
-]
-
-[[package]]
-name = "audio-effects"
-version = "0.1.0"
-dependencies = [
- "audio-dsp",
-]
 
 [[package]]
 name = "audio-encode"
@@ -260,6 +239,7 @@ dependencies = [
 name = "audio-output-wasapi"
 version = "0.1.0"
 dependencies = [
+ "audio-encode",
  "audio-types",
  "windows 0.101.0",
  "windows-core 0.101.0",
@@ -4293,6 +4273,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "windows 0.101.0",
  "winreg",
 ]
 

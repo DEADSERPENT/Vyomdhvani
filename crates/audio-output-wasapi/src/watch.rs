@@ -11,19 +11,28 @@ use std::thread::JoinHandle;
 use windows::core::{implement, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, EDataFlow, ERole, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE,
-    DEVICE_STATE_ACTIVE, IMMDeviceEnumerator,
+    eConsole, eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
+    IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceEvent {
-    Added { id: String },
-    Removed { id: String },
+    Added {
+        id: String,
+    },
+    Removed {
+        id: String,
+    },
     /// Endpoint became active (true) or was disabled / unplugged / removed (false).
-    State { id: String, active: bool },
+    State {
+        id: String,
+        active: bool,
+    },
     /// The default render (console) endpoint changed. `None` when there is no default left.
-    DefaultChanged { id: Option<String> },
+    DefaultChanged {
+        id: Option<String>,
+    },
 }
 
 type Callback = Arc<dyn Fn(DeviceEvent) + Send + Sync>;
@@ -39,7 +48,10 @@ fn text(p: &PCWSTR) -> String {
 
 impl IMMNotificationClient_Impl for Notifier_Impl {
     fn OnDeviceStateChanged(&self, id: &PCWSTR, state: DEVICE_STATE) -> windows::core::Result<()> {
-        (self.cb)(DeviceEvent::State { id: text(id), active: state == DEVICE_STATE_ACTIVE });
+        (self.cb)(DeviceEvent::State {
+            id: text(id),
+            active: state == DEVICE_STATE_ACTIVE,
+        });
         Ok(())
     }
     fn OnDeviceAdded(&self, id: &PCWSTR) -> windows::core::Result<()> {
@@ -50,14 +62,25 @@ impl IMMNotificationClient_Impl for Notifier_Impl {
         (self.cb)(DeviceEvent::Removed { id: text(id) });
         Ok(())
     }
-    fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, id: &PCWSTR) -> windows::core::Result<()> {
+    fn OnDefaultDeviceChanged(
+        &self,
+        flow: EDataFlow,
+        role: ERole,
+        id: &PCWSTR,
+    ) -> windows::core::Result<()> {
         if flow == eRender && role == eConsole {
             let s = text(id);
-            (self.cb)(DeviceEvent::DefaultChanged { id: (!s.is_empty()).then_some(s) });
+            (self.cb)(DeviceEvent::DefaultChanged {
+                id: (!s.is_empty()).then_some(s),
+            });
         }
         Ok(())
     }
-    fn OnPropertyValueChanged(&self, _id: &PCWSTR, _key: &PROPERTYKEY) -> windows::core::Result<()> {
+    fn OnPropertyValueChanged(
+        &self,
+        _id: &PCWSTR,
+        _key: &PROPERTYKEY,
+    ) -> windows::core::Result<()> {
         Ok(()) // far too chatty to be useful
     }
 }
@@ -77,7 +100,9 @@ impl Drop for DeviceWatcher {
 }
 
 /// Start watching render-endpoint changes. Returns once the registration is in place.
-pub fn watch_devices(callback: impl Fn(DeviceEvent) + Send + Sync + 'static) -> Result<DeviceWatcher> {
+pub fn watch_devices(
+    callback: impl Fn(DeviceEvent) + Send + Sync + 'static,
+) -> Result<DeviceWatcher> {
     let cb: Callback = Arc::new(callback);
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
@@ -86,7 +111,8 @@ pub fn watch_devices(callback: impl Fn(DeviceEvent) + Send + Sync + 'static) -> 
         .spawn(move || {
             let setup = (|| -> Result<(ComGuard, IMMDeviceEnumerator, IMMNotificationClient)> {
                 let com = ComGuard::new()?;
-                let en: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+                let en: IMMDeviceEnumerator =
+                    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
                 let client: IMMNotificationClient = Notifier { cb }.into();
                 unsafe { en.RegisterEndpointNotificationCallback(&client)? };
                 Ok((com, en, client))
@@ -108,7 +134,10 @@ pub fn watch_devices(callback: impl Fn(DeviceEvent) + Send + Sync + 'static) -> 
         })
         .map_err(|e| WasapiError(format!("could not start the device watcher: {e}")))?;
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(DeviceWatcher { stop: Some(stop_tx), join: Some(join) }),
+        Ok(Ok(())) => Ok(DeviceWatcher {
+            stop: Some(stop_tx),
+            join: Some(join),
+        }),
         Ok(Err(e)) => {
             let _ = join.join();
             Err(e)
@@ -134,7 +163,10 @@ mod tests {
         use std::sync::Mutex;
         let log = Arc::new(Mutex::new(Vec::new()));
         let l2 = log.clone();
-        let n: IMMNotificationClient = Notifier { cb: Arc::new(move |e| l2.lock().unwrap().push(e)) }.into();
+        let n: IMMNotificationClient = Notifier {
+            cb: Arc::new(move |e| l2.lock().unwrap().push(e)),
+        }
+        .into();
         let id: Vec<u16> = "dev-1\0".encode_utf16().collect();
         let p = PCWSTR(id.as_ptr());
         unsafe {
@@ -149,8 +181,13 @@ mod tests {
             got,
             vec![
                 DeviceEvent::Added { id: "dev-1".into() },
-                DeviceEvent::State { id: "dev-1".into(), active: false },
-                DeviceEvent::DefaultChanged { id: Some("dev-1".into()) },
+                DeviceEvent::State {
+                    id: "dev-1".into(),
+                    active: false
+                },
+                DeviceEvent::DefaultChanged {
+                    id: Some("dev-1".into())
+                },
                 DeviceEvent::Removed { id: "dev-1".into() },
             ]
         );

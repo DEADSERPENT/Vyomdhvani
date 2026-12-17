@@ -2,6 +2,7 @@
 // re-renders the pieces that read it. Selectors must return stable values (primitives or
 // references that only change when the underlying data changes).
 
+import { copy as copySlot, EMPTY_SLOTS, recall as recallSlot, store as slotsStore, swap as swapSlots, type SlotId, type Slots } from "./slots";
 import { defaultObjects, fitObjects, type ObjectPos, type ObjectsTarget } from "./objects";
 import { friendlyError, isDeviceUnavailable } from "./errors";
 import { applyPreset, type EqPreset } from "./eqPresets";
@@ -124,6 +125,8 @@ export interface State {
   diagnostics: { state: "idle" | "loading" | "ready" | "error"; text: string; error?: string };
   /** Set while the original is being compared against the processed signal (B). `saved` is what A restores. */
   ab: (AbMatch & { saved: Params }) | null;
+  /** Two saved sets of processing settings to switch between. Kept for the session, not saved to disk. */
+  slots: Slots;
   /** Result of the last stem export. */
   stems: { state: "idle" | "running" | "done" | "error"; sets: StemSet[]; error?: string };
   busy: string | null;
@@ -200,6 +203,7 @@ let state: State = {
   settings: { reduceMotion: (["system", "on", "off"] as const).includes((saved as { settings?: { reduceMotion?: ReduceMotion } }).settings?.reduceMotion as ReduceMotion) ? (saved as { settings: { reduceMotion: ReduceMotion } }).settings.reduceMotion : "system" },
   diagnostics: { state: "idle", text: "" },
   ab: null,
+  slots: EMPTY_SLOTS,
   undoDepth: 0,
   redoDepth: 0,
   stems: { state: "idle", sets: [] },
@@ -265,7 +269,7 @@ function throttled<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
   let last = 0;
   let timer: number | undefined;
   let pending: A | null = null;
-  return (...a: A) => {
+  const call = (...a: A) => {
     const now = performance.now();
     if (now - last >= ms) {
       last = now;
@@ -282,6 +286,13 @@ function throttled<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
       }
     }
   };
+  /** Drop a send that is still waiting, for a caller that is about to send newer state directly. */
+  call.cancel = () => {
+    pending = null;
+    if (timer !== undefined) window.clearTimeout(timer);
+    timer = undefined;
+  };
+  return call;
 }
 
 const pushParams = throttled((p: Params) => void serial(() => bridge.setParams(p)), 40);
@@ -940,6 +951,36 @@ export const actions = {
     actions.patchMode({ objects: defaultObjects(s.track?.channels ?? s.mode.objects.length), listenerYaw: 0 });
   },
 
+  /** Keep the current settings in slot A or B. */
+  slotStore(id: SlotId) {
+    if (store.get().ab) actions.exitAb();
+    store.set({ slots: slotsStore(store.get().slots, id, store.get().params) });
+  },
+
+  /** Switch to the settings kept in a slot. The change goes through undo like any edit. */
+  slotRecall(id: SlotId) {
+    if (store.get().ab) actions.exitAb();
+    const p = recallSlot(store.get().slots, id);
+    if (!p) return notify(`Slot ${id.toUpperCase()} is empty. Store the current settings in it first.`, "error");
+    recorded(() => {
+      store.set({ params: p, slots: { ...store.get().slots, active: id } });
+      persist(store.get());
+      pushParams(p);
+    }, `slot:${id}`);
+  },
+
+  slotCopy(from: SlotId) {
+    store.set({ slots: copySlot(store.get().slots, from) });
+  },
+
+  slotSwap() {
+    store.set({ slots: swapSlots(store.get().slots) });
+  },
+
+  slotReset() {
+    store.set({ slots: EMPTY_SLOTS });
+  },
+
   /** Leave B and return to the settings as they were (A). */
   exitAb() {
     const ab = store.get().ab;
@@ -1019,9 +1060,9 @@ export const actions = {
 
   fxStageEnabled: (key: FxStageKey) => stageEnabled(store.get().params.fx, key),
 
-  /** Apply a venue: its EQ gains and its effects rack. The spatial mode is left alone. */
+  /** Apply a venue: its EQ gains, its effects rack and its output gain. The spatial mode is left alone. */
   applyVenue(v: Venue) {
-    actions.patchParams({ eq: applyPreset(store.get().params.eq, { gains: v.eq }), fx: cloneFx(v.fx) });
+    actions.patchParams({ eq: applyPreset(store.get().params.eq, { gains: v.eq }), fx: cloneFx(v.fx), gainDb: v.gainDb });
   },
 
   resetEq: () => actions.patchParams({ eq: DEFAULT_BANDS.map((b) => ({ ...b })) }),
@@ -1187,6 +1228,9 @@ export const actions = {
     const s = store.get();
     recorded(() => store.set({ mode: file.mode, modeMemory: { ...s.modeMemory, [file.mode.kind]: file.mode }, params: file.params }), `preset:${file.name}`);
     persist(store.get());
+    // a slider nudge just before may still have a trailing send queued; it would land after the preset and undo it
+    pushParams.cancel();
+    pushMode.cancel();
     await serial(async () => {
       await bridge.setParams(file.params);
       applyTrack(await bridge.setMode(file.mode));

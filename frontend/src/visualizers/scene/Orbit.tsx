@@ -5,6 +5,7 @@
 import { Line } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
+import { useDispose } from "./dispose";
 import * as THREE from "three";
 import { C } from "../../lib/colors";
 import { EAR_HEIGHT_M, polar, SPEAKER_RADIUS_M } from "../../lib/sceneGeometry";
@@ -34,6 +35,7 @@ export function OrbitSource({ binaural }: { binaural: boolean }) {
     g.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
     return g;
   }, [trailPositions]);
+  useDispose(trailGeo);
 
   useFrame((state) => {
     const s = store.get();

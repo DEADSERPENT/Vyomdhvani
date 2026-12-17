@@ -26,7 +26,7 @@ describe("Guide content", () => {
 
   it("keeps the explanations the screens no longer show", () => {
     const all = HELP.flatMap((t) => t.body).join(" ");
-    for (const must of ["not an eight-channel format", "cannot recover discrete surround", "generic HRTF is not personalised", "RT60", "never overwritten", "IAudioClient3", "SimpleFreeFieldHRIR"]) {
+    for (const must of ["not an eight-channel audio format", "cannot recover discrete surround", "generic HRTF is not personalised", "RT60", "never overwritten", "IAudioClient3", "SimpleFreeFieldHRIR"]) {
       expect(all, must).toContain(must);
     }
   });

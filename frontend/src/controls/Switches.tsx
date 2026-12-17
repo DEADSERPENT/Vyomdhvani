@@ -22,7 +22,7 @@ export function BypassSwitch({
         active ? "border-signal/70 bg-signal/10 text-bone" : "border-rule-strong bg-transparent text-mute hover:text-bone"
       }`}
     >
-      <span aria-hidden className={`block h-[7px] w-[7px] rounded-full ${active ? "bg-signal shadow-[0_0_6px_var(--color-signal)]" : "bg-rule-strong"}`} />
+      <span aria-hidden className="hw-led" data-on={active} />
       {label ?? (active ? "In" : "Byp")}
     </button>
   );

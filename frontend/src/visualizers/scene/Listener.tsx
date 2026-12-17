@@ -5,6 +5,7 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useDispose } from "./dispose";
 import * as THREE from "three";
 import { headIfReady, loadHead } from "../../lib/headCache";
 import type { HeadModel } from "../../lib/headModel";
@@ -156,6 +157,7 @@ function HeadFigure({ head, headphones }: { head: HeadModel; headphones: boolean
     g.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
     return g;
   }, [head]);
+  useDispose(lineGeo, dustGeo);
 
   const lineUniforms = useMemo(
     () => ({ uScan: { value: 0 }, uTime: { value: 0 }, uPulse: { value: 0 }, uBottom: { value: head.bottom }, uColor: { value: new THREE.Color(BONE) }, uHot: { value: new THREE.Color(HOT) } }),
@@ -206,6 +208,7 @@ function HeadFigure({ head, headphones }: { head: HeadModel; headphones: boolean
     g.setIndex(new THREE.BufferAttribute(head.mesh.indices, 1));
     return g;
   }, [head]);
+  useDispose(occluder);
 
   const f = head.features;
   return (

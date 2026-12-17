@@ -3,7 +3,10 @@
 
 use audio_core::builtin::BuiltinFactory;
 use audio_core::exec::{Executor, PrepareOptions};
-use audio_core::{GraphBuilder, GraphSnapshot, LatencySamples, NodeId, PortFormat, PortId, PortSpec, ProcessConfig};
+use audio_core::{
+    GraphBuilder, GraphSnapshot, LatencySamples, NodeId, PortFormat, PortId, PortSpec,
+    ProcessConfig,
+};
 use audio_types::ChannelLayout;
 
 pub const SR: u32 = 48_000;
@@ -17,11 +20,18 @@ pub fn cfg(max_block: usize) -> ProcessConfig {
 }
 
 pub fn link(g: &mut GraphBuilder, a: NodeId, b: NodeId) {
-    g.connect(PortId::output(a, 0), PortId::input(b, 0)).unwrap();
+    g.connect(PortId::output(a, 0), PortId::input(b, 0))
+        .unwrap();
 }
 
 pub fn prepare(snap: &GraphSnapshot, max_block: usize) -> Executor {
-    Executor::prepare(snap, &cfg(max_block), &BuiltinFactory::new(), PrepareOptions::default()).unwrap()
+    Executor::prepare(
+        snap,
+        &cfg(max_block),
+        &BuiltinFactory::new(),
+        PrepareOptions::default(),
+    )
+    .unwrap()
 }
 
 /// Run a one-input one-output graph over `input`, `block` frames at a time (the last block may be shorter).
@@ -53,7 +63,12 @@ pub fn impulse(frames: usize, ch: usize) -> Vec<f32> {
 /// A node of a made-up kind with any-channel ports, for tests that bring their own processor.
 pub fn custom(g: &mut GraphBuilder, kind: &str, latency: u32, args: Vec<f32>) -> NodeId {
     let id = g
-        .add_node(kind, vec![PortSpec::new("in", PortFormat::Any)], vec![PortSpec::new("out", PortFormat::Any)], LatencySamples(latency))
+        .add_node(
+            kind,
+            vec![PortSpec::new("in", PortFormat::Any)],
+            vec![PortSpec::new("out", PortFormat::Any)],
+            LatencySamples(latency),
+        )
         .unwrap();
     g.node_mut(id).unwrap().args = args;
     id

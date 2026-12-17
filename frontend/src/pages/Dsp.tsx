@@ -1,3 +1,4 @@
+import { SlotBar } from "../components/SlotBar";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { ReactNode } from "react";
 import { TransferPlot } from "../components/TransferPlot";
@@ -57,7 +58,7 @@ function Chain() {
   return (
     <Panel
       fig="" title="Signal chain" className="shrink-0" bodyClass="p-3"
-      aside={<span className="label hidden xl:inline">Equaliser first · spatial stage, gain and limiter after</span>}
+      aside={<><SlotBar /><span className="label hidden xl:inline">Equaliser first · spatial stage, gain and limiter after</span></>}
     >
       <ol className="m-0 grid list-none grid-cols-2 gap-x-6 gap-y-1 p-0 xl:grid-cols-4" aria-label="Effect order">
         {order.map((stage, position) => {
@@ -83,6 +84,8 @@ function Chain() {
 
 export default function Dsp() {
   const fx = useStore((s) => s.params.fx);
+  // the filters run at the rate the engine renders at, which is what the curve must be drawn for
+  const outputRate = useStore((s) => s.track?.outputRate ?? 48000);
   const set = <K extends keyof Fx>(section: K, patch: Partial<Fx[K]>) => actions.patchFx(section, patch);
   const filtersOn = fx.filters.hpEnabled || fx.filters.lpEnabled;
 
@@ -117,7 +120,7 @@ export default function Dsp() {
         <Block fig="Fig. 12" title="Filters" on={filtersOn} onToggle={(v) => set("filters", { hpEnabled: v, lpEnabled: v })} note="12 dB per octave.">
           <TransferPlot
             ariaLabel="Filter response: level against frequency"
-            fn={(f) => filterResponseDb(f, 48000, fx.filters)} x0={20} x1={20000} y0={-36} y1={6} logX
+            fn={(f) => filterResponseDb(f, outputRate, fx.filters)} x0={20} x1={20000} y0={-36} y1={6} logX
             xTicks={[100, 1000, 10000].map((v) => ({ v, label: v >= 1000 ? `${v / 1000}k` : String(v) }))} yTicks={[-30, -18, -6, 0].map((v) => ({ v, label: String(v) }))}
             caption="12 dB per octave, 3 dB down at the corner."
           />

@@ -1,21 +1,19 @@
-import { GraphView } from "../components/GraphView";
+import { bridge } from "../services/audioBridge";
+import { usePoll } from "../hooks/usePoll";
+import { peakFraction } from "../lib/health";
 import { PolarMark } from "../components/PolarMark";
 import { LevelReadout } from "../components/LevelReadout";
 import { motion } from "motion/react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { FolderOpen } from "lucide-react";
 import { AbToggle } from "../components/AbToggle";
-import { Empty, Panel, Segmented, Spec } from "../components/ui";
+import { Empty, Panel, Spec } from "../components/ui";
 import { effectiveOrder, FX_STAGES, stageEnabled } from "../lib/fxChain";
 import type { PageId } from "../lib/store";
 import { channelNames, fmtDb, fmtRate } from "../lib/format";
 import { actions, useStore } from "../lib/store";
 import { GainReductionMeter, PeakMeter } from "../controls";
 import { WaveformCanvas } from "../visualizers/WaveformCanvas";
-
-function Dot({ on }: { on: boolean }) {
-  return <span className={`inline-block h-[7px] w-[7px] shrink-0 rounded-full ${on ? "bg-oxide" : "bg-rule-strong"}`} />;
-}
 
 /** The real signal path, stage by stage, with the values the engine is using right now. */
 function SignalPath() {
@@ -33,12 +31,12 @@ function SignalPath() {
     mode.kind === "bypass" ? "Bypass" :
     mode.kind === "orbit" ? `Orbit ${mode.periodSecs.toFixed(0)} s · mix ${(mode.mix * 100).toFixed(0)}%` :
     mode.kind === "binauralOrbit" ? `HRTF orbit ${mode.periodSecs.toFixed(0)} s · mix ${(mode.mix * 100).toFixed(0)}% · elev ${mode.elevationDeg.toFixed(0)}°` :
-    mode.kind === "virtualSurround" ? `Virtual 5.1 (HRTF) · centre ${(mode.centreLevel * 100).toFixed(0)}%` :
+    mode.kind === "virtualSurround" ? `Virtual ${mode.layout} (HRTF) · centre ${(mode.centreLevel * 100).toFixed(0)}%` :
     mode.kind === "objects" ? `Objects · ${mode.objects.length} sources · ${mode.target === "headphones" ? "HRTF" : `${mode.target} VBAP`}` :
     `Upmix ${track.outputLayout} · centre ${(mode.centreLevel * 100).toFixed(0)}%`;
 
   /** `go` is the page that edits the stage; `toggle` bypasses or engages it without losing its settings. */
-  type Stage = { name: string; value: string; on: boolean; go: PageId; toggle?: () => void };
+  type Stage = { name: string; value: string; on: boolean; go: PageId; toggle?: () => void; graph?: string };
   const fx = params.fx;
   const effects: Stage[] = effectiveOrder(fx).filter((i) => stageEnabled(fx, FX_STAGES[i].key)).map((i) => {
     const meta = FX_STAGES[i];
@@ -52,58 +50,76 @@ function SignalPath() {
       delay: `${fx.delay.timeMs.toFixed(0)} ms · ${(fx.delay.feedback * 100).toFixed(0)}% fb`,
       reverb: `${fx.reverb.decaySecs.toFixed(1)} s · ${(fx.reverb.mix * 100).toFixed(0)}% mix`,
     }[meta.key];
-    return { name: meta.label, value, on: true, go: "dsp" as PageId, toggle: () => actions.setFxStageEnabled(meta.key, false) };
+    return { name: meta.label, value, on: true, graph: "Effects rack", go: "dsp" as PageId, toggle: () => actions.setFxStageEnabled(meta.key, false) };
   });
   const stages: Stage[] = [
-    { name: "Source", value: `${fmtRate(track.sampleRate)} · ${track.channels} ch${track.bits ? ` · ${track.bits}-bit` : ""} · ${track.codec}`, on: true, go: "devices" },
+    { name: "Source", graph: "Input", value: `${fmtRate(track.sampleRate)} · ${track.channels} ch${track.bits ? ` · ${track.bits}-bit` : ""} · ${track.codec}`, on: true, go: "devices" },
     { name: "Resample", value: resample ? `${fmtRate(track.sampleRate)} → ${fmtRate(track.outputRate)} (sinc)` : "none (rates match)", on: resample, go: "devices" },
-    { name: "Equaliser", value: activeBands ? `${activeBands} active band${activeBands > 1 ? "s" : ""}` : "flat (bit-exact)", on: activeBands > 0, go: "eq", toggle: activeBands > 0 ? () => actions.resetEq() : undefined },
+    { name: "Equaliser", graph: "Equaliser", value: activeBands ? `${activeBands} active band${activeBands > 1 ? "s" : ""}` : "flat (bit-exact)", on: activeBands > 0, go: "eq", toggle: activeBands > 0 ? () => actions.resetEq() : undefined },
     ...effects,
-    { name: "Spatial", value: modeText, on: mode.kind !== "bypass", go: "spatial", toggle: mode.kind !== "bypass" ? () => actions.setModeKind("bypass") : undefined },
+    { name: "Spatial", graph: "Spatial mode", value: modeText, on: mode.kind !== "bypass", go: "spatial", toggle: mode.kind !== "bypass" ? () => actions.setModeKind("bypass") : undefined },
     { name: "Bass mgmt", value: hasLfe ? (params.bassManagement ? "on · 80 Hz LR4" : "off") : "n/a (no LFE)", on: hasLfe && params.bassManagement, go: "spatial", toggle: hasLfe ? () => actions.patchParams({ bassManagement: !params.bassManagement }) : undefined },
-    { name: "Gain", value: `${params.gainDb >= 0 ? "+" : ""}${params.gainDb.toFixed(1)} dB`, on: Math.abs(params.gainDb) > 0.05, go: "eq", toggle: Math.abs(params.gainDb) > 0.05 ? () => actions.patchParams({ gainDb: 0 }) : undefined },
-    { name: "Limiter", value: params.limiterEnabled ? `${params.limiterCeilingDb.toFixed(1)} dB ceiling · GR ${gr.toFixed(1)} dB` : "off (true bypass)", on: params.limiterEnabled, go: "eq", toggle: () => actions.patchParams({ limiterEnabled: !params.limiterEnabled }) },
-    { name: "Output", value: stream ?? `${fmtRate(track.outputRate)} · ${track.outputLayout}`, on: true, go: "devices" },
+    { name: "Gain", graph: "Output stage", value: `${params.gainDb >= 0 ? "+" : ""}${params.gainDb.toFixed(1)} dB`, on: Math.abs(params.gainDb) > 0.05, go: "eq", toggle: Math.abs(params.gainDb) > 0.05 ? () => actions.patchParams({ gainDb: 0 }) : undefined },
+    { name: "Limiter", graph: "Output stage", value: params.limiterEnabled ? `${params.limiterCeilingDb.toFixed(1)} dB ceiling · GR ${gr.toFixed(1)} dB` : "off (true bypass)", on: params.limiterEnabled, go: "eq", toggle: () => actions.patchParams({ limiterEnabled: !params.limiterEnabled }) },
+    { name: "Output", graph: "Output", value: stream ?? `${fmtRate(track.outputRate)} · ${track.outputLayout}`, on: true, go: "devices" },
   ];
 
+  return <Rack stages={stages} />;
+}
+
+const LADDER = 12;
+const ladderTone = (i: number) => (i >= LADDER - 2 ? "var(--color-signal)" : i >= LADDER - 5 ? "var(--color-amber)" : "var(--color-oxide)");
+
+/** The chain drawn as a rack: one unit per stage, patch cables between them, a lit LED for every engaged stage and an LED ladder fed by the engine's own meter for that part of the graph. */
+function Rack({ stages }: { stages: { name: string; value: string; on: boolean; go: PageId; toggle?: () => void; graph?: string }[] }) {
+  const g = usePoll(() => bridge.graphStatus(), 100);
+  const playing = useStore((s) => s.status?.state === "playing");
+  const peak = (name?: string) => (name ? g?.stages.find((x) => x.name === name)?.peakDb ?? -120 : -120);
   return (
-    <ol className="m-0 list-none p-0">
-      {stages.map((s, i) => (
-        <motion.li
-          key={s.name}
-          initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.03 * i, duration: 0.3, ease: [0.2, 0.7, 0.2, 1] }}
-          className="border-b border-rule last:border-0"
-        >
-          <button
-            type="button" onClick={() => actions.setPage(s.go)}
-            onContextMenu={(e) => { if (s.toggle) { e.preventDefault(); s.toggle(); } }}
-            title={`Open ${s.name}${s.toggle ? ". Right-click to bypass." : ""}`}
-            className="grid w-full cursor-pointer grid-cols-[20px_104px_1fr] items-start gap-2 border-0 bg-transparent px-1 py-[7px] text-left font-[inherit] transition-colors hover:bg-bone/5"
-          >
-            <span className="label num pt-[1px]">{String(i + 1).padStart(2, "0")}</span>
-            <span className="label-b flex items-center gap-2 pt-[1px]"><Dot on={s.on} />{s.name}</span>
-            <span className={`num text-[12px] leading-[1.45] ${s.on ? "text-bone" : "text-mute"}`}>{s.value}</span>
-          </button>
-        </motion.li>
-      ))}
-    </ol>
+    <div aria-label="Signal path">
+      <div className="flex items-baseline justify-between px-1 pb-2 pt-2">
+        <span className="label">Chain</span>
+        {g && <span className="label num">{g.latencyFrames} fr · {g.latencyMs.toFixed(1)} ms latency</span>}
+      </div>
+      <ol className="m-0 list-none p-0">
+        {stages.map((s, i) => {
+          const lit = Math.round(peakFraction(peak(s.graph)) * LADDER);
+          return (
+            <li key={s.name}>
+              {i > 0 && (
+                <div aria-hidden className="relative mx-auto h-[9px] w-full">
+                  <span className="rack-cable" data-flow={playing && s.on} style={{ animationDelay: `${i * 0.12}s` }} />
+                </div>
+              )}
+              <div className={`rack-unit ${s.on ? "" : "rack-off"}`}>
+                <span className="rack-num num">{String(i + 1).padStart(2, "0")}</span>
+                {s.toggle ? (
+                  <button type="button" aria-pressed={s.on} aria-label={`${s.name} ${s.on ? "engaged, click to bypass" : "bypassed"}`} title={`${s.name}: click to bypass, settings are kept`} onClick={s.toggle} className="rack-led-btn">
+                    <span className="hw-led" data-on={s.on} />
+                  </button>
+                ) : (
+                  <span className="rack-led-btn" aria-hidden><span className="hw-led" data-on={s.on} /></span>
+                )}
+                <button type="button" onClick={() => actions.setPage(s.go)} title={`Open ${s.name}`} className="rack-body">
+                  <span className="rack-name">{s.name}</span>
+                  <span className="lcd rack-lcd num">{s.value}</span>
+                </button>
+                <span className="rack-ladder" role="meter" aria-label={`${s.name} level`} aria-valuemin={-60} aria-valuemax={0} aria-valuenow={Math.max(-60, Math.round(peak(s.graph)))} data-none={s.graph ? undefined : "true"}>
+                  {Array.from({ length: LADDER }, (_, k) => <i key={k} style={k < lit ? { background: ladderTone(k), boxShadow: `0 0 4px ${ladderTone(k)}` } : undefined} />)}
+                </span>
+                <span className="rack-jack" aria-hidden />
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
-/** The stages as you set them, or the same graph as the engine is running it, with live levels. */
+/** The signal chain as a rack with live levels. */
 function SignalPathAndGraph() {
-  const [view, setView] = useState<"path" | "graph">("path");
-  const track = useStore((s) => s.track);
-  return (
-    <>
-      {track && (
-        <div className="flex justify-end pt-2">
-          <Segmented<"path" | "graph"> id="signal-view" value={view} onChange={setView} options={[{ value: "path", label: "Path" }, { value: "graph", label: "Graph", hint: "The engine's graph with live levels" }]} />
-        </div>
-      )}
-      {view === "path" || !track ? <SignalPath /> : <GraphView />}
-    </>
-  );
+  return <SignalPath />;
 }
 
 function Measurements() {
@@ -176,7 +192,7 @@ export default function Bench() {
   if (!track) return <DropHero />;
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(190px,1fr)_minmax(0,1.25fr)] gap-2.5 p-3">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(150px,0.62fr)_minmax(0,1.6fr)] gap-2.5 p-3">
       <Panel fig="Fig. 01" title="Programme" bodyClass="p-0" className="min-h-0">
         <WaveformCanvas data={waveform} duration={track.durationSecs} className="h-full w-full" />
       </Panel>

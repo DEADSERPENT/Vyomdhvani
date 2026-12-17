@@ -68,7 +68,8 @@ impl Processor for FxNode {
         let n = ins[0].len();
         outs[0][..n].copy_from_slice(&ins[0][..n]);
         self.fx.process(&mut outs[0][..n]);
-        self.meters.update_compressor(self.fx.compressor_gain_reduction_db());
+        self.meters
+            .update_compressor(self.fx.compressor_gain_reduction_db());
     }
     fn reset(&mut self) {
         self.fx.reset();
@@ -78,6 +79,7 @@ impl Processor for FxNode {
 // ------------------------------------------------------------------------------------------ the spatial mode
 
 /// What the owner can ask of the mode stage.
+#[allow(clippy::large_enum_variant)] // a prepared chain is moved by value through the queue on purpose, so it is never boxed on the render side
 pub(crate) enum ModeOp {
     /// Change the live parameters of the current mode without a crossfade (same kind of mode).
     Update(Mode),
@@ -96,7 +98,11 @@ pub(crate) struct ModeMsg {
 
 impl ModeMsg {
     pub fn new(op: ModeOp) -> Self {
-        Self { op, ok: false, spill: None }
+        Self {
+            op,
+            ok: false,
+            spill: None,
+        }
     }
 }
 
@@ -117,14 +123,37 @@ pub(crate) struct ModeNode {
 
 impl ModeNode {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(chain: Chain, in_channels: usize, out_layout: ChannelLayout, max_frames: usize, sample_rate: u32, meters: Arc<Meters>, phase_warning: Arc<AtomicBool>) -> Self {
+    pub fn new(
+        chain: Chain,
+        in_channels: usize,
+        out_layout: ChannelLayout,
+        max_frames: usize,
+        sample_rate: u32,
+        meters: Arc<Meters>,
+        phase_warning: Arc<AtomicBool>,
+    ) -> Self {
         let norm_channels = if in_channels <= 2 { 2 } else { in_channels };
         let out_channels = out_layout.channel_count();
-        Self { chain, fading: None, retired: None, buf_old: vec![0.0; max_frames * out_channels], in_channels, out_layout, max_frames, sample_rate, norm_channels, out_channels, meters, phase_warning }
+        Self {
+            chain,
+            fading: None,
+            retired: None,
+            buf_old: vec![0.0; max_frames * out_channels],
+            in_channels,
+            out_layout,
+            max_frames,
+            sample_rate,
+            norm_channels,
+            out_channels,
+            meters,
+            phase_warning,
+        }
     }
 
     fn accepts(&self, new: &Chain) -> bool {
-        new.out_layout == self.out_layout && new.in_channels == self.in_channels && new.max_frames <= self.max_frames
+        new.out_layout == self.out_layout
+            && new.in_channels == self.in_channels
+            && new.max_frames <= self.max_frames
     }
 
     fn update_mode_params(&mut self, mode: Mode) -> bool {
@@ -141,7 +170,10 @@ impl ModeNode {
                 b.set_params(p);
                 true
             }
-            (Proc::VirtualSurround { up, vs, .. }, Mode::VirtualSurround(p) | Mode::VirtualSurround71(p)) => {
+            (
+                Proc::VirtualSurround { up, vs, .. },
+                Mode::VirtualSurround(p) | Mode::VirtualSurround71(p),
+            ) => {
                 // A stereo source is upmixed to the speaker count; changing 5.1 <-> 7.1 needs a new chain.
                 let wants_seven = matches!(mode, Mode::VirtualSurround71(_));
                 match up {
@@ -173,7 +205,9 @@ impl Processor for ModeNode {
     }
 
     fn control(&mut self, msg: &mut dyn Any) -> bool {
-        let Some(m) = msg.downcast_mut::<ModeMsg>() else { return false };
+        let Some(m) = msg.downcast_mut::<ModeMsg>() else {
+            return false;
+        };
         match &mut m.op {
             ModeOp::Update(mode) => m.ok = self.update_mode_params(*mode),
             ModeOp::TakeRetired => {
@@ -183,7 +217,8 @@ impl Processor for ModeNode {
             ModeOp::Install(slot) => {
                 match slot.take() {
                     Some(new) if self.accepts(&new) => {
-                        let total = ((CROSSFADE_MS * 0.001 * self.sample_rate as f64) as usize).max(1);
+                        let total =
+                            ((CROSSFADE_MS * 0.001 * self.sample_rate as f64) as usize).max(1);
                         let old = std::mem::replace(&mut self.chain, new);
                         let spill = self.fading.take().map(|(prev, _, _)| prev);
                         self.fading = Some((old, total, total));
@@ -203,14 +238,23 @@ impl Processor for ModeNode {
     fn process(&mut self, ins: &[&[f32]], outs: &mut [&mut [f32]], frames: usize) {
         let (nch, oc) = (self.norm_channels, self.out_channels);
         let norm = ins[0];
-        Graph::run_chain(&mut self.chain, norm, frames, nch, &mut outs[0][..frames * oc], oc);
+        Graph::run_chain(
+            &mut self.chain,
+            norm,
+            frames,
+            nch,
+            &mut outs[0][..frames * oc],
+            oc,
+        );
         if let Some((old, left, total)) = &mut self.fading {
             Graph::run_chain(old, norm, frames, nch, &mut self.buf_old[..frames * oc], oc);
             let out = &mut outs[0];
             for f in 0..frames {
                 let remaining = left.saturating_sub(f);
                 let t = 1.0 - remaining as f32 / *total as f32; // 0 -> 1 across the fade
-                let (wn, wo) = ((t * std::f32::consts::FRAC_PI_2).sin(), (t * std::f32::consts::FRAC_PI_2).cos());
+                                                                // Linear, not equal-power: the two chains render the same programme, so their outputs are correlated and a linear
+                                                                // fade sums to a constant level, where an equal-power one would bump by 3 dB at the midpoint.
+                let (wn, wo) = (t, 1.0 - t);
                 for c in 0..oc {
                     out[f * oc + c] = out[f * oc + c] * wn + self.buf_old[f * oc + c] * wo;
                 }

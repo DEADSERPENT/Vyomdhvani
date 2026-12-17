@@ -18,7 +18,9 @@
 use crate::legacy::nodes::{EqNode, FinishNode, GraphNodes, ModeMsg, ModeNode, ModeOp, StartNode};
 use crate::legacy::{prepare_chain_padded, Chain, GraphConfig, GraphParams, Mode};
 use audio_core::exec::{Executor, NodeCtx, PrepareOptions, Processor, ProcessorFactory};
-use audio_core::{GraphBuilder, LatencySamples, NodeId, PortFormat, PortId, PortSpec, ProcessConfig};
+use audio_core::{
+    GraphBuilder, LatencySamples, NodeId, PortFormat, PortId, PortSpec, ProcessConfig,
+};
 use audio_dsp::fx::FxChain;
 use audio_dsp::{Limiter, Meters, ParametricEq, Smoothed};
 use audio_types::{ChannelLayout, SpeakerPosition};
@@ -32,7 +34,11 @@ struct Parts(Mutex<HashMap<String, Box<dyn Processor>>>);
 
 impl ProcessorFactory for Parts {
     fn create(&self, ctx: &NodeCtx<'_>) -> Result<Box<dyn Processor>, String> {
-        self.0.lock().map_err(|_| "stage table poisoned".to_string())?.remove(&ctx.desc.kind).ok_or_else(|| format!("no stage of kind '{}'", ctx.desc.kind))
+        self.0
+            .lock()
+            .map_err(|_| "stage table poisoned".to_string())?
+            .remove(&ctx.desc.kind)
+            .ok_or_else(|| format!("no stage of kind '{}'", ctx.desc.kind))
     }
 }
 
@@ -63,11 +69,33 @@ pub struct Graph {
 }
 
 impl Graph {
-    pub fn new(sample_rate: u32, in_channels: usize, target: ChannelLayout, cfg: GraphConfig, max_frames: usize) -> Result<Self, String> {
-        let chain = prepare_chain_padded(sample_rate, in_channels, target, cfg.mode, max_frames, cfg.pad_latency)?;
+    pub fn new(
+        sample_rate: u32,
+        in_channels: usize,
+        target: ChannelLayout,
+        cfg: GraphConfig,
+        max_frames: usize,
+    ) -> Result<Self, String> {
+        let chain = prepare_chain_padded(
+            sample_rate,
+            in_channels,
+            target,
+            cfg.mode,
+            max_frames,
+            cfg.pad_latency,
+        )?;
         let out_channels = target.channel_count();
         let norm_channels = if in_channels <= 2 { 2 } else { in_channels };
-        let bass = if target.positions().contains(&SpeakerPosition::Lfe) { Some(BassManager::new(sample_rate, target, cfg.bass_crossover_hz, 0.0)?) } else { None };
+        let bass = if target.positions().contains(&SpeakerPosition::Lfe) {
+            Some(BassManager::new(
+                sample_rate,
+                target,
+                cfg.bass_crossover_hz,
+                0.0,
+            )?)
+        } else {
+            None
+        };
         let meters = Meters::new(out_channels);
         meters.set_sample_rate(sample_rate);
         let phase_warning = Arc::new(AtomicBool::new(false));
@@ -75,11 +103,33 @@ impl Graph {
         let (chain_latency, limiter_latency) = (chain.latency_frames(), limiter.latency_frames());
 
         let nodes = GraphNodes {
-            start: StartNode { in_ch: in_channels, meters: meters.clone() },
-            eq: EqNode { eq: ParametricEq::new(sample_rate, norm_channels) },
-            fx: crate::legacy::nodes::FxNode { fx: FxChain::new(sample_rate, norm_channels, max_frames), meters: meters.clone() },
-            mode: ModeNode::new(chain, in_channels, target, max_frames, sample_rate, meters.clone(), phase_warning.clone()),
-            finish: FinishNode { bass, gain: Smoothed::new(1.0, sample_rate, 0.02), limiter, oc: out_channels, meters: meters.clone() },
+            start: StartNode {
+                in_ch: in_channels,
+                meters: meters.clone(),
+            },
+            eq: EqNode {
+                eq: ParametricEq::new(sample_rate, norm_channels),
+            },
+            fx: crate::legacy::nodes::FxNode {
+                fx: FxChain::new(sample_rate, norm_channels, max_frames),
+                meters: meters.clone(),
+            },
+            mode: ModeNode::new(
+                chain,
+                in_channels,
+                target,
+                max_frames,
+                sample_rate,
+                meters.clone(),
+                phase_warning.clone(),
+            ),
+            finish: FinishNode {
+                bass,
+                gain: Smoothed::new(1.0, sample_rate, 0.02),
+                limiter,
+                oc: out_channels,
+                meters: meters.clone(),
+            },
         };
 
         let any = |n: &str| vec![PortSpec::new(n, PortFormat::Any)];
@@ -87,14 +137,49 @@ impl Graph {
         let mut g = GraphBuilder::new();
         let e = |e: audio_core::GraphError| e.to_string();
         let input = g.add_input(PortFormat::Channels(in_channels)).map_err(e)?;
-        let start = g.add_node("vy-start", any("in"), chans("out", norm_channels), LatencySamples(0)).map_err(e)?;
-        let eq = g.add_node("vy-eq", any("in"), any("out"), LatencySamples(0)).map_err(e)?;
-        let fx = g.add_node("vy-fx", any("in"), any("out"), LatencySamples(0)).map_err(e)?;
-        let mode = g.add_node("vy-mode", any("in"), chans("out", out_channels), LatencySamples(chain_latency as u32)).map_err(e)?;
-        let finish = g.add_node("vy-finish", chans("in", out_channels), chans("out", out_channels), LatencySamples(limiter_latency as u32)).map_err(e)?;
-        let output = g.add_output(PortFormat::Channels(out_channels)).map_err(e)?;
-        for (a, b) in [(input, start), (start, eq), (eq, fx), (fx, mode), (mode, finish), (finish, output)] {
-            g.connect(PortId::output(a, 0), PortId::input(b, 0)).map_err(e)?;
+        let start = g
+            .add_node(
+                "vy-start",
+                any("in"),
+                chans("out", norm_channels),
+                LatencySamples(0),
+            )
+            .map_err(e)?;
+        let eq = g
+            .add_node("vy-eq", any("in"), any("out"), LatencySamples(0))
+            .map_err(e)?;
+        let fx = g
+            .add_node("vy-fx", any("in"), any("out"), LatencySamples(0))
+            .map_err(e)?;
+        let mode = g
+            .add_node(
+                "vy-mode",
+                any("in"),
+                chans("out", out_channels),
+                LatencySamples(chain_latency as u32),
+            )
+            .map_err(e)?;
+        let finish = g
+            .add_node(
+                "vy-finish",
+                chans("in", out_channels),
+                chans("out", out_channels),
+                LatencySamples(limiter_latency as u32),
+            )
+            .map_err(e)?;
+        let output = g
+            .add_output(PortFormat::Channels(out_channels))
+            .map_err(e)?;
+        for (a, b) in [
+            (input, start),
+            (start, eq),
+            (eq, fx),
+            (fx, mode),
+            (mode, finish),
+            (finish, output),
+        ] {
+            g.connect(PortId::output(a, 0), PortId::input(b, 0))
+                .map_err(e)?;
         }
         let snapshot = g.snapshot(1).map_err(e)?;
 
@@ -105,9 +190,20 @@ impl Graph {
         parts.insert("vy-mode".into(), Box::new(nodes.mode));
         parts.insert("vy-finish".into(), Box::new(nodes.finish));
         let config = ProcessConfig::new(sample_rate, max_frames, out_channels);
-        let exec = Executor::prepare(&snapshot, &config, &Parts(Mutex::new(parts)), PrepareOptions::default()).map_err(e)?;
+        let exec = Executor::prepare(
+            &snapshot,
+            &config,
+            &Parts(Mutex::new(parts)),
+            PrepareOptions::default(),
+        )
+        .map_err(e)?;
 
-        let stage = |name, i, o, l| StageInfo { name, in_channels: i, out_channels: o, latency_frames: l };
+        let stage = |name, i, o, l| StageInfo {
+            name,
+            in_channels: i,
+            out_channels: o,
+            latency_frames: l,
+        };
         let stages = vec![
             stage("Input", 0, in_channels, 0),
             stage("Meters and widening", in_channels, norm_channels, 0),
@@ -117,7 +213,21 @@ impl Graph {
             stage("Output stage", out_channels, out_channels, limiter_latency),
             stage("Output", out_channels, 0, 0),
         ];
-        let mut graph = Self { stages, exec, mode_node: mode, in_channels, out_layout: target, out_channels, max_frames, mode: cfg.mode, params: cfg.params, chain_latency, limiter_latency, meters, phase_warning };
+        let mut graph = Self {
+            stages,
+            exec,
+            mode_node: mode,
+            in_channels,
+            out_layout: target,
+            out_channels,
+            max_frames,
+            mode: cfg.mode,
+            params: cfg.params,
+            chain_latency,
+            limiter_latency,
+            meters,
+            phase_warning,
+        };
         graph.set_params(&cfg.params);
         Ok(graph)
     }
@@ -145,7 +255,12 @@ impl Graph {
     }
     /// Total latency in frames: the current chain (including compensation) plus the limiter.
     pub fn latency_frames(&self) -> usize {
-        self.chain_latency + if self.params.limiter_enabled { self.limiter_latency } else { 0 }
+        self.chain_latency
+            + if self.params.limiter_enabled {
+                self.limiter_latency
+            } else {
+                0
+            }
     }
     /// True while the upmixer sees an anti-phase input.
     pub fn phase_warning(&self) -> bool {
@@ -170,7 +285,9 @@ impl Graph {
 
     /// Would `install_chain` take this chain? Check first on the render thread: a rejected chain is dropped by the caller.
     pub fn accepts(&self, new: &Chain) -> bool {
-        new.out_layout() == self.out_layout && new.in_channels() == self.in_channels && new.max_frames() <= self.max_frames
+        new.out_layout() == self.out_layout
+            && new.in_channels() == self.in_channels
+            && new.max_frames() <= self.max_frames
     }
 
     /// Install a prepared chain at a block boundary and crossfade from the current one. The chain must target the same layout.
@@ -222,8 +339,18 @@ mod tests {
 
     fn bands() -> Vec<EqBand> {
         vec![
-            EqBand { kind: BandKind::LowShelf, freq: 120.0, gain_db: 4.0, q: 0.7 },
-            EqBand { kind: BandKind::Peaking, freq: 1800.0, gain_db: -5.0, q: 1.4 },
+            EqBand {
+                kind: BandKind::LowShelf,
+                freq: 120.0,
+                gain_db: 4.0,
+                q: 0.7,
+            },
+            EqBand {
+                kind: BandKind::Peaking,
+                freq: 1800.0,
+                gain_db: -5.0,
+                q: 1.4,
+            },
         ]
     }
 
@@ -238,17 +365,34 @@ mod tests {
     }
 
     /// Run `input` through both engines in odd-sized pieces and return (graph engine, serial reference).
-    fn both(cfg: GraphConfig, target: ChannelLayout, input: &audio_types::AudioBuffer, max: usize) -> (Vec<f32>, Vec<f32>) {
+    fn both(
+        cfg: GraphConfig,
+        target: ChannelLayout,
+        input: &audio_types::AudioBuffer,
+        max: usize,
+    ) -> (Vec<f32>, Vec<f32>) {
         let (ic, oc) = (input.spec.channels, target.channel_count());
         let mut a = Graph::new(input.spec.sample_rate, ic, target, cfg, max).unwrap();
         let mut b = legacy::Graph::new(input.spec.sample_rate, ic, target, cfg, max).unwrap();
-        assert_eq!((a.out_channels(), a.latency_frames(), a.mode()), (b.out_channels(), b.latency_frames(), b.mode()));
-        let (mut oa, mut ob) = (vec![0.0; input.frames() * oc], vec![0.0; input.frames() * oc]);
+        assert_eq!(
+            (a.out_channels(), a.latency_frames(), a.mode()),
+            (b.out_channels(), b.latency_frames(), b.mode())
+        );
+        let (mut oa, mut ob) = (
+            vec![0.0; input.frames() * oc],
+            vec![0.0; input.frames() * oc],
+        );
         let (mut pos, mut step) = (0, 1);
         while pos < input.frames() {
             let n = (step * 37 % 700 + 1).min(input.frames() - pos);
-            a.process(&input.samples[pos * ic..(pos + n) * ic], &mut oa[pos * oc..(pos + n) * oc]);
-            b.process(&input.samples[pos * ic..(pos + n) * ic], &mut ob[pos * oc..(pos + n) * oc]);
+            a.process(
+                &input.samples[pos * ic..(pos + n) * ic],
+                &mut oa[pos * oc..(pos + n) * oc],
+            );
+            b.process(
+                &input.samples[pos * ic..(pos + n) * ic],
+                &mut ob[pos * oc..(pos + n) * oc],
+            );
             pos += n;
             step += 1;
         }
@@ -270,13 +414,36 @@ mod tests {
         for (name, mode, target, input) in [
             ("bypass", Mode::Bypass, ChannelLayout::Stereo, &stereo),
             ("bypass mono", Mode::Bypass, ChannelLayout::Stereo, &mono),
-            ("orbit", Mode::Orbit(OrbitParams::default()), ChannelLayout::Stereo, &stereo),
-            ("upmix 5.1", Mode::Upmix(UpmixParams::default()), ChannelLayout::Surround51, &stereo),
-            ("upmix 7.1", Mode::Upmix(UpmixParams::ambient()), ChannelLayout::Surround71, &stereo),
-            ("upmix mono", Mode::Upmix(UpmixParams::default()), ChannelLayout::Surround51, &mono),
+            (
+                "orbit",
+                Mode::Orbit(OrbitParams::default()),
+                ChannelLayout::Stereo,
+                &stereo,
+            ),
+            (
+                "upmix 5.1",
+                Mode::Upmix(UpmixParams::default()),
+                ChannelLayout::Surround51,
+                &stereo,
+            ),
+            (
+                "upmix 7.1",
+                Mode::Upmix(UpmixParams::ambient()),
+                ChannelLayout::Surround71,
+                &stereo,
+            ),
+            (
+                "upmix mono",
+                Mode::Upmix(UpmixParams::default()),
+                ChannelLayout::Surround51,
+                &mono,
+            ),
         ] {
             let (a, b) = both(cfg(mode), target, input, 256);
-            assert_eq!(a, b, "{name}: the graph engine differs from the serial engine");
+            assert_eq!(
+                a, b,
+                "{name}: the graph engine differs from the serial engine"
+            );
         }
     }
 
@@ -288,7 +455,12 @@ mod tests {
         c.params.bass_management = true;
         let (a, b) = both(c, ChannelLayout::Surround51, &six, 512);
         assert_eq!(a, b, "5.1 passthrough with bass management");
-        let (a, b) = both(GraphConfig::new(Mode::Bypass), ChannelLayout::Stereo, &six, 512);
+        let (a, b) = both(
+            GraphConfig::new(Mode::Bypass),
+            ChannelLayout::Stereo,
+            &six,
+            512,
+        );
         assert_eq!(a, b, "5.1 folded to stereo");
     }
 
@@ -311,7 +483,10 @@ mod tests {
         if crate::hrtf_availability().available {
             return true;
         }
-        assert!(std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"), "Steam Audio SDK required but missing");
+        assert!(
+            std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"),
+            "Steam Audio SDK required but missing"
+        );
         eprintln!("SKIPPED: Steam Audio SDK not available");
         false
     }
@@ -336,13 +511,25 @@ mod tests {
                 b.set_params(&p);
             }
             if i == 40 {
-                let m = Mode::Orbit(OrbitParams { mix: 1.0, ..Default::default() });
+                let m = Mode::Orbit(OrbitParams {
+                    mix: 1.0,
+                    ..Default::default()
+                });
                 assert_eq!(a.update_mode_params(m), b.update_mode_params(m));
                 assert_eq!(a.mode(), b.mode());
-                assert!(!a.update_mode_params(Mode::Bypass), "a different kind of mode needs a new chain");
+                assert!(
+                    !a.update_mode_params(Mode::Bypass),
+                    "a different kind of mode needs a new chain"
+                );
             }
-            a.process(&input.samples[pos * ic..(pos + len) * ic], &mut oa[pos * oc..(pos + len) * oc]);
-            b.process(&input.samples[pos * ic..(pos + len) * ic], &mut ob[pos * oc..(pos + len) * oc]);
+            a.process(
+                &input.samples[pos * ic..(pos + len) * ic],
+                &mut oa[pos * oc..(pos + len) * oc],
+            );
+            b.process(
+                &input.samples[pos * ic..(pos + len) * ic],
+                &mut ob[pos * oc..(pos + len) * oc],
+            );
         }
         assert_eq!(oa, ob);
         assert_eq!(a.phase_warning(), b.phase_warning());
@@ -359,7 +546,20 @@ mod tests {
         let half = n / 2;
         a.process(&input.samples[..half * 2], &mut oa[..half * 2]);
         b.process(&input.samples[..half * 2], &mut ob[..half * 2]);
-        let mk = || prepare_chain(48000, 2, ChannelLayout::Stereo, Mode::Orbit(OrbitParams { mix: 1.0, depth: 1.0, ..Default::default() }), 256).unwrap();
+        let mk = || {
+            prepare_chain(
+                48000,
+                2,
+                ChannelLayout::Stereo,
+                Mode::Orbit(OrbitParams {
+                    mix: 1.0,
+                    depth: 1.0,
+                    ..Default::default()
+                }),
+                256,
+            )
+            .unwrap()
+        };
         assert!(a.accepts(&mk()));
         assert!(a.install_chain(mk()).unwrap().is_none());
         assert!(b.install_chain(mk()).unwrap().is_none());
@@ -370,7 +570,14 @@ mod tests {
         assert!(a.take_retired().is_some() && b.take_retired().is_some());
         assert!(a.take_retired().is_none());
         // a chain for another layout is refused up front and never dropped inside the graph
-        let wrong = prepare_chain(48000, 2, ChannelLayout::Surround51, Mode::Upmix(UpmixParams::default()), 256).unwrap();
+        let wrong = prepare_chain(
+            48000,
+            2,
+            ChannelLayout::Surround51,
+            Mode::Upmix(UpmixParams::default()),
+            256,
+        )
+        .unwrap();
         assert!(!a.accepts(&wrong));
         assert!(a.install_chain(wrong).is_err());
     }
@@ -382,15 +589,42 @@ mod tests {
         let mut g = Graph::new(48000, 2, ChannelLayout::Surround51, c, 256).unwrap();
         let stages = g.stages();
         let names: Vec<&str> = stages.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["Input", "Meters and widening", "Equaliser", "Effects rack", "Spatial mode", "Output stage", "Output"]);
-        assert_eq!((stages[1].in_channels, stages[1].out_channels, stages[4].out_channels), (2, 2, 6));
-        assert!(stages[5].latency_frames > 0, "the limiter's lookahead is reported");
+        assert_eq!(
+            names,
+            [
+                "Input",
+                "Meters and widening",
+                "Equaliser",
+                "Effects rack",
+                "Spatial mode",
+                "Output stage",
+                "Output"
+            ]
+        );
+        assert_eq!(
+            (
+                stages[1].in_channels,
+                stages[1].out_channels,
+                stages[4].out_channels
+            ),
+            (2, 2, 6)
+        );
+        assert!(
+            stages[5].latency_frames > 0,
+            "the limiter's lookahead is reported"
+        );
         let peaks = g.stage_peaks();
         assert_eq!(peaks.len(), stages.len());
         let (input, mut out) = (vec![0.5f32; 2 * 4800], vec![0.0f32; 6 * 4800]);
         g.process(&input, &mut out);
-        assert!((peaks.take(1) - 0.5).abs() < 1e-6, "the widened input is at the source level");
-        assert!(peaks.take(4) > 0.0, "the mode stage produced the surround mix");
+        assert!(
+            (peaks.take(1) - 0.5).abs() < 1e-6,
+            "the widened input is at the source level"
+        );
+        assert!(
+            peaks.take(4) > 0.0,
+            "the mode stage produced the surround mix"
+        );
         assert_eq!(peaks.take(1), 0.0, "reading a peak resets it");
     }
 
@@ -436,11 +670,30 @@ mod tests {
         let block = 256usize;
         let n = 6000;
         let cases: Vec<(&str, GraphConfig, ChannelLayout)> = vec![
-            ("bypass + eq + rack + limiter", cfg(Mode::Bypass), ChannelLayout::Stereo),
-            ("orbit", cfg(Mode::Orbit(OrbitParams::default())), ChannelLayout::Stereo),
-            ("upmix 5.1", cfg(Mode::Upmix(UpmixParams::ambient())), ChannelLayout::Surround51),
+            (
+                "bypass + eq + rack + limiter",
+                cfg(Mode::Bypass),
+                ChannelLayout::Stereo,
+            ),
+            (
+                "orbit",
+                cfg(Mode::Orbit(OrbitParams::default())),
+                ChannelLayout::Stereo,
+            ),
+            (
+                "upmix 5.1",
+                cfg(Mode::Upmix(UpmixParams::ambient())),
+                ChannelLayout::Surround51,
+            ),
         ];
-        println!("{:<32}{:>12}{:>12}{:>12}{:>12}", "block 256 @ 48 kHz (5333 us budget)", "ref mean us", "graph mean", "ref p99", "graph p99");
+        println!(
+            "{:<32}{:>12}{:>12}{:>12}{:>12}",
+            "block 256 @ 48 kHz (5333 us budget)",
+            "ref mean us",
+            "graph mean",
+            "ref p99",
+            "graph p99"
+        );
         for (name, c, target) in cases {
             let oc = target.channel_count();
             let mut times = [Vec::new(), Vec::new()];
@@ -468,10 +721,16 @@ mod tests {
             }
             let stat = |v: &mut Vec<f64>| {
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                (v.iter().sum::<f64>() / v.len() as f64, v[v.len() * 99 / 100])
+                (
+                    v.iter().sum::<f64>() / v.len() as f64,
+                    v[v.len() * 99 / 100],
+                )
             };
             let (a, b) = (stat(&mut times[0]), stat(&mut times[1]));
-            println!("{name:<32}{:>12.1}{:>12.1}{:>12.1}{:>12.1}", a.0, b.0, a.1, b.1);
+            println!(
+                "{name:<32}{:>12.1}{:>12.1}{:>12.1}{:>12.1}",
+                a.0, b.0, a.1, b.1
+            );
         }
     }
 }

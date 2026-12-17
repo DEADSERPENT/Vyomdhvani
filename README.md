@@ -1,56 +1,125 @@
-# Vyomdhvani
+# VYOMDHVANI
 
-**A spatial-audio workstation for sound designers and engineers.** Developed by **Deadserpent Studios**.
+**Professional Spatial Audio Workstation**
 
-Import local audio, play it, process it with measurable DSP, compare against the original, and export it. Nothing leaves
-your machine: no account, no cloud, no telemetry.
+Developed by **Deadserpent Studios**
 
-* **Playback** of WAV, FLAC, MP3, AAC / M4A, OGG Vorbis (format detected from content) through WASAPI shared mode, with
-  honest device probing, device-change handling and a per-channel routing test.
-* **Spatial processing:** 8D orbit (stereo pan), stereo to 5.1 / 7.1 upmix, **HRTF orbit** (full 360 degrees) and
-  **virtual 5.1/7.1 headphones** where every speaker is its own HRTF source (Steam Audio 4.8.1).
-* **Output stage:** 10-band parametric EQ, bass management, gain, and a **true-peak** limiter that holds the ceiling in dBTP.
-* **Export:** WAV (16/24/32 PCM, float32) and FLAC (16/24), batch with progress and cancel, validated before they are kept.
-* **Measurements, not marketing:** source RMS / peak / true peak / correlation, live meters and gain reduction, negotiated
-  format and latency, the real signal path stage by stage.
+Vyomdhvani is a professional desktop audio workstation designed for spatial audio production, precision sound processing and immersive listening experiences.
 
-"8D" is an effect label, not an eight-channel format. An upmix is an upmix: it cannot recover discrete surround channels.
-The app says so.
+Create, process, monitor and export audio with a focused set of tools for stereo processing, binaural spatialization, virtual surround sound and multichannel audio workflows.
 
-## Layout
+Whether you are experimenting with spatial audio, designing immersive sound experiences or working with multichannel audio, Vyomdhvani gives you direct control over your audio signal and the tools to understand exactly how it is being processed.
 
-```
-app/src-tauri/   Tauri 2 host (Rust)          frontend/   React + TypeScript UI
-crates/          the audio engine, one crate per concern (see docs/architecture.md)
-tools/           audio-lab (headless harness: inspect, render, play, probe, benchmark, soak), gen_licenses.py
-vendor/          Steam Audio SDK headers (the licensed phonon.dll is supplied separately, never committed)
-docs/            architecture, DSP algorithms and measurements, device compatibility, test plan, third-party notices
-```
+## Features
 
-## Build
+### Spatial Audio Processing
 
-Requirements: Windows 11 x64, Rust (stable), Node 24, the MSVC build tools, WebView2 (present on Windows 11).
+Explore spatial positioning and immersive audio processing through dedicated spatialization tools.
 
-```
-cd frontend && npm ci && cd ..
-cd app && npm ci && npx tauri dev          # run
-cd app && npm run build                    # installer, bundles phonon.dll (fails if it is missing)
-cd app && npm run build:no-hrtf            # installer without HRTF; needs no licensed binary
-```
+- **Stereo Orbit:** Create continuously moving stereo audio effects, commonly known as 8D audio.
+- **HRTF Orbit:** Position sound around the listener with full 360-degree binaural spatialization.
+- **Stereo to Surround:** Upmix stereo material into 5.1 and 7.1 speaker layouts.
+- **Virtual Surround Headphones:** Experience virtual 5.1 and 7.1 speaker configurations through binaural headphone rendering.
 
-HRTF modes need `phonon.dll` from the Steam Audio 4.8.1 SDK in `vendor/steam-audio/lib/windows-x64/` (or next to the executable). Without
-it they are disabled with the reason shown; everything else works. Review the SDK's licence agreement before distributing a build.
+### Professional Audio Processing
 
-Open a file directly: `Vyomdhvani.exe "song.flac"` (also the target of Open With).
+Shape your audio with dedicated processing tools.
 
-## Quality gates
+- Seven-band parametric equalizer.
+- Bass management.
+- Output gain control.
+- True-peak limiting with a configurable dBTP ceiling.
+- Real-time processing and monitoring.
 
-See `docs/test-plan.md`. In short: `cargo test --workspace`, `npm test`, `python tools/gen_licenses.py`, and for releases the strict
-run with `VYOM_REQUIRE_SDK=1` and `VYOM_REQUIRE_TEST_AUDIO=1`.
+### Audio Playback
 
-## Status
+Import and listen to your audio through your Windows audio devices.
 
-Verified on real hardware (laptop speakers and Bluetooth headphones) with real music. Not yet verified: physical 5.1/7.1
-speaker routing, a 2-hour soak, Windows 10, signed installers. See `docs/device-compatibility.md`.
+Supported formats:
+- WAV
+- FLAC
+- MP3
+- AAC / M4A
+- OGG Vorbis
 
-(c) 2026 Deadserpent Studios. All rights reserved. Third-party notices: `docs/third-party-notices.md`.
+Features include audio-device detection, playback monitoring, device-change handling and channel-routing tests.
+
+### Audio Export
+
+Export processed audio in formats suited to different workflows.
+
+- WAV: 16-bit, 24-bit, 32-bit PCM and 32-bit floating point.
+- FLAC: 16-bit and 24-bit.
+- Batch processing.
+- Export progress and cancellation.
+- Output validation.
+
+### Audio Analysis and Monitoring
+
+Understand what is happening to your audio rather than relying entirely on what you hear.
+
+Monitor:
+- RMS level.
+- Peak and true-peak levels.
+- Stereo correlation.
+- Real-time output meters.
+- Limiter gain reduction.
+- Audio-device format and latency.
+- Signal processing stages.
+
+## System Requirements
+
+| Component | Requirement |
+|---|---|
+| Operating system | Windows 11, 64-bit |
+| Processor | Modern x64 processor |
+| Memory | Depends on audio workload |
+| Audio output | Windows-compatible audio device |
+| Additional runtime | WebView2 |
+| HRTF processing | Steam Audio 4.8.1 runtime |
+
+HRTF functionality requires the Steam Audio runtime. Other playback and processing functionality remains available when the HRTF runtime is unavailable.
+
+## Getting Started
+
+1. Install Vyomdhvani on your Windows computer.
+2. Launch the application.
+3. Select your preferred audio output device.
+4. Import an audio file.
+5. Choose your processing tools and adjust the parameters.
+6. Monitor the processed output.
+7. Export your finished audio.
+
+## Designed for Precision
+
+Vyomdhvani distinguishes between stereo effects, binaural spatialization and multichannel audio processing.
+
+An effect commonly described as "8D audio" is not an eight-channel format. Similarly, upmixing stereo audio does not recreate discrete surround channels from the original recording.
+
+The application makes these distinctions clear while providing measurable information about the signal being processed.
+
+## Privacy
+
+Vyomdhvani is designed to operate on your Windows computer.
+
+- No account required.
+- No cloud service required.
+- No application telemetry collected.
+
+Your audio-processing workflow does not require uploading your audio to an external service.
+
+## Developed by
+
+**Deadserpent Studios**
+
+Vyomdhvani is developed by Deadserpent Studios as a dedicated spatial-audio production and processing application.
+
+**Version:** 0.1.0
+
+**Platform:** Windows 11 x64
+
+---
+
+Copyright © 2026 Deadserpent Studios. All rights reserved.
+
+Third-party software and data acknowledgements are available in the accompanying third-party notices.

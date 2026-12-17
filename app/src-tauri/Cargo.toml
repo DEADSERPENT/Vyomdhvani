@@ -3,7 +3,8 @@ name = "vyomdhvani-app"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 description = "Vyomdhvani - professional spatial audio workstation for sound designers and engineers, by Deadserpent Studios"
 
 [[bin]]
@@ -33,3 +34,6 @@ audio-io.workspace = true
 audio-sofa.workspace = true
 audio-output-wasapi.workspace = true
 audio-hwtest.workspace = true
+
+[lints]
+workspace = true

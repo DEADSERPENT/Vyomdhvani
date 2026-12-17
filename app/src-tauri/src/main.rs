@@ -4,14 +4,14 @@
 mod ab;
 mod commands;
 mod diagnostics;
-mod library;
 mod dto;
+mod library;
 mod logging;
 mod output_policy;
 mod presets;
 mod session;
-mod stems;
 mod state;
+mod stems;
 mod venues;
 
 use audio_output_wasapi::DeviceEvent;
@@ -27,16 +27,39 @@ use tauri::{AppHandle, Emitter, Manager};
 /// a pending one.
 fn on_device_event(handle: &AppHandle, ev: DeviceEvent) {
     let payload = match &ev {
-        DeviceEvent::Added { id } => DevicesChangedEvent { kind: "added", id: Some(id.clone()), active: None },
-        DeviceEvent::Removed { id } => DevicesChangedEvent { kind: "removed", id: Some(id.clone()), active: None },
-        DeviceEvent::State { id, active } => DevicesChangedEvent { kind: "state", id: Some(id.clone()), active: Some(*active) },
-        DeviceEvent::DefaultChanged { id } => DevicesChangedEvent { kind: "default", id: id.clone(), active: None },
+        DeviceEvent::Added { id } => DevicesChangedEvent {
+            kind: "added",
+            id: Some(id.clone()),
+            active: None,
+        },
+        DeviceEvent::Removed { id } => DevicesChangedEvent {
+            kind: "removed",
+            id: Some(id.clone()),
+            active: None,
+        },
+        DeviceEvent::State { id, active } => DevicesChangedEvent {
+            kind: "state",
+            id: Some(id.clone()),
+            active: Some(*active),
+        },
+        DeviceEvent::DefaultChanged { id } => DevicesChangedEvent {
+            kind: "default",
+            id: id.clone(),
+            active: None,
+        },
     };
-    logging::log(&format!("device event: {} (active: {:?})", payload.kind, payload.active));
+    logging::log(&format!(
+        "device event: {} (active: {:?})",
+        payload.kind, payload.active
+    ));
     let _ = handle.emit("devices-changed", payload);
 
     let state = handle.state::<AppState>();
-    let policy = state.policy.lock().map(|p| p.clone()).unwrap_or(Policy::Follow);
+    let policy = state
+        .policy
+        .lock()
+        .map(|p| p.clone())
+        .unwrap_or(Policy::Follow);
     let auto_switch = state.auto_switch.load(Ordering::Acquire);
     let current = state.current_output.lock().ok().and_then(|c| c.clone());
     let action = output_policy::decide(&policy, auto_switch, current.as_deref(), &ev);
@@ -59,10 +82,14 @@ const AUDIO_EXTENSIONS: [&str; 7] = ["wav", "flac", "mp3", "ogg", "m4a", "mp4", 
 
 /// First command-line argument that names an existing audio file.
 fn find_launch_file() -> Option<String> {
-    std::env::args_os().skip(1).map(std::path::PathBuf::from).find_map(|p| {
-        let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-        (AUDIO_EXTENSIONS.contains(&ext.as_str()) && p.is_file()).then(|| p.display().to_string())
-    })
+    std::env::args_os()
+        .skip(1)
+        .map(std::path::PathBuf::from)
+        .find_map(|p| {
+            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+            (AUDIO_EXTENSIONS.contains(&ext.as_str()) && p.is_file())
+                .then(|| p.display().to_string())
+        })
 }
 
 /// Where start-up has got to, for the splash window. Each stage is announced as it begins; the splash asks for the current one
@@ -78,7 +105,11 @@ struct Boot {
 
 fn boot_now() -> Boot {
     let (percent, message) = *BOOT.lock().unwrap_or_else(|e| e.into_inner());
-    Boot { percent, message, version: env!("CARGO_PKG_VERSION") }
+    Boot {
+        percent,
+        message,
+        version: env!("CARGO_PKG_VERSION"),
+    }
 }
 
 fn set_boot(app: Option<&AppHandle>, percent: u32, message: &'static str) {
@@ -99,13 +130,21 @@ fn boot_state() -> Boot {
 }
 
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-const SPLASH_MIN: Duration = Duration::from_millis(3200);
+/// The splash stays up just long enough not to flash when the interface is ready almost at once. It is not a delay: the main
+/// window is shown the moment it is ready once this has passed.
+const SPLASH_MIN: Duration = Duration::from_millis(700);
 
 /// The interface is ready: show the main window and let the splash go (after it has been on screen long enough to read).
 #[tauri::command]
 fn show_main(app: AppHandle) {
     set_boot(Some(&app), 100, "Ready");
-    let wait = SPLASH_MIN.saturating_sub(SPLASH_SEEN.get().or(STARTED.get()).map(|t| t.elapsed()).unwrap_or_default());
+    let wait = SPLASH_MIN.saturating_sub(
+        SPLASH_SEEN
+            .get()
+            .or(STARTED.get())
+            .map(|t| t.elapsed())
+            .unwrap_or_default(),
+    );
     std::thread::spawn(move || {
         std::thread::sleep(wait);
         reveal(&app);
@@ -146,20 +185,30 @@ fn main() {
                 logging::init(dir);
             }
             let hrtf = audio_engine::hrtf_availability();
-            logging::log(&format!("Steam Audio {}: {}", hrtf.version, if hrtf.available { "loaded".to_string() } else { format!("unavailable ({})", hrtf.error.unwrap_or_default()) }));
+            logging::log(&format!(
+                "Steam Audio {}: {}",
+                hrtf.version,
+                if hrtf.available {
+                    "loaded".to_string()
+                } else {
+                    format!("unavailable ({})", hrtf.error.unwrap_or_default())
+                }
+            ));
             commands::restore_hrtf(app.handle());
             // Status telemetry at ~30 Hz: control state and meters only, never audio samples.
             let handle = app.handle().clone();
-            std::thread::Builder::new().name("status-poller".into()).spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(33));
-                let state = handle.state::<AppState>();
-                // try_lock: never stall telemetry (or the UI) behind a long load/rebuild.
-                let status = match state.engine.try_lock() {
-                    Ok(mut e) => e.status().map(StatusDto::from),
-                    Err(_) => continue,
-                };
-                let _ = handle.emit("engine-status", status);
-            })?;
+            std::thread::Builder::new()
+                .name("status-poller".into())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_millis(33));
+                    let state = handle.state::<AppState>();
+                    // try_lock: never stall telemetry (or the UI) behind a long load/rebuild.
+                    let status = match state.engine.try_lock() {
+                        Ok(mut e) => e.status().map(StatusDto::from),
+                        Err(_) => continue,
+                    };
+                    let _ = handle.emit("engine-status", status);
+                })?;
 
             let pinned_for_test = std::env::var("VYOM_DEVICE").ok().filter(|d| !d.is_empty());
             commands::reopen_volume(app.handle(), pinned_for_test);

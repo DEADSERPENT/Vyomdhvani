@@ -52,8 +52,18 @@ impl DiagnosticsReport {
     #[cfg(test)]
     pub fn to_text(&self) -> String {
         let mut t = String::new();
-        t.push_str(&format!("Vyomdhvani {}\nWindows: {}\nArchitecture: {}, {} threads\n", self.app_version, self.os, self.arch, self.cpu_threads));
-        t.push_str(&format!("Output devices: {}\n", if self.devices.is_empty() { "none".into() } else { self.devices.join("; ") }));
+        t.push_str(&format!(
+            "Vyomdhvani {}\nWindows: {}\nArchitecture: {}, {} threads\n",
+            self.app_version, self.os, self.arch, self.cpu_threads
+        ));
+        t.push_str(&format!(
+            "Output devices: {}\n",
+            if self.devices.is_empty() {
+                "none".into()
+            } else {
+                self.devices.join("; ")
+            }
+        ));
         match &self.engine {
             Some(e) => t.push_str(&format!(
                 "Engine: {}, underruns {}, buffer {:.0} ms, latency {} frames{}{}\n",
@@ -61,8 +71,14 @@ impl DiagnosticsReport {
                 e.underruns,
                 e.buffered_ms,
                 e.latency_frames,
-                e.stream.as_ref().map(|s| format!(", {s}")).unwrap_or_default(),
-                e.error.as_ref().map(|s| format!(", error: {s}")).unwrap_or_default()
+                e.stream
+                    .as_ref()
+                    .map(|s| format!(", {s}"))
+                    .unwrap_or_default(),
+                e.error
+                    .as_ref()
+                    .map(|s| format!(", error: {s}"))
+                    .unwrap_or_default()
             )),
             None => t.push_str("Engine: no track loaded\n"),
         }
@@ -80,7 +96,11 @@ pub fn windows_version() -> String {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        if let Ok(o) = std::process::Command::new("cmd").args(["/C", "ver"]).creation_flags(0x0800_0000).output() {
+        if let Ok(o) = std::process::Command::new("cmd")
+            .args(["/C", "ver"])
+            .creation_flags(0x0800_0000)
+            .output()
+        {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
             if !s.is_empty() {
                 return s;
@@ -109,7 +129,9 @@ mod tests {
                 stream: Some(r"Speakers | opened C:\Users\Alice\Music\Secret Song.flac".into()),
                 error: Some(r"could not read D:\Private\notes.wav: denied".into()),
             }),
-            log_lines: (0..200).map(|i| format!("line {i} loaded C:\\Users\\Alice\\Music\\Track {i}.mp3 ok")).collect(),
+            log_lines: (0..200)
+                .map(|i| format!("line {i} loaded C:\\Users\\Alice\\Music\\Track {i}.mp3 ok"))
+                .collect(),
         }
     }
 
@@ -121,7 +143,10 @@ mod tests {
             assert!(!text.contains(secret), "leaked {secret:?}:\n{text}");
         }
         assert!(text.contains("<path>"));
-        assert!(text.contains("Realtek"), "device names are kept: they are what a bug report needs");
+        assert!(
+            text.contains("Realtek"),
+            "device names are kept: they are what a bug report needs"
+        );
         assert!(text.contains("Engine: playing, underruns 0, buffer 490 ms"));
     }
 
@@ -132,14 +157,26 @@ mod tests {
         let r = r.redacted();
         assert_eq!(r.log_lines.len(), MAX_LOG_LINES);
         assert!(r.log_lines.last().unwrap().chars().count() <= 400);
-        assert!(r.log_lines[0].starts_with("line 12"), "the oldest lines are the ones dropped: {}", r.log_lines[0]);
+        assert!(
+            r.log_lines[0].starts_with("line 12"),
+            "the oldest lines are the ones dropped: {}",
+            r.log_lines[0]
+        );
     }
 
     #[test]
     fn redaction_is_idempotent_and_handles_an_empty_report() {
         let once = sample().redacted();
         assert_eq!(once.clone().redacted(), once);
-        let empty = DiagnosticsReport { app_version: "0.1.0".into(), os: "Windows".into(), arch: "x86_64".into(), cpu_threads: 1, devices: vec![], engine: None, log_lines: vec![] };
+        let empty = DiagnosticsReport {
+            app_version: "0.1.0".into(),
+            os: "Windows".into(),
+            arch: "x86_64".into(),
+            cpu_threads: 1,
+            devices: vec![],
+            engine: None,
+            log_lines: vec![],
+        };
         let t = empty.redacted().to_text();
         assert!(t.contains("Output devices: none") && t.contains("no track loaded"));
     }

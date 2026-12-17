@@ -36,13 +36,26 @@ pub fn window(src: &AudioBuffer) -> AudioBuffer {
     let rate = src.spec.sample_rate as f64;
     let ch = src.spec.channels.max(1);
     let frames = src.samples.len() / ch;
-    let start = if frames as f64 / rate > SKIP_INTRO_IF_LONGER_SECS { (INTRO_SECS * rate) as usize } else { 0 };
+    let start = if frames as f64 / rate > SKIP_INTRO_IF_LONGER_SECS {
+        (INTRO_SECS * rate) as usize
+    } else {
+        0
+    };
     let len = ((WINDOW_SECS * rate) as usize).min(frames - start);
-    AudioBuffer { spec: src.spec, samples: src.samples[start * ch..(start + len) * ch].to_vec() }
+    AudioBuffer {
+        spec: src.spec,
+        samples: src.samples[start * ch..(start + len) * ch].to_vec(),
+    }
 }
 
 fn raw_params(p: &GraphParams) -> GraphParams {
-    GraphParams { gain_db: 0.0, eq: EqSettings::FLAT, fx: audio_dsp::fx::FxSettings::OFF, limiter_enabled: false, ..*p }
+    GraphParams {
+        gain_db: 0.0,
+        eq: EqSettings::FLAT,
+        fx: audio_dsp::fx::FxSettings::OFF,
+        limiter_enabled: false,
+        ..*p
+    }
 }
 
 pub fn measure_match(
@@ -57,10 +70,18 @@ pub fn measure_match(
         return Err("there is no audio to measure".into());
     }
     let render = |p: GraphParams| -> Result<f64, String> {
-        let mut cfg = GraphConfig::new(mode.clone());
-        cfg.params = GraphParams { limiter_enabled: false, ..p };
-        let out = audio_export::render_offline_ctl(&win, cfg, layout, cancel, &mut |_| {}).map_err(|e| e.to_string())?;
-        audio_analysis::measure_loudness(&out).integrated.ok_or_else(|| "the programme is too quiet or too short to measure loudness".to_string())
+        let mut cfg = GraphConfig::new(mode);
+        cfg.params = GraphParams {
+            limiter_enabled: false,
+            ..p
+        };
+        let out = audio_export::render_offline_ctl(&win, cfg, layout, cancel, &mut |_| {})
+            .map_err(|e| e.to_string())?;
+        audio_analysis::measure_loudness(&out)
+            .integrated
+            .ok_or_else(|| {
+                "the programme is too quiet or too short to measure loudness".to_string()
+            })
     };
     let processed_lufs = render(params)?;
     let raw_lufs = render(raw_params(&params))?;
@@ -68,7 +89,9 @@ pub fn measure_match(
         processed_lufs,
         raw_lufs,
         match_db: (processed_lufs - raw_lufs).clamp(-MAX_MATCH_DB, MAX_MATCH_DB),
-        measured_secs: win.samples.len() as f64 / win.spec.channels.max(1) as f64 / win.spec.sample_rate as f64,
+        measured_secs: win.samples.len() as f64
+            / win.spec.channels.max(1) as f64
+            / win.spec.sample_rate as f64,
     })
 }
 
@@ -92,15 +115,33 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let src = music_like(6.0);
         for gain in [6.0f32, -9.0, 0.0] {
-            let r = measure_match(&src, SpatialMode::Bypass, ChannelLayout::Stereo, stereo_params(|p| p.gain_db = gain), &cancel).unwrap();
-            assert!((r.match_db - gain as f64).abs() < 0.05, "gain {gain}: matched by {}", r.match_db);
+            let r = measure_match(
+                &src,
+                SpatialMode::Bypass,
+                ChannelLayout::Stereo,
+                stereo_params(|p| p.gain_db = gain),
+                &cancel,
+            )
+            .unwrap();
+            assert!(
+                (r.match_db - gain as f64).abs() < 0.05,
+                "gain {gain}: matched by {}",
+                r.match_db
+            );
         }
     }
 
     #[test]
     fn nothing_on_means_no_compensation() {
         let cancel = AtomicBool::new(false);
-        let r = measure_match(&music_like(5.0), SpatialMode::Bypass, ChannelLayout::Stereo, GraphParams::default(), &cancel).unwrap();
+        let r = measure_match(
+            &music_like(5.0),
+            SpatialMode::Bypass,
+            ChannelLayout::Stereo,
+            GraphParams::default(),
+            &cancel,
+        )
+        .unwrap();
         assert!(r.match_db.abs() < 0.01, "{}", r.match_db);
         assert_eq!(r.processed_lufs, r.raw_lufs);
     }
@@ -109,9 +150,25 @@ mod tests {
     fn an_eq_boost_raises_the_measured_loudness_by_less_than_its_peak_gain() {
         use audio_dsp::{BandKind, EqBand};
         let cancel = AtomicBool::new(false);
-        let eq = EqSettings::from_bands(&[EqBand { kind: BandKind::LowShelf, freq: 120.0, gain_db: 6.0, q: 0.71 }]);
-        let r = measure_match(&music_like(8.0), SpatialMode::Bypass, ChannelLayout::Stereo, stereo_params(|p| p.eq = eq), &cancel).unwrap();
-        assert!(r.match_db > 0.3 && r.match_db < 6.0, "a low shelf of +6 dB on broadband noise adds between 0 and 6 LU, got {}", r.match_db);
+        let eq = EqSettings::from_bands(&[EqBand {
+            kind: BandKind::LowShelf,
+            freq: 120.0,
+            gain_db: 6.0,
+            q: 0.71,
+        }]);
+        let r = measure_match(
+            &music_like(8.0),
+            SpatialMode::Bypass,
+            ChannelLayout::Stereo,
+            stereo_params(|p| p.eq = eq),
+            &cancel,
+        )
+        .unwrap();
+        assert!(
+            r.match_db > 0.3 && r.match_db < 6.0,
+            "a low shelf of +6 dB on broadband noise adds between 0 and 6 LU, got {}",
+            r.match_db
+        );
     }
 
     #[test]
@@ -120,8 +177,19 @@ mod tests {
         let mut fx = audio_dsp::fx::FxSettings::OFF;
         fx.sat.enabled = true;
         fx.sat.drive_db = 24.0;
-        let r = measure_match(&music_like(6.0), SpatialMode::Bypass, ChannelLayout::Stereo, stereo_params(|p| p.fx = fx), &cancel).unwrap();
-        assert!(r.match_db.abs() > 0.2, "heavy saturation changes loudness, got {}", r.match_db);
+        let r = measure_match(
+            &music_like(6.0),
+            SpatialMode::Bypass,
+            ChannelLayout::Stereo,
+            stereo_params(|p| p.fx = fx),
+            &cancel,
+        )
+        .unwrap();
+        assert!(
+            r.match_db.abs() > 0.2,
+            "heavy saturation changes loudness, got {}",
+            r.match_db
+        );
     }
 
     #[test]
@@ -129,10 +197,16 @@ mod tests {
         let rate = 8000u32;
         let spec = audio_types::AudioSpec::new(rate, ChannelLayout::Stereo);
         let secs = 200usize;
-        let src = AudioBuffer { spec, samples: vec![0.1; rate as usize * secs * 2] };
+        let src = AudioBuffer {
+            spec,
+            samples: vec![0.1; rate as usize * secs * 2],
+        };
         let w = window(&src);
         assert_eq!(w.samples.len() / 2, (WINDOW_SECS * rate as f64) as usize);
-        let short = AudioBuffer { spec, samples: vec![0.1; rate as usize * 10 * 2] };
+        let short = AudioBuffer {
+            spec,
+            samples: vec![0.1; rate as usize * 10 * 2],
+        };
         assert_eq!(window(&short).samples.len(), short.samples.len());
     }
 
@@ -140,8 +214,18 @@ mod tests {
     fn silence_is_reported_not_guessed() {
         let cancel = AtomicBool::new(false);
         let spec = audio_types::AudioSpec::new(48000, ChannelLayout::Stereo);
-        let silent = AudioBuffer { spec, samples: vec![0.0; 48000 * 3 * 2] };
-        assert!(measure_match(&silent, SpatialMode::Bypass, ChannelLayout::Stereo, GraphParams::default(), &cancel).is_err());
+        let silent = AudioBuffer {
+            spec,
+            samples: vec![0.0; 48000 * 3 * 2],
+        };
+        assert!(measure_match(
+            &silent,
+            SpatialMode::Bypass,
+            ChannelLayout::Stereo,
+            GraphParams::default(),
+            &cancel
+        )
+        .is_err());
     }
 
     #[test]
@@ -149,21 +233,64 @@ mod tests {
         use crate::dto::{BandDto, FxDto, ParamsDto};
         let cancel = AtomicBool::new(false);
         let params = |auto: bool, gain: f64| ParamsDto {
-            gain_db: 0.0, limiter_enabled: false, limiter_ceiling_db: -1.0, bass_management: false,
-            eq: vec![BandDto { kind: "lowShelf".into(), freq: 120.0, gain_db: gain, q: 0.71, enabled: true }, BandDto { kind: "peaking".into(), freq: 3000.0, gain_db: gain, q: 0.7, enabled: true }],
-            fx: FxDto::default(), eq_solo: None, eq_auto_gain: auto,
+            gain_db: 0.0,
+            limiter_enabled: false,
+            limiter_ceiling_db: -1.0,
+            bass_management: false,
+            eq: vec![
+                BandDto {
+                    kind: "lowShelf".into(),
+                    freq: 120.0,
+                    gain_db: gain,
+                    q: 0.71,
+                    enabled: true,
+                },
+                BandDto {
+                    kind: "peaking".into(),
+                    freq: 3000.0,
+                    gain_db: gain,
+                    q: 0.7,
+                    enabled: true,
+                },
+            ],
+            fx: FxDto::default(),
+            eq_solo: None,
+            eq_auto_gain: auto,
         };
         let src = music_like(10.0);
-        let measure = |p: ParamsDto| measure_match(&src, SpatialMode::Bypass, ChannelLayout::Stereo, p.to_params().unwrap(), &cancel).unwrap();
+        let measure = |p: ParamsDto| {
+            measure_match(
+                &src,
+                SpatialMode::Bypass,
+                ChannelLayout::Stereo,
+                p.to_params().unwrap(),
+                &cancel,
+            )
+            .unwrap()
+        };
         let without = measure(params(false, 6.0));
         let with = measure(params(true, 6.0));
-        assert!(without.match_db > 1.0, "a +6 dB shelf and bell is clearly louder: {}", without.match_db);
-        assert!(with.match_db.abs() < 0.5, "with auto-gain the loudness difference is {} LU", with.match_db);
+        assert!(
+            without.match_db > 1.0,
+            "a +6 dB shelf and bell is clearly louder: {}",
+            without.match_db
+        );
+        assert!(
+            with.match_db.abs() < 0.5,
+            "with auto-gain the loudness difference is {} LU",
+            with.match_db
+        );
         let cut = measure(params(true, -6.0));
-        assert!(cut.match_db.abs() < 0.5, "and for a cut: {} LU", cut.match_db);
+        assert!(
+            cut.match_db.abs() < 0.5,
+            "and for a cut: {} LU",
+            cut.match_db
+        );
         // A bypassed band does not count, and soloing turns auto-gain off (the solo is a listening aid).
         let mut p = params(true, 6.0);
-        for b in &mut p.eq { b.enabled = false; }
+        for b in &mut p.eq {
+            b.enabled = false;
+        }
         assert!(measure(p).match_db.abs() < 0.01);
         let mut p = params(true, 6.0);
         p.eq_solo = Some(0);

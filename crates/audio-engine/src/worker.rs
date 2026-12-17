@@ -9,7 +9,14 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) fn run(mut dec: StreamDecoder, mut rs: StreamResampler, mut prod: Producer<f32>, shared: Arc<Shared>, ch: usize, out_rate: u32) {
+pub(crate) fn run(
+    mut dec: StreamDecoder,
+    mut rs: StreamResampler,
+    mut prod: Producer<f32>,
+    shared: Arc<Shared>,
+    ch: usize,
+    out_rate: u32,
+) {
     let mut my_epoch = 0u64;
     let mut pushed_total = 0u64;
     let mut raw: Vec<f32> = Vec::with_capacity(16384);
@@ -34,7 +41,9 @@ pub(crate) fn run(mut dec: StreamDecoder, mut rs: StreamResampler, mut prod: Pro
             eof = false;
             shared.eof.store(false, Ordering::Release);
             shared.ack_boundary.store(pushed_total, Ordering::Release);
-            shared.ack_start_frame.store((actual * out_rate as f64) as u64, Ordering::Release);
+            shared
+                .ack_start_frame
+                .store((actual * out_rate as f64) as u64, Ordering::Release);
             shared.ack_epoch.store(target, Ordering::Release);
             my_epoch = target;
             continue;

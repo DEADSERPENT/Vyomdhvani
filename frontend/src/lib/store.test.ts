@@ -671,3 +671,24 @@ describe("library, settings and diagnostics", () => {
     expect(store.get().notice?.tone).toBe("error");
   });
 });
+
+describe("A/B settings slots", () => {
+  it("stores, recalls through undo, swaps and clears", () => {
+    actions.slotReset();
+    actions.patchParams({ gainDb: -4 });
+    actions.slotStore("a");
+    actions.patchParams({ gainDb: 3 });
+    actions.slotStore("b");
+    actions.slotRecall("a");
+    expect(store.get().params.gainDb).toBe(-4);
+    expect(store.get().slots.active).toBe("a");
+    actions.slotSwap();
+    actions.slotRecall("a");
+    expect(store.get().params.gainDb).toBe(3);
+    actions.undo();
+    expect(store.get().params.gainDb).toBe(-4);
+    actions.slotReset();
+    expect(store.get().slots.a).toBeNull();
+    actions.patchParams({ gainDb: DEFAULT_PARAMS.gainDb });
+  });
+});

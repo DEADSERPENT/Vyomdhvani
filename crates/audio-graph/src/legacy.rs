@@ -11,13 +11,14 @@
 //! common latency (`pad_latency`), so switching modes never comb-filters during the crossfade.
 
 use audio_dsp::fx::{FxChain, FxSettings};
-use audio_dsp::{db_to_lin, BandKind, EqBand, Limiter, Meters, ParametricEq, Smoothed, MAX_EQ_BANDS};
-use audio_hrtf::{availability as hrtf_availability, BinauralOrbit, VirtualSurround, LATENCY_FRAMES as HRTF_LATENCY};
+use audio_dsp::{
+    db_to_lin, BandKind, EqBand, Limiter, Meters, ParametricEq, Smoothed, MAX_EQ_BANDS,
+};
+use audio_hrtf::{BinauralOrbit, VirtualSurround, LATENCY_FRAMES as HRTF_LATENCY};
 use audio_spatial::{OrbitParams, OrbitProcessor};
 use audio_types::ChannelLayout;
 use audio_upmix::{BassManager, UpmixParams, Upmixer};
 use std::sync::Arc;
-
 
 use crate::objects::{ObjectsParams, ObjectsProc};
 use audio_hrtf::BinauralOrbitParams;
@@ -57,7 +58,12 @@ pub struct EqSettings {
 
 impl EqSettings {
     pub const FLAT: Self = Self {
-        bands: [EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 0.0, q: 1.0 }; MAX_EQ_BANDS],
+        bands: [EqBand {
+            kind: BandKind::Peaking,
+            freq: 1000.0,
+            gain_db: 0.0,
+            q: 1.0,
+        }; MAX_EQ_BANDS],
         count: 0,
     };
     pub fn from_bands(b: &[EqBand]) -> Self {
@@ -82,7 +88,14 @@ pub struct GraphParams {
 
 impl Default for GraphParams {
     fn default() -> Self {
-        Self { gain_db: 0.0, eq: EqSettings::FLAT, limiter_enabled: true, limiter_ceiling_db: -1.0, bass_management: false, fx: FxSettings::OFF }
+        Self {
+            gain_db: 0.0,
+            eq: EqSettings::FLAT,
+            limiter_enabled: true,
+            limiter_ceiling_db: -1.0,
+            bass_management: false,
+            fx: FxSettings::OFF,
+        }
     }
 }
 
@@ -98,7 +111,12 @@ pub struct GraphConfig {
 
 impl GraphConfig {
     pub fn new(mode: Mode) -> Self {
-        Self { mode, params: GraphParams::default(), bass_crossover_hz: 80.0, pad_latency: 0 }
+        Self {
+            mode,
+            params: GraphParams::default(),
+            bass_crossover_hz: 80.0,
+            pad_latency: 0,
+        }
     }
 }
 
@@ -112,7 +130,12 @@ struct Delay {
 
 impl Delay {
     fn new(frames: usize, ch: usize) -> Self {
-        Self { buf: vec![0.0; frames * ch], pos: 0, frames, ch }
+        Self {
+            buf: vec![0.0; frames * ch],
+            pos: 0,
+            frames,
+            ch,
+        }
     }
     fn process(&mut self, io: &mut [f32]) {
         for frame in io.chunks_exact_mut(self.ch) {
@@ -130,7 +153,11 @@ enum Proc {
     Orbit(OrbitProcessor),
     Upmix(Upmixer),
     Binaural(BinauralOrbit),
-    VirtualSurround { up: Option<Upmixer>, vs: VirtualSurround, tmp: Vec<f32> },
+    VirtualSurround {
+        up: Option<Upmixer>,
+        vs: VirtualSurround,
+        tmp: Vec<f32>,
+    },
     Objects(ObjectsProc),
 }
 
@@ -166,7 +193,13 @@ impl Chain {
 
 /// Validate a source/target/mode combination and build the processor. Allocates; call off the
 /// render thread.
-pub fn prepare_chain(sample_rate: u32, in_channels: usize, target: ChannelLayout, mode: Mode, max_frames: usize) -> Result<Chain, String> {
+pub fn prepare_chain(
+    sample_rate: u32,
+    in_channels: usize,
+    target: ChannelLayout,
+    mode: Mode,
+    max_frames: usize,
+) -> Result<Chain, String> {
     prepare_chain_padded(sample_rate, in_channels, target, mode, max_frames, 0)
 }
 
@@ -182,11 +215,18 @@ pub fn prepare_chain_padded(
     let out_ch = target.channel_count();
     let (proc, own_latency) = match mode {
         Mode::Bypass => {
-            if in_channels > 2 && ChannelLayout::from_channel_count(in_channels) != Some(target) && target != ChannelLayout::Stereo {
-                return Err(format!("cannot pass {in_channels}-channel audio to a {target} target"));
+            if in_channels > 2
+                && ChannelLayout::from_channel_count(in_channels) != Some(target)
+                && target != ChannelLayout::Stereo
+            {
+                return Err(format!(
+                    "cannot pass {in_channels}-channel audio to a {target} target"
+                ));
             }
             if in_channels <= 2 && target != ChannelLayout::Stereo {
-                return Err(format!("bypass of a stereo source to a {target} target is not defined; use upmix"));
+                return Err(format!(
+                    "bypass of a stereo source to a {target} target is not defined; use upmix"
+                ));
             }
             if ChannelLayout::from_channel_count(in_channels).is_none() {
                 return Err(format!("{in_channels}-channel source has no known layout"));
@@ -215,11 +255,16 @@ pub fn prepare_chain_padded(
             if in_channels > 2 {
                 return Err("binaural orbit requires a mono or stereo source".into());
             }
-            (Proc::Binaural(BinauralOrbit::new(sample_rate, p)?), HRTF_LATENCY)
+            (
+                Proc::Binaural(BinauralOrbit::new(sample_rate, p)?),
+                HRTF_LATENCY,
+            )
         }
         Mode::Objects(p) => {
             if ![1, 2, 6, 8].contains(&in_channels) {
-                return Err(format!("object mode takes 1, 2, 6 or 8 source channels, not {in_channels}"));
+                return Err(format!(
+                    "object mode takes 1, 2, 6 or 8 source channels, not {in_channels}"
+                ));
             }
             let o = ObjectsProc::new(sample_rate, in_channels, target, p, max_frames)?;
             let lat = o.latency_frames();
@@ -229,7 +274,11 @@ pub fn prepare_chain_padded(
             if target != ChannelLayout::Stereo {
                 return Err("virtual surround renders to a stereo (headphone) target".into());
             }
-            let (layout, feeds) = if matches!(mode, Mode::VirtualSurround71(_)) { (ChannelLayout::Surround71, 8) } else { (ChannelLayout::Surround51, 6) };
+            let (layout, feeds) = if matches!(mode, Mode::VirtualSurround71(_)) {
+                (ChannelLayout::Surround71, 8)
+            } else {
+                (ChannelLayout::Surround51, 6)
+            };
             match in_channels {
                 1 | 2 => (
                     Proc::VirtualSurround {
@@ -240,16 +289,32 @@ pub fn prepare_chain_padded(
                     HRTF_LATENCY,
                 ),
                 6 | 8 => (
-                    Proc::VirtualSurround { up: None, vs: VirtualSurround::new(sample_rate, in_channels)?, tmp: Vec::new() },
+                    Proc::VirtualSurround {
+                        up: None,
+                        vs: VirtualSurround::new(sample_rate, in_channels)?,
+                        tmp: Vec::new(),
+                    },
                     HRTF_LATENCY,
                 ),
-                n => return Err(format!("virtual surround does not support {n}-channel sources")),
+                n => {
+                    return Err(format!(
+                        "virtual surround does not support {n}-channel sources"
+                    ))
+                }
             }
         }
     };
     let latency = own_latency.max(pad_to);
     let delay = (latency > own_latency).then(|| Delay::new(latency - own_latency, out_ch));
-    Ok(Chain { proc, mode, in_channels, out_layout: target, max_frames, latency, delay })
+    Ok(Chain {
+        proc,
+        mode,
+        in_channels,
+        out_layout: target,
+        max_frames,
+        latency,
+        delay,
+    })
 }
 
 /// Mono is widened to stereo; everything else is copied through. Returns the channel count written.
@@ -270,7 +335,7 @@ fn widen(src: &[f32], in_ch: usize, dst: &mut [f32]) -> usize {
 fn fold_to_stereo(src: &[f32], n: usize, frames: usize, dst: &mut [f32]) {
     let layout = ChannelLayout::from_channel_count(n).unwrap_or(ChannelLayout::Surround51);
     let pos = layout.positions();
-    let norm = 1.0 / (1.0 + 0.7071 + 0.7071);
+    let norm = 1.0 / (1.0 + std::f32::consts::FRAC_1_SQRT_2 + std::f32::consts::FRAC_1_SQRT_2);
     for f in 0..frames {
         let (mut l, mut r) = (0.0f32, 0.0f32);
         for (c, p) in pos.iter().enumerate() {
@@ -280,11 +345,11 @@ fn fold_to_stereo(src: &[f32], n: usize, frames: usize, dst: &mut [f32]) {
                 FrontLeft | FrontLeftOfCenter => l += s,
                 FrontRight | FrontRightOfCenter => r += s,
                 FrontCenter => {
-                    l += s * 0.7071;
-                    r += s * 0.7071
+                    l += s * std::f32::consts::FRAC_1_SQRT_2;
+                    r += s * std::f32::consts::FRAC_1_SQRT_2
                 }
-                BackLeft | SideLeft => l += s * 0.7071,
-                BackRight | SideRight => r += s * 0.7071,
+                BackLeft | SideLeft => l += s * std::f32::consts::FRAC_1_SQRT_2,
+                BackRight | SideRight => r += s * std::f32::consts::FRAC_1_SQRT_2,
                 Lfe => {}
             }
         }
@@ -317,12 +382,33 @@ pub struct Graph {
 }
 
 impl Graph {
-    pub fn new(sample_rate: u32, in_channels: usize, target: ChannelLayout, cfg: GraphConfig, max_frames: usize) -> Result<Self, String> {
-        let chain = prepare_chain_padded(sample_rate, in_channels, target, cfg.mode, max_frames, cfg.pad_latency)?;
+    pub fn new(
+        sample_rate: u32,
+        in_channels: usize,
+        target: ChannelLayout,
+        cfg: GraphConfig,
+        max_frames: usize,
+    ) -> Result<Self, String> {
+        let chain = prepare_chain_padded(
+            sample_rate,
+            in_channels,
+            target,
+            cfg.mode,
+            max_frames,
+            cfg.pad_latency,
+        )?;
         let out_channels = target.channel_count();
         let norm_channels = if in_channels <= 2 { 2 } else { in_channels };
-        let bass = if target.positions().contains(&audio_types::SpeakerPosition::Lfe) {
-            Some(BassManager::new(sample_rate, target, cfg.bass_crossover_hz, 0.0)?)
+        let bass = if target
+            .positions()
+            .contains(&audio_types::SpeakerPosition::Lfe)
+        {
+            Some(BassManager::new(
+                sample_rate,
+                target,
+                cfg.bass_crossover_hz,
+                0.0,
+            )?)
         } else {
             None
         };
@@ -367,7 +453,12 @@ impl Graph {
     }
     /// Total latency in frames: the current chain (including compensation) plus the limiter.
     pub fn latency_frames(&self) -> usize {
-        self.chain.latency + if self.params.limiter_enabled { self.limiter.latency_frames() } else { 0 }
+        self.chain.latency
+            + if self.params.limiter_enabled {
+                self.limiter.latency_frames()
+            } else {
+                0
+            }
     }
     /// True while the upmixer sees an anti-phase input.
     pub fn phase_warning(&self) -> bool {
@@ -405,7 +496,10 @@ impl Graph {
                 b.set_params(p);
                 true
             }
-            (Proc::VirtualSurround { up, vs, .. }, Mode::VirtualSurround(p) | Mode::VirtualSurround71(p)) => {
+            (
+                Proc::VirtualSurround { up, vs, .. },
+                Mode::VirtualSurround(p) | Mode::VirtualSurround71(p),
+            ) => {
                 // A stereo source is upmixed to the speaker count; changing 5.1 <-> 7.1 needs a new chain.
                 let wants_seven = matches!(mode, Mode::VirtualSurround71(_));
                 match up {
@@ -433,7 +527,9 @@ impl Graph {
     /// Whether `install_chain` would take this chain. Check first on the render thread: a rejected chain is dropped
     /// inside `install_chain`, and that must not happen there.
     pub fn accepts(&self, new: &Chain) -> bool {
-        new.out_layout == self.out_layout && new.in_channels == self.in_channels && new.max_frames <= self.max_frames
+        new.out_layout == self.out_layout
+            && new.in_channels == self.in_channels
+            && new.max_frames <= self.max_frames
     }
 
     /// Install a prepared chain at a block boundary and crossfade from the current one.
@@ -455,7 +551,14 @@ impl Graph {
         self.retired.take()
     }
 
-    fn run_chain(chain: &mut Chain, norm: &[f32], frames: usize, in_ch_norm: usize, out: &mut [f32], out_ch: usize) {
+    fn run_chain(
+        chain: &mut Chain,
+        norm: &[f32],
+        frames: usize,
+        in_ch_norm: usize,
+        out: &mut [f32],
+        out_ch: usize,
+    ) {
         match &mut chain.proc {
             Proc::Bypass => {
                 if in_ch_norm == out_ch {
@@ -473,7 +576,11 @@ impl Graph {
                 out[..frames * 2].copy_from_slice(&norm[..frames * 2]);
                 b.process(&mut out[..frames * 2]);
             }
-            Proc::Objects(o) => o.process(&norm[..frames * in_ch_norm], in_ch_norm, &mut out[..frames * out_ch]),
+            Proc::Objects(o) => o.process(
+                &norm[..frames * in_ch_norm],
+                in_ch_norm,
+                &mut out[..frames * out_ch],
+            ),
             Proc::VirtualSurround { up, vs, tmp } => match up {
                 Some(u) => {
                     let feeds = vs.channels();
@@ -496,7 +603,10 @@ impl Graph {
         let mut done = 0;
         while done < total {
             let n = (total - done).min(self.max_frames);
-            self.process_block(&input[done * ic..(done + n) * ic], &mut output[done * oc..(done + n) * oc]);
+            self.process_block(
+                &input[done * ic..(done + n) * ic],
+                &mut output[done * oc..(done + n) * oc],
+            );
             done += n;
         }
     }
@@ -512,18 +622,29 @@ impl Graph {
             self.eq.process(&mut self.norm[..frames * nch]);
         }
         self.fx.process(&mut self.norm[..frames * nch]);
-        self.meters.update_compressor(self.fx.compressor_gain_reduction_db());
+        self.meters
+            .update_compressor(self.fx.compressor_gain_reduction_db());
 
-        Self::run_chain(&mut self.chain, &self.norm, frames, nch, &mut self.buf_new, oc);
+        Self::run_chain(
+            &mut self.chain,
+            &self.norm,
+            frames,
+            nch,
+            &mut self.buf_new,
+            oc,
+        );
 
         if let Some((old, left, total)) = &mut self.fading {
             Self::run_chain(old, &self.norm, frames, nch, &mut self.buf_old, oc);
             for f in 0..frames {
                 let remaining = left.saturating_sub(f);
                 let t = 1.0 - remaining as f32 / *total as f32; // 0 -> 1 across the fade
-                let (wn, wo) = ((t * std::f32::consts::FRAC_PI_2).sin(), (t * std::f32::consts::FRAC_PI_2).cos());
+                                                                // Linear, not equal-power: the two chains render the same programme, so their outputs are correlated and a linear
+                                                                // fade sums to a constant level, where an equal-power one would bump by 3 dB at the midpoint.
+                let (wn, wo) = (t, 1.0 - t);
                 for c in 0..oc {
-                    self.buf_new[f * oc + c] = self.buf_new[f * oc + c] * wn + self.buf_old[f * oc + c] * wo;
+                    self.buf_new[f * oc + c] =
+                        self.buf_new[f * oc + c] * wn + self.buf_old[f * oc + c] * wo;
                 }
             }
             if *left <= frames {
@@ -575,9 +696,22 @@ impl Graph {
 mod tests {
     use super::*;
     use audio_diagnostics as diag;
+    use audio_hrtf::availability as hrtf_availability;
 
-    fn run(cfg: GraphConfig, target: ChannelLayout, input: &audio_types::AudioBuffer, block: usize) -> Vec<f32> {
-        let mut g = Graph::new(input.spec.sample_rate, input.spec.channels, target, cfg, block).unwrap();
+    fn run(
+        cfg: GraphConfig,
+        target: ChannelLayout,
+        input: &audio_types::AudioBuffer,
+        block: usize,
+    ) -> Vec<f32> {
+        let mut g = Graph::new(
+            input.spec.sample_rate,
+            input.spec.channels,
+            target,
+            cfg,
+            block,
+        )
+        .unwrap();
         let mut out = vec![0.0; input.frames() * target.channel_count()];
         // Feed in odd-sized pieces to prove block-size independence.
         let (ic, oc) = (input.spec.channels, target.channel_count());
@@ -585,7 +719,10 @@ mod tests {
         let mut step = 1;
         while pos < input.frames() {
             let n = (step * 37 % 500 + 1).min(input.frames() - pos);
-            g.process(&input.samples[pos * ic..(pos + n) * ic], &mut out[pos * oc..(pos + n) * oc]);
+            g.process(
+                &input.samples[pos * ic..(pos + n) * ic],
+                &mut out[pos * oc..(pos + n) * oc],
+            );
             pos += n;
             step += 1;
         }
@@ -610,16 +747,29 @@ mod tests {
         for (mode, target) in [
             (Mode::Bypass, ChannelLayout::Stereo),
             (Mode::Orbit(OrbitParams::default()), ChannelLayout::Stereo),
-            (Mode::Upmix(UpmixParams::default()), ChannelLayout::Surround51),
-            (Mode::Upmix(UpmixParams::default()), ChannelLayout::Surround71),
+            (
+                Mode::Upmix(UpmixParams::default()),
+                ChannelLayout::Surround51,
+            ),
+            (
+                Mode::Upmix(UpmixParams::default()),
+                ChannelLayout::Surround71,
+            ),
         ] {
             let input = diag::pink_noise(48000, 2.0, 0.6, 2);
             let mut cfg = GraphConfig::new(mode);
             cfg.params.fx = all_effects_on();
             let a = run(cfg, target, &input, 64);
             let b = run(cfg, target, &input, 4096);
-            assert_eq!(a, b, "{mode:?} {target:?}: live and offline must match exactly");
-            assert!(a.iter().all(|v| v.is_finite() && v.abs() <= 0.8914 * 1.0001), "{mode:?} {target:?}: limiter ceiling");
+            assert_eq!(
+                a, b,
+                "{mode:?} {target:?}: live and offline must match exactly"
+            );
+            assert!(
+                a.iter()
+                    .all(|v| v.is_finite() && v.abs() <= 0.8914 * 1.0001),
+                "{mode:?} {target:?}: limiter ceiling"
+            );
             let plain = run(GraphConfig::new(mode), target, &input, 4096);
             assert_ne!(a, plain, "{mode:?}: the rack must change the sound");
         }
@@ -640,14 +790,20 @@ mod tests {
         let cfg = GraphConfig::new(Mode::Orbit(OrbitParams::default()));
         let a = run(cfg, ChannelLayout::Stereo, &input, 64);
         let b = run(cfg, ChannelLayout::Stereo, &input, 4096);
-        assert_eq!(a, b, "live/offline block sizes must produce identical output");
+        assert_eq!(
+            a, b,
+            "live/offline block sizes must produce identical output"
+        );
     }
 
     #[test]
     fn output_is_independent_of_block_size_upmix() {
         let input = diag::pink_noise(48000, 1.0, 0.4, 2);
         let cfg = GraphConfig::new(Mode::Upmix(UpmixParams::ambient()));
-        assert_eq!(run(cfg, ChannelLayout::Surround51, &input, 128), run(cfg, ChannelLayout::Surround51, &input, 512));
+        assert_eq!(
+            run(cfg, ChannelLayout::Surround51, &input, 128),
+            run(cfg, ChannelLayout::Surround51, &input, 512)
+        );
     }
 
     #[test]
@@ -662,9 +818,21 @@ mod tests {
     #[test]
     fn bypass_with_limiter_only_adds_latency() {
         let input = diag::sine(48000, 0.5, 440.0, 0.3, 2);
-        let g = Graph::new(48000, 2, ChannelLayout::Stereo, GraphConfig::new(Mode::Bypass), 256).unwrap();
+        let g = Graph::new(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            GraphConfig::new(Mode::Bypass),
+            256,
+        )
+        .unwrap();
         let d = g.latency_frames();
-        let out = run(GraphConfig::new(Mode::Bypass), ChannelLayout::Stereo, &input, 256);
+        let out = run(
+            GraphConfig::new(Mode::Bypass),
+            ChannelLayout::Stereo,
+            &input,
+            256,
+        );
         assert_eq!(&out[d * 2..], &input.samples[..input.samples.len() - d * 2]);
     }
 
@@ -675,7 +843,9 @@ mod tests {
         cfg.params.gain_db = 6.0;
         let out = run(cfg, ChannelLayout::Stereo, &input, 256);
         let ceil = db_to_lin(-1.0) as f32;
-        assert!(out.iter().all(|s| s.abs() <= ceil * 1.0001 && s.is_finite()));
+        assert!(out
+            .iter()
+            .all(|s| s.abs() <= ceil * 1.0001 && s.is_finite()));
     }
 
     #[test]
@@ -687,11 +857,32 @@ mod tests {
         let mut out = vec![0.0; input.samples.len()];
         let half = input.samples.len() / 2;
         g.process(&input.samples[..half], &mut out[..half]);
-        let orbit = prepare_chain(48000, 2, ChannelLayout::Stereo, Mode::Orbit(OrbitParams { mix: 1.0, depth: 1.0, ..Default::default() }), 256).unwrap();
+        let orbit = prepare_chain(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            Mode::Orbit(OrbitParams {
+                mix: 1.0,
+                depth: 1.0,
+                ..Default::default()
+            }),
+            256,
+        )
+        .unwrap();
         assert!(g.install_chain(orbit).unwrap().is_none());
         g.process(&input.samples[half..], &mut out[half..]);
         // Per-channel step (the natural step of a 0.4-amplitude 440 Hz tone at 48 kHz is ~0.023).
-        let max_step = (0..2).flat_map(|c| out.iter().skip(c).step_by(2).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).collect::<Vec<_>>()).fold(0f32, f32::max);
+        let max_step = (0..2)
+            .flat_map(|c| {
+                out.iter()
+                    .skip(c)
+                    .step_by(2)
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .map(|w| (w[1] - w[0]).abs())
+                    .collect::<Vec<_>>()
+            })
+            .fold(0f32, f32::max);
         assert!(max_step < 0.04, "discontinuity {max_step}");
         assert!(g.take_retired().is_some());
         assert!(g.take_retired().is_none());
@@ -712,10 +903,13 @@ mod tests {
         let mut cfg = GraphConfig::new(Mode::Bypass);
         cfg.params.limiter_enabled = false;
         let out = run(cfg, ChannelLayout::Stereo, &mono, 256);
-        assert!(out.chunks_exact(2).all(|f| f[0] == f[1]));
+        assert!(out.as_chunks::<2>().0.iter().all(|f| f[0] == f[1]));
         let six = diag::sine(48000, 0.2, 440.0, 1.0, 6);
         let out = run(cfg, ChannelLayout::Stereo, &six, 256);
-        assert!(out.iter().all(|s| s.abs() <= 1.0001), "fold-down must not clip full-scale input");
+        assert!(
+            out.iter().all(|s| s.abs() <= 1.0001),
+            "fold-down must not clip full-scale input"
+        );
     }
 
     /// HRTF tests need the licensed phonon.dll; skip without it unless VYOM_REQUIRE_SDK=1.
@@ -723,7 +917,10 @@ mod tests {
         if hrtf_availability().available {
             return true;
         }
-        assert!(std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"), "Steam Audio SDK required but missing");
+        assert!(
+            std::env::var_os("VYOM_REQUIRE_SDK").is_none_or(|v| v != "1"),
+            "Steam Audio SDK required but missing"
+        );
         eprintln!("SKIPPED: Steam Audio SDK not available");
         false
     }
@@ -740,13 +937,41 @@ mod tests {
         if !sdk() {
             return;
         }
-        let bypass = Graph::new(48000, 2, ChannelLayout::Stereo, padded_cfg(Mode::Bypass), 256).unwrap();
-        let orbit = Graph::new(48000, 2, ChannelLayout::Stereo, padded_cfg(Mode::Orbit(OrbitParams::default())), 256).unwrap();
-        let bin = Graph::new(48000, 2, ChannelLayout::Stereo, padded_cfg(Mode::BinauralOrbit(BinauralOrbitParams::default())), 256).unwrap();
+        let bypass = Graph::new(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            padded_cfg(Mode::Bypass),
+            256,
+        )
+        .unwrap();
+        let orbit = Graph::new(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            padded_cfg(Mode::Orbit(OrbitParams::default())),
+            256,
+        )
+        .unwrap();
+        let bin = Graph::new(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            padded_cfg(Mode::BinauralOrbit(BinauralOrbitParams::default())),
+            256,
+        )
+        .unwrap();
         assert_eq!(bypass.latency_frames(), HRTF_BLOCK_LATENCY);
         assert_eq!(orbit.latency_frames(), HRTF_BLOCK_LATENCY);
         assert_eq!(bin.latency_frames(), HRTF_BLOCK_LATENCY);
-        let unpadded = Graph::new(48000, 2, ChannelLayout::Stereo, GraphConfig::new(Mode::Bypass), 256).unwrap();
+        let unpadded = Graph::new(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            GraphConfig::new(Mode::Bypass),
+            256,
+        )
+        .unwrap();
         assert_eq!(unpadded.latency_frames(), unpadded.limiter.latency_frames());
     }
 
@@ -758,8 +983,14 @@ mod tests {
         // Binaural orbit at mix 0 is the dry signal delayed by one HRTF block: exactly what a
         // padded bypass produces. This proves the delay compensation is sample-accurate.
         let input = diag::pink_noise(48000, 0.5, 0.4, 2);
-        let dry = Mode::BinauralOrbit(BinauralOrbitParams { mix: 0.0, ..Default::default() });
-        assert_eq!(run(padded_cfg(Mode::Bypass), ChannelLayout::Stereo, &input, 256), run(padded_cfg(dry), ChannelLayout::Stereo, &input, 256));
+        let dry = Mode::BinauralOrbit(BinauralOrbitParams {
+            mix: 0.0,
+            ..Default::default()
+        });
+        assert_eq!(
+            run(padded_cfg(Mode::Bypass), ChannelLayout::Stereo, &input, 256),
+            run(padded_cfg(dry), ChannelLayout::Stereo, &input, 256)
+        );
     }
 
     #[test]
@@ -768,12 +999,27 @@ mod tests {
             return;
         }
         let input = diag::pink_noise(48000, 1.0, 0.3, 2);
-        for mode in [Mode::BinauralOrbit(BinauralOrbitParams::default()), Mode::VirtualSurround(UpmixParams::ambient())] {
+        for mode in [
+            Mode::BinauralOrbit(BinauralOrbitParams::default()),
+            Mode::VirtualSurround(UpmixParams::ambient()),
+        ] {
             let a = run(GraphConfig::new(mode), ChannelLayout::Stereo, &input, 64);
             let b = run(GraphConfig::new(mode), ChannelLayout::Stereo, &input, 4096);
             assert_eq!(a, b, "{mode:?} differs by block size");
-            assert!(a.iter().all(|v| v.is_finite() && v.abs() <= 1.0), "{mode:?} produced non-finite or clipping output");
-            assert_ne!(a, run(GraphConfig::new(Mode::Bypass), ChannelLayout::Stereo, &input, 256), "{mode:?} did nothing");
+            assert!(
+                a.iter().all(|v| v.is_finite() && v.abs() <= 1.0),
+                "{mode:?} produced non-finite or clipping output"
+            );
+            assert_ne!(
+                a,
+                run(
+                    GraphConfig::new(Mode::Bypass),
+                    ChannelLayout::Stereo,
+                    &input,
+                    256
+                ),
+                "{mode:?} did nothing"
+            );
         }
     }
 
@@ -783,10 +1029,18 @@ mod tests {
             return;
         }
         let six = diag::pink_noise(48000, 0.3, 0.2, 6);
-        let out = run(GraphConfig::new(Mode::VirtualSurround(UpmixParams::default())), ChannelLayout::Stereo, &six, 256);
+        let out = run(
+            GraphConfig::new(Mode::VirtualSurround(UpmixParams::default())),
+            ChannelLayout::Stereo,
+            &six,
+            256,
+        );
         assert!(out.iter().any(|v| v.abs() > 0.001) && out.iter().all(|v| v.is_finite()));
         let cfg = GraphConfig::new(Mode::VirtualSurround(UpmixParams::default()));
-        assert!(Graph::new(48000, 2, ChannelLayout::Surround51, cfg, 256).is_err(), "virtual surround must target headphones");
+        assert!(
+            Graph::new(48000, 2, ChannelLayout::Surround51, cfg, 256).is_err(),
+            "virtual surround must target headphones"
+        );
         assert!(Graph::new(48000, 3, ChannelLayout::Stereo, cfg, 256).is_err());
     }
 
@@ -796,13 +1050,31 @@ mod tests {
             return;
         }
         let input = diag::pink_noise(48000, 1.0, 0.3, 2);
-        let five = run(GraphConfig::new(Mode::VirtualSurround(UpmixParams::ambient())), ChannelLayout::Stereo, &input, 256);
-        let seven = run(GraphConfig::new(Mode::VirtualSurround71(UpmixParams::ambient())), ChannelLayout::Stereo, &input, 256);
+        let five = run(
+            GraphConfig::new(Mode::VirtualSurround(UpmixParams::ambient())),
+            ChannelLayout::Stereo,
+            &input,
+            256,
+        );
+        let seven = run(
+            GraphConfig::new(Mode::VirtualSurround71(UpmixParams::ambient())),
+            ChannelLayout::Stereo,
+            &input,
+            256,
+        );
         assert!(seven.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
-        assert_ne!(five, seven, "7.1 must place side and back speakers differently from 5.1");
+        assert_ne!(
+            five, seven,
+            "7.1 must place side and back speakers differently from 5.1"
+        );
         // A 7.1 source goes straight into the eight virtual speakers.
         let eight = diag::pink_noise(48000, 0.3, 0.2, 8);
-        let direct = run(GraphConfig::new(Mode::VirtualSurround71(UpmixParams::default())), ChannelLayout::Stereo, &eight, 256);
+        let direct = run(
+            GraphConfig::new(Mode::VirtualSurround71(UpmixParams::default())),
+            ChannelLayout::Stereo,
+            &eight,
+            256,
+        );
         assert!(direct.iter().any(|v| v.abs() > 0.001) && direct.iter().all(|v| v.is_finite()));
     }
 
@@ -811,9 +1083,22 @@ mod tests {
         if !sdk() {
             return;
         }
-        let mut g = Graph::new(48000, 2, ChannelLayout::Stereo, GraphConfig::new(Mode::VirtualSurround(UpmixParams::default())), 256).unwrap();
-        assert!(g.update_mode_params(Mode::VirtualSurround(UpmixParams::ambient())), "same layout: live parameter update");
-        assert!(!g.update_mode_params(Mode::VirtualSurround71(UpmixParams::ambient())), "5.1 -> 7.1 must rebuild");
+        let mut g = Graph::new(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            GraphConfig::new(Mode::VirtualSurround(UpmixParams::default())),
+            256,
+        )
+        .unwrap();
+        assert!(
+            g.update_mode_params(Mode::VirtualSurround(UpmixParams::ambient())),
+            "same layout: live parameter update"
+        );
+        assert!(
+            !g.update_mode_params(Mode::VirtualSurround71(UpmixParams::ambient())),
+            "5.1 -> 7.1 must rebuild"
+        );
     }
 
     #[test]
@@ -828,13 +1113,34 @@ mod tests {
         let mut out = vec![0.0; input.samples.len()];
         let half = input.samples.len() / 2;
         g.process(&input.samples[..half], &mut out[..half]);
-        let chain = prepare_chain_padded(48000, 2, ChannelLayout::Stereo, Mode::BinauralOrbit(BinauralOrbitParams { mix: 1.0, ..Default::default() }), 256, HRTF_BLOCK_LATENCY).unwrap();
+        let chain = prepare_chain_padded(
+            48000,
+            2,
+            ChannelLayout::Stereo,
+            Mode::BinauralOrbit(BinauralOrbitParams {
+                mix: 1.0,
+                ..Default::default()
+            }),
+            256,
+            HRTF_BLOCK_LATENCY,
+        )
+        .unwrap();
         g.install_chain(chain).unwrap();
         g.process(&input.samples[half..], &mut out[half..]);
         assert!(out.iter().all(|v| v.is_finite()));
         // A 440 Hz tone at 0.4 steps at most ~0.023 per sample per channel; the HRTF adds gain, so
         // allow generous headroom but still catch a genuine discontinuity.
-        let step = (0..2).flat_map(|c| out.iter().skip(c).step_by(2).collect::<Vec<_>>().windows(2).map(|w| (w[1] - w[0]).abs()).collect::<Vec<_>>()).fold(0f32, f32::max);
+        let step = (0..2)
+            .flat_map(|c| {
+                out.iter()
+                    .skip(c)
+                    .step_by(2)
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .map(|w| (w[1] - w[0]).abs())
+                    .collect::<Vec<_>>()
+            })
+            .fold(0f32, f32::max);
         assert!(step < 0.15, "discontinuity {step}");
     }
 }

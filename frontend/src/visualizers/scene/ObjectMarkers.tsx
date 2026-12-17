@@ -3,6 +3,7 @@
 
 import { Html } from "@react-three/drei";
 import { useMemo } from "react";
+import { useDispose } from "./dispose";
 import * as THREE from "three";
 import { C } from "../../lib/colors";
 import { objectNames, scenePosition } from "../../lib/objects";
@@ -11,6 +12,7 @@ import { EAR_HEIGHT_M } from "../../lib/sceneGeometry";
 
 function Line({ to, color, opacity }: { to: [number, number, number]; color: string; opacity: number }) {
   const geometry = useMemo(() => new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, EAR_HEIGHT_M, 0), new THREE.Vector3(...to)]), [to]);
+  useDispose(geometry);
   return (
     <line>
       <primitive object={geometry} attach="geometry" />

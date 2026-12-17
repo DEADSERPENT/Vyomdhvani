@@ -31,6 +31,7 @@ Check "uninstall and modify commands registered" ($reg.UninstallString -like "*-
 Check "start menu shortcut" (Test-Path (Join-Path ([Environment]::GetFolderPath("Programs")) "Vyomdhvani.lnk"))
 Check "desktop shortcut" (Test-Path $desktop)
 Check "file association registered" ((Get-ItemProperty "HKCU:\Software\Classes\.flac")."(default)" -eq "Vyomdhvani.flac")
+Check "listed under Default apps (Capabilities and RegisteredApplications)" (((Get-ItemProperty "HKCU:\Software\RegisteredApplications").Vyomdhvani -eq "Software\Vyomdhvani\Capabilities") -and ((Get-ItemProperty "HKCU:\Software\Vyomdhvani\Capabilities\FileAssociations").".flac" -eq "Vyomdhvani.flac"))
 
 Write-Host "verify"
 Check "a fresh install verifies clean" ((Run "--silent --verify") -eq 0)
@@ -51,6 +52,7 @@ Write-Host "uninstall"
 $user = Join-Path $env:TEMP "vyom-userdata-probe.txt"; "x" | Set-Content $user   # stands in for a user's own file: must survive
 Check "uninstall exits 0" ((Run "--silent --uninstall") -eq 0)
 Check "files removed" (-not (Test-Path "$dir\Vyomdhvani.exe") -and -not (Test-Path "$dir\phonon.dll"))
+Check "default-apps registration removed" (-not (Test-Path "HKCU:\Software\Vyomdhvani\Capabilities") -and -not (Get-ItemProperty "HKCU:\Software\RegisteredApplications" -ErrorAction SilentlyContinue).Vyomdhvani)
 Check "registration removed" (-not (Test-Path $key))
 Check "shortcuts removed" (-not (Test-Path (Join-Path ([Environment]::GetFolderPath("Programs")) "Vyomdhvani.lnk")))
 Check "the user's own file was not touched" (Test-Path $user)

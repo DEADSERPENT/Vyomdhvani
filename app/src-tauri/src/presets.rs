@@ -37,13 +37,18 @@ pub fn sanitize(name: &str) -> Result<String, String> {
     if n.starts_with('.') || n.ends_with('.') {
         return Err("preset name cannot start or end with a dot".into());
     }
-    if !n.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '(' | ')')) {
+    if !n
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | '(' | ')'))
+    {
         return Err("preset name may only contain letters, digits, spaces and _ - . ( )".into());
     }
     // Windows reserved device names.
     let stem = n.split('.').next().unwrap_or("").to_ascii_uppercase();
     if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit())
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit())
     {
         return Err("preset name is reserved by Windows".into());
     }
@@ -54,7 +59,13 @@ fn path_for(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.vyompreset.json"))
 }
 
-pub fn save(dir: &Path, name: &str, mode: ModeDto, params: ParamsDto, overwrite: bool) -> Result<(), String> {
+pub fn save(
+    dir: &Path,
+    name: &str,
+    mode: ModeDto,
+    params: ParamsDto,
+    overwrite: bool,
+) -> Result<(), String> {
     let name = sanitize(name)?;
     params.validate()?; // refuse out-of-range values before they reach disk
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -62,7 +73,13 @@ pub fn save(dir: &Path, name: &str, mode: ModeDto, params: ParamsDto, overwrite:
     if path.exists() && !overwrite {
         return Err(format!("a preset named '{name}' already exists"));
     }
-    let json = serde_json::to_string_pretty(&PresetFile { version: FORMAT_VERSION, name: name.clone(), mode, params }).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(&PresetFile {
+        version: FORMAT_VERSION,
+        name: name.clone(),
+        mode,
+        params,
+    })
+    .map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.part");
     fs::write(&tmp, json).map_err(|e| e.to_string())?;
     if path.exists() {
@@ -76,17 +93,26 @@ pub fn save(dir: &Path, name: &str, mode: ModeDto, params: ParamsDto, overwrite:
 
 pub fn load(dir: &Path, name: &str) -> Result<PresetFile, String> {
     let name = sanitize(name)?;
-    let text = fs::read_to_string(path_for(dir, &name)).map_err(|e| format!("could not read preset '{name}': {e}"))?;
-    let file: PresetFile = serde_json::from_str(&text).map_err(|e| format!("preset '{name}' is damaged: {e}"))?;
+    let text = fs::read_to_string(path_for(dir, &name))
+        .map_err(|e| format!("could not read preset '{name}': {e}"))?;
+    let file: PresetFile =
+        serde_json::from_str(&text).map_err(|e| format!("preset '{name}' is damaged: {e}"))?;
     if file.version == 0 || file.version > FORMAT_VERSION {
-        return Err(format!("preset '{name}' was saved by a newer version of Vyomdhvani (format {})", file.version));
+        return Err(format!(
+            "preset '{name}' was saved by a newer version of Vyomdhvani (format {})",
+            file.version
+        ));
     }
-    file.params.validate().map_err(|e| format!("preset '{name}' has invalid values: {e}"))?;
+    file.params
+        .validate()
+        .map_err(|e| format!("preset '{name}' has invalid values: {e}"))?;
     Ok(file)
 }
 
 pub fn list(dir: &Path) -> Vec<PresetSummary> {
-    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut out: Vec<PresetSummary> = rd
         .filter_map(|e| e.ok())
         .filter_map(|e| {
@@ -101,7 +127,10 @@ pub fn list(dir: &Path) -> Vec<PresetSummary> {
                 ModeDto::VirtualSurround { .. } => "virtualSurround",
                 ModeDto::Objects { .. } => "objects",
             };
-            Some(PresetSummary { name, mode_kind: kind.into() })
+            Some(PresetSummary {
+                name,
+                mode_kind: kind.into(),
+            })
         })
         .collect();
     out.sort_by_key(|p| p.name.to_lowercase());
@@ -110,7 +139,8 @@ pub fn list(dir: &Path) -> Vec<PresetSummary> {
 
 pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
     let name = sanitize(name)?;
-    fs::remove_file(path_for(dir, &name)).map_err(|e| format!("could not delete preset '{name}': {e}"))
+    fs::remove_file(path_for(dir, &name))
+        .map_err(|e| format!("could not delete preset '{name}': {e}"))
 }
 
 #[cfg(test)]
@@ -131,7 +161,13 @@ mod tests {
             limiter_enabled: true,
             limiter_ceiling_db: -1.5,
             bass_management: true,
-            eq: vec![BandDto { kind: "peaking".into(), freq: 1000.0, gain_db: 3.0, q: 1.2, enabled: true }],
+            eq: vec![BandDto {
+                kind: "peaking".into(),
+                freq: 1000.0,
+                gain_db: 3.0,
+                q: 1.2,
+                enabled: true,
+            }],
             fx: Default::default(),
             eq_solo: None,
             eq_auto_gain: false,
@@ -141,10 +177,24 @@ mod tests {
     #[test]
     fn save_load_list_delete_roundtrip() {
         let d = dir("rt");
-        save(&d, "Vocal Warmth (v2)", ModeDto::Orbit { period_secs: 12.0, mix: 0.4, depth: 0.7 }, params(), false).unwrap();
+        save(
+            &d,
+            "Vocal Warmth (v2)",
+            ModeDto::Orbit {
+                period_secs: 12.0,
+                mix: 0.4,
+                depth: 0.7,
+            },
+            params(),
+            false,
+        )
+        .unwrap();
         save(&d, "alpha", ModeDto::Bypass, params(), false).unwrap();
         let list = list(&d);
-        assert_eq!(list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["alpha", "Vocal Warmth (v2)"]);
+        assert_eq!(
+            list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            vec!["alpha", "Vocal Warmth (v2)"]
+        );
         assert_eq!(list[1].mode_kind, "orbit");
         let f = load(&d, "Vocal Warmth (v2)").unwrap();
         assert_eq!(f.version, FORMAT_VERSION);
@@ -160,17 +210,54 @@ mod tests {
         let d = dir("ow");
         save(&d, "one", ModeDto::Bypass, params(), false).unwrap();
         assert!(save(&d, "one", ModeDto::Bypass, params(), false).is_err());
-        assert!(save(&d, "one", ModeDto::Orbit { period_secs: 8.0, mix: 1.0, depth: 1.0 }, params(), true).is_ok());
-        assert!(fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+        assert!(save(
+            &d,
+            "one",
+            ModeDto::Orbit {
+                period_secs: 8.0,
+                mix: 1.0,
+                depth: 1.0
+            },
+            params(),
+            true
+        )
+        .is_ok());
+        assert!(fs::read_dir(&d).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".part")));
         let _ = fs::remove_dir_all(d);
     }
 
     #[test]
     fn names_cannot_escape_the_folder_or_hit_reserved_names() {
-        for bad in ["", "   ", "../evil", "a/b", "a\\b", ".hidden", "trailing.", "C:evil", "con", "COM1", "nul.txt", &"x".repeat(65), "tab\there", "semi;colon"] {
+        for bad in [
+            "",
+            "   ",
+            "../evil",
+            "a/b",
+            "a\\b",
+            ".hidden",
+            "trailing.",
+            "C:evil",
+            "con",
+            "COM1",
+            "nul.txt",
+            &"x".repeat(65),
+            "tab\there",
+            "semi;colon",
+        ] {
             assert!(sanitize(bad).is_err(), "{bad:?} should be rejected");
         }
-        for good in ["Warm", "Mix 01", "a-b_c.d", "(draft) 2", "Vocal Warmth (v2)", "Ünïcode"] {
+        for good in [
+            "Warm",
+            "Mix 01",
+            "a-b_c.d",
+            "(draft) 2",
+            "Vocal Warmth (v2)",
+            "Ünïcode",
+        ] {
             assert_eq!(sanitize(good).unwrap(), good);
         }
     }
@@ -184,11 +271,29 @@ mod tests {
         let mut p = params();
         p.gain_db = 99.0; // out of range
         assert!(save(&d, "toolong", ModeDto::Bypass, p.clone(), false).is_err());
-        let future = PresetFile { version: FORMAT_VERSION + 1, name: "future".into(), mode: ModeDto::Bypass, params: params() };
-        fs::write(path_for(&d, "future"), serde_json::to_string(&future).unwrap()).unwrap();
+        let future = PresetFile {
+            version: FORMAT_VERSION + 1,
+            name: "future".into(),
+            mode: ModeDto::Bypass,
+            params: params(),
+        };
+        fs::write(
+            path_for(&d, "future"),
+            serde_json::to_string(&future).unwrap(),
+        )
+        .unwrap();
         assert!(load(&d, "future").unwrap_err().contains("newer version"));
-        let bad_values = PresetFile { version: 1, name: "badvals".into(), mode: ModeDto::Bypass, params: p };
-        fs::write(path_for(&d, "badvals"), serde_json::to_string(&bad_values).unwrap()).unwrap();
+        let bad_values = PresetFile {
+            version: 1,
+            name: "badvals".into(),
+            mode: ModeDto::Bypass,
+            params: p,
+        };
+        fs::write(
+            path_for(&d, "badvals"),
+            serde_json::to_string(&bad_values).unwrap(),
+        )
+        .unwrap();
         assert!(load(&d, "badvals").unwrap_err().contains("invalid values"));
         // Damaged/invalid files are skipped by the listing instead of breaking it.
         assert!(list(&d).is_empty());
@@ -208,9 +313,15 @@ mod tests {
         assert_eq!(loaded.params.fx, p.fx);
 
         // A preset file written before the rack existed has no "fx" key.
-        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("Hall.vyompreset.json")).unwrap()).unwrap();
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(d.join("Hall.vyompreset.json")).unwrap())
+                .unwrap();
         v["params"].as_object_mut().unwrap().remove("fx");
-        std::fs::write(d.join("Old.vyompreset.json"), serde_json::to_string(&v).unwrap()).unwrap();
+        std::fs::write(
+            d.join("Old.vyompreset.json"),
+            serde_json::to_string(&v).unwrap(),
+        )
+        .unwrap();
         let old = load(&d, "Old").unwrap();
         assert_eq!(old.params.fx, crate::dto::FxDto::default());
         assert!(!old.params.fx.reverb.enabled);

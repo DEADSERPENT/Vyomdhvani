@@ -15,7 +15,14 @@ fn noise(rate: u32, channels: usize, secs: usize) -> AudioBuffer {
             ((x >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.5
         })
         .collect();
-    AudioBuffer { spec: AudioSpec { sample_rate: rate, channels, layout: None }, samples }
+    AudioBuffer {
+        spec: AudioSpec {
+            sample_rate: rate,
+            channels,
+            layout: None,
+        },
+        samples,
+    }
 }
 
 #[test]
@@ -25,7 +32,12 @@ fn the_converter_runs_much_faster_than_real_time_for_stereo_and_surround() {
         return;
     }
     let mut report = Vec::new();
-    for (rate_in, rate_out, ch) in [(44100u32, 48000u32, 2usize), (44100, 48000, 8), (96000, 48000, 2), (48000, 192000, 2)] {
+    for (rate_in, rate_out, ch) in [
+        (44100u32, 48000u32, 2usize),
+        (44100, 48000, 8),
+        (96000, 48000, 2),
+        (48000, 192000, 2),
+    ] {
         let secs = 20;
         let x = noise(rate_in, ch, secs);
         let t = Instant::now();

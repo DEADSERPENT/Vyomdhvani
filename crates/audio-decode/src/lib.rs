@@ -64,7 +64,8 @@ pub struct SourceInfo {
 
 impl SourceInfo {
     pub fn duration_secs(&self) -> Option<f64> {
-        self.total_frames.map(|f| f as f64 / self.sample_rate as f64)
+        self.total_frames
+            .map(|f| f as f64 / self.sample_rate as f64)
     }
 }
 
@@ -93,7 +94,6 @@ pub fn codec_name(id: symphonia::core::codecs::audio::AudioCodecId) -> String {
     }
 }
 
-
 /// Names the container a file really is, from its first bytes, regardless of its extension. Used to
 /// explain a failure ("this is a WMA file saved as .mp3") and by the tests. `None` means unrecognised.
 pub fn sniff_container(head: &[u8]) -> Option<&'static str> {
@@ -116,7 +116,11 @@ pub fn sniff_container(head: &[u8]) -> Option<&'static str> {
     }
     if starts(&[0x1A, 0x45, 0xDF, 0xA3]) {
         let window = &head[..head.len().min(64)];
-        return Some(if window.windows(4).any(|w| w == b"webm") { "WebM" } else { "Matroska" });
+        return Some(if window.windows(4).any(|w| w == b"webm") {
+            "WebM"
+        } else {
+            "Matroska"
+        });
     }
     if at(4, b"ftyp") {
         return Some("MP4 / M4A");
@@ -143,7 +147,9 @@ pub fn sniff_container(head: &[u8]) -> Option<&'static str> {
 fn head_of(path: &Path) -> Vec<u8> {
     use std::io::Read;
     let mut buf = vec![0u8; 4096];
-    let n = File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
+    let n = File::open(path)
+        .and_then(|mut f| f.read(&mut buf))
+        .unwrap_or(0);
     buf.truncate(n);
     buf
 }
@@ -155,10 +161,14 @@ const MAX_CHANNELS: usize = 32;
 
 fn check_params(rate: u32, channels: usize) -> Result<(), DecodeError> {
     if rate == 0 || rate > MAX_SAMPLE_RATE {
-        return Err(DecodeError::Unsupported(format!("sample rate {rate} Hz is outside 1 to {MAX_SAMPLE_RATE} Hz")));
+        return Err(DecodeError::Unsupported(format!(
+            "sample rate {rate} Hz is outside 1 to {MAX_SAMPLE_RATE} Hz"
+        )));
     }
     if channels == 0 || channels > MAX_CHANNELS {
-        return Err(DecodeError::Unsupported(format!("{channels} channels is outside 1 to {MAX_CHANNELS}")));
+        return Err(DecodeError::Unsupported(format!(
+            "{channels} channels is outside 1 to {MAX_CHANNELS}"
+        )));
     }
     Ok(())
 }
@@ -166,15 +176,20 @@ fn check_params(rate: u32, channels: usize) -> Result<(), DecodeError> {
 /// Run decoder code so that a bug in it on a hostile file becomes an error instead of taking the app
 /// (or the playback thread) down.
 fn guarded<T>(what: &str, f: impl FnOnce() -> Result<T, DecodeError>) -> Result<T, DecodeError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .unwrap_or_else(|_| Err(DecodeError::Decode(format!("the decoder failed while {what}; the file is damaged or not valid audio"))))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| {
+        Err(DecodeError::Decode(format!(
+            "the decoder failed while {what}; the file is damaged or not valid audio"
+        )))
+    })
 }
-
 
 /// Frames an Opus stream asks the decoder to discard at the start (RFC 7845 "pre-skip", normally 312 at
 /// 48 kHz = 6.5 ms): the codec's warm-up, not music. Taken from the container's delay if it gives one,
 /// else from the stream's own `OpusHead`. Zero for every other codec, whose behaviour is unchanged.
-fn opus_pre_skip(delay: Option<u32>, params: &symphonia::core::codecs::audio::AudioCodecParameters) -> u64 {
+fn opus_pre_skip(
+    delay: Option<u32>,
+    params: &symphonia::core::codecs::audio::AudioCodecParameters,
+) -> u64 {
     use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
     if params.codec != CODEC_ID_OPUS {
         return 0;
@@ -183,7 +198,9 @@ fn opus_pre_skip(delay: Option<u32>, params: &symphonia::core::codecs::audio::Au
         return d as u64;
     }
     match params.extra_data.as_deref() {
-        Some(h) if h.len() >= 12 && h.starts_with(b"OpusHead") => u16::from_le_bytes([h[10], h[11]]) as u64,
+        Some(h) if h.len() >= 12 && h.starts_with(b"OpusHead") => {
+            u16::from_le_bytes([h[10], h[11]]) as u64
+        }
         _ => 0,
     }
 }
@@ -216,7 +233,14 @@ fn open(path: &Path) -> Result<Box<dyn FormatReader>, DecodeError> {
     }
     // The file's content decides the format; the extension is only a hint.
     guarded("reading the file", || {
-        symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).map_err(map_sym)
+        symphonia::default::get_probe()
+            .probe(
+                &hint,
+                mss,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(map_sym)
     })
     .map_err(|e| match e {
         DecodeError::Unsupported(why) => {
@@ -238,7 +262,9 @@ pub fn inspect(path: &Path) -> Result<SourceInfo, DecodeError> {
 
 fn inspect_unguarded(path: &Path) -> Result<SourceInfo, DecodeError> {
     let format = open(path)?;
-    let track = format.default_track(TrackType::Audio).ok_or(DecodeError::NoAudioTrack)?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or(DecodeError::NoAudioTrack)?;
     let params = track
         .codec_params
         .as_ref()
@@ -266,7 +292,9 @@ pub fn decode_file(path: &Path) -> Result<(AudioBuffer, DecodeReport), DecodeErr
 
 fn decode_file_unguarded(path: &Path) -> Result<(AudioBuffer, DecodeReport), DecodeError> {
     let mut format = open(path)?;
-    let track = format.default_track(TrackType::Audio).ok_or(DecodeError::NoAudioTrack)?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or(DecodeError::NoAudioTrack)?;
     let track_id = track.id;
     let params = track
         .codec_params
@@ -311,7 +339,10 @@ fn decode_file_unguarded(path: &Path) -> Result<(AudioBuffer, DecodeReport), Dec
                 check_params(spec.rate(), channels)?;
                 buf.copy_to_vec_interleaved(&mut scratch);
                 if target.samples.len() + scratch.len() > MAX_DECODED_SAMPLES {
-                    return Err(DecodeError::Unsupported(format!("the file is too long to process in memory (limit {} million samples)", MAX_DECODED_SAMPLES / 1_000_000)));
+                    return Err(DecodeError::Unsupported(format!(
+                        "the file is too long to process in memory (limit {} million samples)",
+                        MAX_DECODED_SAMPLES / 1_000_000
+                    )));
                 }
                 target.samples.extend_from_slice(&scratch);
             }
@@ -358,16 +389,34 @@ impl StreamDecoder {
     pub fn open(path: &Path) -> Result<Self, DecodeError> {
         let info = inspect(path)?;
         if info.channels == 0 || info.sample_rate == 0 {
-            return Err(DecodeError::Unsupported("stream has no channel or sample-rate information".into()));
+            return Err(DecodeError::Unsupported(
+                "stream has no channel or sample-rate information".into(),
+            ));
         }
         check_params(info.sample_rate, info.channels)?;
         let format = open(path)?;
-        let track = format.default_track(TrackType::Audio).ok_or(DecodeError::NoAudioTrack)?;
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or(DecodeError::NoAudioTrack)?;
         let track_id = track.id;
-        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or(DecodeError::NoAudioTrack)?;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or(DecodeError::NoAudioTrack)?;
         let pre_skip = opus_pre_skip(track.delay, params);
-        let decoder = codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).map_err(map_sym)?;
-        Ok(Self { format, decoder, track_id, info, skip_frames: pre_skip, scratch: Vec::new(), skipped_packets: 0 })
+        let decoder = codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .map_err(map_sym)?;
+        Ok(Self {
+            format,
+            decoder,
+            track_id,
+            info,
+            skip_frames: pre_skip,
+            scratch: Vec::new(),
+            skipped_packets: 0,
+        })
     }
 
     pub fn info(&self) -> &SourceInfo {
@@ -385,7 +434,9 @@ impl StreamDecoder {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
                 Ok(None) => return Ok(false),
-                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+                Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Ok(false)
+                }
                 Err(e) => return Err(map_sym(e)),
             };
             if packet.track_id != self.track_id {
@@ -395,7 +446,9 @@ impl StreamDecoder {
                 Ok(buf) => {
                     let ch = buf.spec().channels().count();
                     if ch != self.info.channels {
-                        return Err(DecodeError::Unsupported("channel count changed mid-stream".into()));
+                        return Err(DecodeError::Unsupported(
+                            "channel count changed mid-stream".into(),
+                        ));
                     }
                     buf.copy_to_vec_interleaved(&mut self.scratch);
                     for s in &mut self.scratch {
@@ -425,15 +478,32 @@ impl StreamDecoder {
 
     fn seek_unguarded(&mut self, secs: f64) -> Result<f64, DecodeError> {
         let secs = if secs.is_finite() { secs.max(0.0) } else { 0.0 };
-        let time = Time::try_from_secs_f64(secs).ok_or_else(|| DecodeError::Decode("seek time out of range".into()))?;
+        let time = Time::try_from_secs_f64(secs)
+            .ok_or_else(|| DecodeError::Decode("seek time out of range".into()))?;
         let seeked = self
             .format
-            .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track_id) })
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(self.track_id),
+                },
+            )
             .map_err(map_sym)?;
         self.decoder.reset();
-        let tb = self.format.tracks().iter().find(|t| t.id == self.track_id).and_then(|t| t.time_base);
-        let to_secs = |ts: symphonia::core::units::Timestamp| tb.and_then(|b| b.calc_time(ts)).map(|t| t.as_secs_f64());
-        let (req, act) = (to_secs(seeked.required_ts).unwrap_or(secs), to_secs(seeked.actual_ts).unwrap_or(secs));
+        let tb = self
+            .format
+            .tracks()
+            .iter()
+            .find(|t| t.id == self.track_id)
+            .and_then(|t| t.time_base);
+        let to_secs = |ts: symphonia::core::units::Timestamp| {
+            tb.and_then(|b| b.calc_time(ts)).map(|t| t.as_secs_f64())
+        };
+        let (req, act) = (
+            to_secs(seeked.required_ts).unwrap_or(secs),
+            to_secs(seeked.actual_ts).unwrap_or(secs),
+        );
         self.skip_frames = ((req - act).max(0.0) * self.info.sample_rate as f64).round() as u64;
         Ok(req.max(act))
     }

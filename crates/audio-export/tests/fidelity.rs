@@ -33,14 +33,26 @@ fn grid_buffer(bits: u32, channels: usize, frames: usize) -> AudioBuffer {
         };
         samples.push((k as f64 / scale) as f32);
     }
-    AudioBuffer { spec: AudioSpec::new(48000, layout), samples }
+    AudioBuffer {
+        spec: AudioSpec::new(48000, layout),
+        samples,
+    }
 }
 
 fn same(a: &[f32], b: &[f32], what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: length");
     let bad = a.iter().zip(b).filter(|(x, y)| x != y).count();
-    let worst = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
-    assert_eq!(bad, 0, "{what}: {bad} of {} samples differ (largest difference {worst:e})", a.len());
+    let worst = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    assert_eq!(
+        bad,
+        0,
+        "{what}: {bad} of {} samples differ (largest difference {worst:e})",
+        a.len()
+    );
 }
 
 #[test]
@@ -51,7 +63,11 @@ fn wav_16_and_24_bit_pass_on_grid_audio_through_exactly() {
             let path = scratch(&format!("wav{bits}_{channels}.wav"));
             write_wav(&path, &buf, fmt, true).unwrap();
             let (back, _) = audio_decode::decode_file(&path).unwrap();
-            same(&buf.samples, &back.samples, &format!("WAV {bits}-bit, {channels} ch"));
+            same(
+                &buf.samples,
+                &back.samples,
+                &format!("WAV {bits}-bit, {channels} ch"),
+            );
             let _ = std::fs::remove_file(path);
         }
     }
@@ -65,7 +81,11 @@ fn flac_16_and_24_bit_pass_on_grid_audio_through_exactly() {
             let path = scratch(&format!("flac{bits}_{channels}.flac"));
             write_flac(&path, &buf, fmt, true).unwrap();
             let (back, _) = audio_decode::decode_file(&path).unwrap();
-            same(&buf.samples, &back.samples, &format!("FLAC {bits}-bit, {channels} ch"));
+            same(
+                &buf.samples,
+                &back.samples,
+                &format!("FLAC {bits}-bit, {channels} ch"),
+            );
             let _ = std::fs::remove_file(path);
         }
     }
@@ -92,21 +112,43 @@ fn float32_and_32_bit_integer_keep_every_sample() {
 #[test]
 fn off_grid_audio_is_dithered_without_dc_or_gain_error() {
     let frames = 200_000;
-    let samples: Vec<f32> = (0..frames).map(|i| (0.4 * (2.0 * std::f64::consts::PI * 997.0 * i as f64 / 48000.0).sin()) as f32).collect();
-    let buf = AudioBuffer { spec: AudioSpec::new(48000, ChannelLayout::Mono), samples };
+    let samples: Vec<f32> = (0..frames)
+        .map(|i| (0.4 * (2.0 * std::f64::consts::PI * 997.0 * i as f64 / 48000.0).sin()) as f32)
+        .collect();
+    let buf = AudioBuffer {
+        spec: AudioSpec::new(48000, ChannelLayout::Mono),
+        samples,
+    };
     for (fmt, bits) in [(WavFormat::Pcm16, 16u32), (WavFormat::Pcm24, 24)] {
         let path = scratch(&format!("dither{bits}.wav"));
         write_wav(&path, &buf, fmt, true).unwrap();
         let (back, _) = audio_decode::decode_file(&path).unwrap();
         let n = buf.samples.len() as f64;
-        let err: Vec<f64> = buf.samples.iter().zip(&back.samples).map(|(a, b)| (*b - *a) as f64).collect();
+        let err: Vec<f64> = buf
+            .samples
+            .iter()
+            .zip(&back.samples)
+            .map(|(a, b)| (*b - *a) as f64)
+            .collect();
         let mean = err.iter().sum::<f64>() / n;
         let rms = (err.iter().map(|e| e * e).sum::<f64>() / n).sqrt();
         let lsb = 1.0 / (1i64 << (bits - 1)) as f64;
         // TPDF of +-1 LSB (variance LSB^2/6) plus rounding (LSB^2/12) gives an error RMS of LSB / sqrt(4) = 0.5 LSB... bound generously.
-        assert!(mean.abs() < 0.02 * lsb, "{bits}-bit: DC offset {mean:e} ({} LSB)", mean / lsb);
-        assert!(rms < 1.0 * lsb, "{bits}-bit: error RMS {} LSB, TPDF should stay under 1", rms / lsb);
-        assert!(rms > 0.2 * lsb, "{bits}-bit: no dither was applied (error RMS {} LSB)", rms / lsb);
+        assert!(
+            mean.abs() < 0.02 * lsb,
+            "{bits}-bit: DC offset {mean:e} ({} LSB)",
+            mean / lsb
+        );
+        assert!(
+            rms < 1.0 * lsb,
+            "{bits}-bit: error RMS {} LSB, TPDF should stay under 1",
+            rms / lsb
+        );
+        assert!(
+            rms > 0.2 * lsb,
+            "{bits}-bit: no dither was applied (error RMS {} LSB)",
+            rms / lsb
+        );
         let _ = std::fs::remove_file(path);
     }
 }

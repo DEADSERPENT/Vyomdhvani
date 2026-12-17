@@ -10,7 +10,10 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 
 fn working_set_mb() -> f64 {
     unsafe {
-        let mut c = PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+        let mut c = PROCESS_MEMORY_COUNTERS {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
         let _ = GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb);
         c.WorkingSetSize as f64 / 1_048_576.0
     }
@@ -33,7 +36,11 @@ pub fn run(minutes: f64, device: Option<String>, volume: f32, dir: PathBuf) -> R
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["mp3", "flac", "wav", "m4a", "ogg", "aac"].contains(&e.to_lowercase().as_str())))
+        .filter(|p| {
+            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                ["mp3", "flac", "wav", "m4a", "ogg", "aac"].contains(&e.to_lowercase().as_str())
+            })
+        })
         .collect();
     files.sort();
     if files.is_empty() {
@@ -47,9 +54,21 @@ pub fn run(minutes: f64, device: Option<String>, volume: f32, dir: PathBuf) -> R
         ("5.1 upmix", SpatialMode::Upmix(Default::default())),
     ];
     if hrtf {
-        modes.push(("HRTF orbit", SpatialMode::BinauralOrbit(BinauralOrbitParams { mix: 1.0, ..Default::default() })));
-        modes.push(("virtual 5.1", SpatialMode::VirtualSurround(audio_upmix::UpmixParams::ambient())));
-        modes.push(("virtual 7.1", SpatialMode::VirtualSurround71(audio_upmix::UpmixParams::ambient())));
+        modes.push((
+            "HRTF orbit",
+            SpatialMode::BinauralOrbit(BinauralOrbitParams {
+                mix: 1.0,
+                ..Default::default()
+            }),
+        ));
+        modes.push((
+            "virtual 5.1",
+            SpatialMode::VirtualSurround(audio_upmix::UpmixParams::ambient()),
+        ));
+        modes.push((
+            "virtual 7.1",
+            SpatialMode::VirtualSurround71(audio_upmix::UpmixParams::ambient()),
+        ));
     }
 
     println!(
@@ -69,8 +88,12 @@ pub fn run(minutes: f64, device: Option<String>, volume: f32, dir: PathBuf) -> R
     e.load(&files[0])?;
     e.play()?;
 
-    let (mut next_mode, mut next_seek, mut next_track, mut next_report) =
-        (start + Duration::from_secs(15), start + Duration::from_secs(10), start + Duration::from_secs(45), start + Duration::from_secs(30));
+    let (mut next_mode, mut next_seek, mut next_track, mut next_report) = (
+        start + Duration::from_secs(15),
+        start + Duration::from_secs(10),
+        start + Duration::from_secs(45),
+        start + Duration::from_secs(30),
+    );
     let mut min_buffer = f64::MAX;
     // The ring is legitimately empty for a moment after a seek, mode rebuild or track load, so the
     // buffer figure only counts steady-state playback (underruns are counted regardless).
@@ -88,7 +111,11 @@ pub fn run(minutes: f64, device: Option<String>, volume: f32, dir: PathBuf) -> R
         let now = Instant::now();
 
         if let Some(st) = e.status() {
-            if st.position_secs > 1.0 && st.state == PlayState::Playing && !st.finished && now.duration_since(last_event) > Duration::from_millis(2500) {
+            if st.position_secs > 1.0
+                && st.state == PlayState::Playing
+                && !st.finished
+                && now.duration_since(last_event) > Duration::from_millis(2500)
+            {
                 min_buffer = min_buffer.min(st.buffered_ms);
                 if st.buffered_ms < 100.0 && low_reports < 8 {
                     low_reports += 1;
@@ -177,25 +204,52 @@ pub fn run(minutes: f64, device: Option<String>, volume: f32, dir: PathBuf) -> R
         let n = half.len() as f64;
         let (sx, sy): (f64, f64) = half.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
         let (mx, my) = (sx / n, sy / n);
-        let (num, den) = half.iter().fold((0.0, 0.0), |a, p| (a.0 + (p.0 - mx) * (p.1 - my), a.1 + (p.0 - mx).powi(2)));
-        if den > 0.0 { num / den * 3600.0 } else { 0.0 }
+        let (num, den) = half.iter().fold((0.0, 0.0), |a, p| {
+            (a.0 + (p.0 - mx) * (p.1 - my), a.1 + (p.0 - mx).powi(2))
+        });
+        if den > 0.0 {
+            num / den * 3600.0
+        } else {
+            0.0
+        }
     } else {
         0.0
     };
     let peak = mem_samples.iter().map(|m| m.1).fold(0.0, f64::max);
 
     println!("\n== soak report ==");
-    println!("duration:          {:.1} min", start.elapsed().as_secs_f64() / 60.0);
+    println!(
+        "duration:          {:.1} min",
+        start.elapsed().as_secs_f64() / 60.0
+    );
     println!("track loads:       {tracks}   mode switches: {switches}   seeks: {seeks}");
     println!("underruns:         {underruns_seen}");
-    println!("lowest buffer:     {:.0} ms", if min_buffer == f64::MAX { 0.0 } else { min_buffer });
+    println!(
+        "lowest buffer:     {:.0} ms",
+        if min_buffer == f64::MAX {
+            0.0
+        } else {
+            min_buffer
+        }
+    );
     if slope_valid {
         println!("working set:       start {mem_start:.0} MB, peak {peak:.0} MB, slope {slope_mb_per_hour:+.1} MB/h (second half)");
     } else {
         println!("working set:       start {mem_start:.0} MB, peak {peak:.0} MB, growth slope n/a (judged only on runs of 10 min or more)");
     }
-    println!("errors:            {}", if errors.is_empty() { "none".to_string() } else { errors.join("; ") });
+    println!(
+        "errors:            {}",
+        if errors.is_empty() {
+            "none".to_string()
+        } else {
+            errors.join("; ")
+        }
+    );
     let pass = underruns_seen == 0 && errors.is_empty() && slope_mb_per_hour < 30.0;
     println!("result:            {}", if pass { "PASS" } else { "FAIL" });
-    if pass { Ok(()) } else { Err("soak test failed".into()) }
+    if pass {
+        Ok(())
+    } else {
+        Err("soak test failed".into())
+    }
 }

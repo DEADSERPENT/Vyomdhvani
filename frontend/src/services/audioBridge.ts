@@ -126,7 +126,7 @@ export const bridge = {
     return typeof r === "string" ? r : null;
   },
   async pickSofaFile(): Promise<string | null> {
-    if (!isTauri) return "C:\Demo\demo_head.sofa";
+    if (!isTauri) return "C:\\Demo\\demo_head.sofa";
     const { open } = await import("@tauri-apps/plugin-dialog");
     const r = await open({ multiple: false, directory: false, filters: [{ name: "SOFA HRTF", extensions: ["sofa"] }] });
     return typeof r === "string" ? r : null;
@@ -144,13 +144,13 @@ export const bridge = {
     return typeof r === "string" ? r : null;
   },
   async pickLayoutOpen(): Promise<string | null> {
-    if (!isTauri) return "C:\Demo\studio.layout.json";
+    if (!isTauri) return "C:\\Demo\\studio.layout.json";
     const { open } = await import("@tauri-apps/plugin-dialog");
     const r = await open({ multiple: false, directory: false, filters: [{ name: "Speaker layout", extensions: ["json"] }] });
     return typeof r === "string" ? r : null;
   },
   async pickLayoutSave(defaultName: string): Promise<string | null> {
-    if (!isTauri) return `C:\Demo\${defaultName}`;
+    if (!isTauri) return `C:\\Demo\\${defaultName}`;
     const { save } = await import("@tauri-apps/plugin-dialog");
     return save({ defaultPath: defaultName, filters: [{ name: "Speaker layout", extensions: ["json"] }] });
   },

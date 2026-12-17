@@ -143,7 +143,7 @@ const MOCK_VENUES: Venue[] = VENUE_ROWS.map(([name, description, rt60, decay, pr
     fx.delay = { ...fx.delay, enabled: true, timeMs: 220, feedback: 0.25, mix: 0.12 };
   }
   if (name === "Headphone Natural") fx.crossfeed = { enabled: true, levelDb: -6, cutoffHz: 700 };
-  return { name, description, measuredRt60Secs: rt60, eq, fx, bestOn };
+  return { name, description, measuredRt60Secs: rt60, eq, fx, gainDb: name === "Headphone Natural" ? 2 : 0, bestOn };
 });
 
 const outputFor = (m: Mode) => (m.kind === "upmix" ? m.layout : m.kind === "objects" ? (m.target === "headphones" ? "stereo" : m.target) : "stereo");

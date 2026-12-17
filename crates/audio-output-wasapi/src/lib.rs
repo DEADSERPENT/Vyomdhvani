@@ -9,11 +9,15 @@ mod stream;
 mod volume;
 mod watch;
 
-pub use device::{list_devices, probe_device, DeviceInfo, EnginePeriods, FormatProbe, ProbeReport, Support};
 pub use capture::{open_capture, qpc_now_100ns, CaptureData, CaptureHandle, CaptureSource};
+pub use device::{
+    list_devices, probe_device, DeviceInfo, EnginePeriods, FormatProbe, ProbeReport, Support,
+};
+pub use stream::{
+    open_stream, ClockReading, RenderCallback, StreamHandle, StreamInfo, StreamOptions,
+};
 pub use volume::{open_volume, VolumeController, VolumeState};
 pub use watch::{watch_devices, DeviceEvent, DeviceWatcher};
-pub use stream::{open_stream, ClockReading, RenderCallback, StreamHandle, StreamInfo, StreamOptions};
 
 use audio_types::ChannelLayout;
 use std::fmt;
@@ -38,7 +42,11 @@ impl std::error::Error for WasapiError {}
 
 impl From<windows::core::Error> for WasapiError {
     fn from(e: windows::core::Error) -> Self {
-        WasapiError(format!("{} (HRESULT 0x{:08X})", e.message(), e.code().0 as u32))
+        WasapiError(format!(
+            "{} (HRESULT 0x{:08X})",
+            e.message(),
+            e.code().0 as u32
+        ))
     }
 }
 
@@ -54,7 +62,9 @@ impl ComGuard {
         // S_FALSE (already initialised) is fine; RPC_E_CHANGED_MODE means another apartment
         // model is active on this thread, which we can still use.
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        Ok(Self { initialised: hr.is_ok() })
+        Ok(Self {
+            initialised: hr.is_ok(),
+        })
     }
 }
 
@@ -99,16 +109,30 @@ impl FormatInfo {
     }
 
     pub fn layout(&self) -> Option<ChannelLayout> {
-        [ChannelLayout::Mono, ChannelLayout::Stereo, ChannelLayout::Surround51, ChannelLayout::Surround51Side, ChannelLayout::Surround71, ChannelLayout::Surround71Wide]
-            .into_iter()
-            .find(|l| l.channel_count() == self.channels as usize && (self.channel_mask == 0 || l.win_channel_mask() == self.channel_mask))
+        [
+            ChannelLayout::Mono,
+            ChannelLayout::Stereo,
+            ChannelLayout::Surround51,
+            ChannelLayout::Surround51Side,
+            ChannelLayout::Surround71,
+            ChannelLayout::Surround71Wide,
+        ]
+        .into_iter()
+        .find(|l| {
+            l.channel_count() == self.channels as usize
+                && (self.channel_mask == 0 || l.win_channel_mask() == self.channel_mask)
+        })
     }
 }
 
 impl fmt::Display for FormatInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let enc = if self.is_float { "float" } else { "int" };
-        write!(f, "{} Hz, {} ch, {}-bit {}", self.sample_rate, self.channels, self.bits, enc)?;
+        write!(
+            f,
+            "{} Hz, {} ch, {}-bit {}",
+            self.sample_rate, self.channels, self.bits, enc
+        )?;
         if self.channel_mask != 0 {
             write!(f, ", mask 0x{:X}", self.channel_mask)?;
             if let Some(l) = self.layout() {
@@ -126,19 +150,40 @@ impl fmt::Display for FormatInfo {
 /// tag is WAVE_FORMAT_EXTENSIBLE.
 pub(crate) unsafe fn parse_format(p: *const WAVEFORMATEX) -> FormatInfo {
     let w = std::ptr::read_unaligned(p);
-    let (tag, channels, rate, bits) = (w.wFormatTag, w.nChannels, w.nSamplesPerSec, w.wBitsPerSample);
+    let (tag, channels, rate, bits) = (
+        w.wFormatTag,
+        w.nChannels,
+        w.nSamplesPerSec,
+        w.wBitsPerSample,
+    );
     if tag == WAVE_FORMAT_EXTENSIBLE {
         let e = std::ptr::read_unaligned(p as *const WAVEFORMATEXTENSIBLE);
         let (sub, mask): (GUID, u32) = (e.SubFormat, e.dwChannelMask);
-        FormatInfo { sample_rate: rate, channels, bits, is_float: sub == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, channel_mask: mask }
+        FormatInfo {
+            sample_rate: rate,
+            channels,
+            bits,
+            is_float: sub == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT,
+            channel_mask: mask,
+        }
     } else {
-        FormatInfo { sample_rate: rate, channels, bits, is_float: tag == WAVE_FORMAT_IEEE_FLOAT, channel_mask: 0 }
+        FormatInfo {
+            sample_rate: rate,
+            channels,
+            bits,
+            is_float: tag == WAVE_FORMAT_IEEE_FLOAT,
+            channel_mask: 0,
+        }
     }
 }
 
 /// Build the WAVEFORMATEXTENSIBLE for a layout. The mask comes from `ChannelLayout`,
 /// so channel order and mask cannot disagree.
-pub fn make_format(sample_rate: u32, layout: ChannelLayout, kind: SampleKind) -> Option<WAVEFORMATEXTENSIBLE> {
+pub fn make_format(
+    sample_rate: u32,
+    layout: ChannelLayout,
+    kind: SampleKind,
+) -> Option<WAVEFORMATEXTENSIBLE> {
     let (bits, float) = match kind {
         SampleKind::Float32 => (32u16, true),
         SampleKind::Pcm16 => (16, false),
@@ -156,11 +201,18 @@ pub fn make_format(sample_rate: u32, layout: ChannelLayout, kind: SampleKind) ->
             nAvgBytesPerSec: sample_rate * block_align as u32,
             nBlockAlign: block_align,
             wBitsPerSample: bits,
-            cbSize: (std::mem::size_of::<WAVEFORMATEXTENSIBLE>() - std::mem::size_of::<WAVEFORMATEX>()) as u16,
+            cbSize: (std::mem::size_of::<WAVEFORMATEXTENSIBLE>()
+                - std::mem::size_of::<WAVEFORMATEX>()) as u16,
         },
-        Samples: WAVEFORMATEXTENSIBLE_0 { wValidBitsPerSample: bits },
+        Samples: WAVEFORMATEXTENSIBLE_0 {
+            wValidBitsPerSample: bits,
+        },
         dwChannelMask: layout.win_channel_mask(),
-        SubFormat: if float { KSDATAFORMAT_SUBTYPE_IEEE_FLOAT } else { KSDATAFORMAT_SUBTYPE_PCM },
+        SubFormat: if float {
+            KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+        } else {
+            KSDATAFORMAT_SUBTYPE_PCM
+        },
     })
 }
 

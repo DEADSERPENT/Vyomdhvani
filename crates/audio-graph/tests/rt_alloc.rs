@@ -4,7 +4,6 @@
 
 use audio_dsp::fx::FxSettings;
 use audio_graph::{prepare_chain, EqSettings, Graph, GraphConfig, Mode};
-use audio_spatial::OrbitParams;
 use audio_types::ChannelLayout;
 use audio_upmix::UpmixParams;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -66,9 +65,18 @@ fn the_render_path_of_graph_allocates_and_frees_nothing() {
         f
     };
     let mut g = Graph::new(48000, 2, ChannelLayout::Surround51, cfg, 512).unwrap();
-    let next = prepare_chain(48000, 2, ChannelLayout::Surround51, Mode::Upmix(UpmixParams::ambient()), 512).unwrap();
+    let next = prepare_chain(
+        48000,
+        2,
+        ChannelLayout::Surround51,
+        Mode::Upmix(UpmixParams::ambient()),
+        512,
+    )
+    .unwrap();
     assert!(g.accepts(&next));
-    let input: Vec<f32> = (0..2 * 1500).map(|i| ((i as f32) * 0.01).sin() * 0.4).collect();
+    let input: Vec<f32> = (0..2 * 1500)
+        .map(|i| ((i as f32) * 0.01).sin() * 0.4)
+        .collect();
     let mut out = vec![0.0f32; 6 * 1500];
     g.process(&input[..2 * 512], &mut out[..6 * 512]); // first use of every lazily initialised path
 
@@ -97,7 +105,13 @@ fn the_render_path_of_graph_allocates_and_frees_nothing() {
         }
         retired
     });
-    assert_eq!(events, 0, "the render path allocated, reallocated or freed memory {events} time(s)");
-    assert!(retired.is_some(), "the old chain finished its fade and was handed back, not dropped");
+    assert_eq!(
+        events, 0,
+        "the render path allocated, reallocated or freed memory {events} time(s)"
+    );
+    assert!(
+        retired.is_some(),
+        "the old chain finished its fade and was handed back, not dropped"
+    );
     assert!(out.iter().all(|v| v.is_finite()));
 }

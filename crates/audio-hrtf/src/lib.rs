@@ -30,7 +30,9 @@ fn candidate_paths() -> Vec<PathBuf> {
     if let Some(p) = std::env::var_os("VYOM_PHONON_DLL") {
         v.push(PathBuf::from(p));
     }
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
     let mut bases: Vec<PathBuf> = Vec::new();
     if let Some(d) = exe_dir {
         v.push(d.join("phonon.dll"));
@@ -42,7 +44,13 @@ fn candidate_paths() -> Vec<PathBuf> {
     // Development layout: walk up looking for vendor/steam-audio.
     for base in bases {
         for dir in base.ancestors().take(8) {
-            v.push(dir.join("vendor").join("steam-audio").join("lib").join("windows-x64").join("phonon.dll"));
+            v.push(
+                dir.join("vendor")
+                    .join("steam-audio")
+                    .join("lib")
+                    .join("windows-x64")
+                    .join("phonon.dll"),
+            );
         }
     }
     v
@@ -82,10 +90,18 @@ pub fn availability() -> Availability {
         Ok(_) => Availability {
             available: true,
             version: SDK_VERSION,
-            path: API.get().and_then(|r| r.as_ref().ok()).map(|(_, p)| p.display().to_string()),
+            path: API
+                .get()
+                .and_then(|r| r.as_ref().ok())
+                .map(|(_, p)| p.display().to_string()),
             error: None,
         },
-        Err(e) => Availability { available: false, version: SDK_VERSION, path: None, error: Some(e) },
+        Err(e) => Availability {
+            available: false,
+            version: SDK_VERSION,
+            path: None,
+            error: Some(e),
+        },
     }
 }
 
@@ -111,7 +127,9 @@ pub struct HrtfChoice {
 }
 
 pub fn current_hrtf() -> HrtfChoice {
-    HrtfChoice { sofa: selected().map(|s| s.info.clone()) }
+    HrtfChoice {
+        sofa: selected().map(|s| s.info.clone()),
+    }
 }
 
 /// Validate a SOFA file and make it the HRTF for renderers created from now on. The file is also
@@ -132,8 +150,12 @@ pub fn select_sofa(bytes: Vec<u8>) -> Result<audio_sofa::SofaInfo, String> {
         }
         api.context_release(&mut ctx);
     }
-    *SELECTED.lock().map_err(|_| "HRTF selection lock poisoned".to_string())? =
-        Some(Arc::new(SofaSelection { bytes, info: info.clone() }));
+    *SELECTED
+        .lock()
+        .map_err(|_| "HRTF selection lock poisoned".to_string())? = Some(Arc::new(SofaSelection {
+        bytes,
+        info: info.clone(),
+    }));
     Ok(info)
 }
 
@@ -161,7 +183,12 @@ impl Session {
         unsafe {
             let mut ctx = api.context_create()?;
             let sofa = selected();
-            match api.hrtf_create(ctx, rate as i32, FRAME as i32, sofa.as_ref().map(|s| s.bytes.as_slice())) {
+            match api.hrtf_create(
+                ctx,
+                rate as i32,
+                FRAME as i32,
+                sofa.as_ref().map(|s| s.bytes.as_slice()),
+            ) {
                 Ok(hrtf) => Ok(Arc::new(Self { api, ctx, hrtf })),
                 Err(e) => {
                     api.context_release(&mut ctx);
@@ -194,7 +221,11 @@ impl Planar {
         Self { data, ptrs }
     }
     fn ipl(&mut self) -> AudioBuffer {
-        AudioBuffer { num_channels: self.data.len() as i32, num_samples: FRAME as i32, data: self.ptrs.as_mut_ptr() }
+        AudioBuffer {
+            num_channels: self.data.len() as i32,
+            num_samples: FRAME as i32,
+            data: self.ptrs.as_mut_ptr(),
+        }
     }
 }
 
@@ -214,7 +245,11 @@ pub struct BinauralOrbitParams {
 
 impl Default for BinauralOrbitParams {
     fn default() -> Self {
-        Self { period_secs: 20.0, mix: 0.6, elevation_deg: 0.0 }
+        Self {
+            period_secs: 20.0,
+            mix: 0.6,
+            elevation_deg: 0.0,
+        }
     }
 }
 
@@ -231,7 +266,11 @@ impl BinauralOrbitParams {
 /// Steam Audio listener space: x right, y up, -z ahead. Azimuth is clockwise from the front.
 fn direction(azimuth: f64, elevation_deg: f64) -> Vec3 {
     let el = elevation_deg.to_radians();
-    Vec3 { x: (azimuth.sin() * el.cos()) as f32, y: el.sin() as f32, z: (-azimuth.cos() * el.cos()) as f32 }
+    Vec3 {
+        x: (azimuth.sin() * el.cos()) as f32,
+        y: el.sin() as f32,
+        z: (-azimuth.cos() * el.cos()) as f32,
+    }
 }
 
 /// HRTF 8D orbit: the mid signal circles the listener at full 360 degrees; the side signal stays
@@ -249,9 +288,9 @@ pub struct BinauralOrbit {
     out: Planar,
     fill: usize,
     pos: usize,
-    cur_dry: Vec<f32>,   // FRAME * 2, block being collected
-    play_dry: Vec<f32>,  // block being played (delayed by one frame block)
-    play_wet: Vec<f32>,  // binaural output for play_dry's mid signal
+    cur_dry: Vec<f32>,  // FRAME * 2, block being collected
+    play_dry: Vec<f32>, // block being played (delayed by one frame block)
+    play_wet: Vec<f32>, // binaural output for play_dry's mid signal
     next_wet: Vec<f32>,
     mix_smooth: f64,
 }
@@ -261,7 +300,14 @@ unsafe impl Send for BinauralOrbit {}
 impl BinauralOrbit {
     pub fn new(sample_rate: u32, params: BinauralOrbitParams) -> Result<Self, String> {
         let session = Session::new(sample_rate)?;
-        let fx = unsafe { session.api.binaural_create(session.ctx, session.hrtf, sample_rate as i32, FRAME as i32)? };
+        let fx = unsafe {
+            session.api.binaural_create(
+                session.ctx,
+                session.hrtf,
+                sample_rate as i32,
+                FRAME as i32,
+            )?
+        };
         let p = params.clamped();
         Ok(Self {
             fx,
@@ -302,7 +348,12 @@ impl BinauralOrbit {
         self.phase = 0.0;
         self.fill = 0;
         self.pos = 0;
-        for b in [&mut self.cur_dry, &mut self.play_dry, &mut self.play_wet, &mut self.next_wet] {
+        for b in [
+            &mut self.cur_dry,
+            &mut self.play_dry,
+            &mut self.play_wet,
+            &mut self.next_wet,
+        ] {
             b.fill(0.0);
         }
     }
@@ -314,22 +365,30 @@ impl BinauralOrbit {
         self.cur_elev += (self.target.elevation_deg as f64 - self.cur_elev) * k;
         let dir = direction(self.phase, self.cur_elev);
         let (mut inp, mut out) = (self.mono_in.ipl(), self.out.ipl());
-        unsafe { self.session.api.binaural_apply(self.fx, self.session.hrtf, dir, &mut inp, &mut out) };
+        unsafe {
+            self.session
+                .api
+                .binaural_apply(self.fx, self.session.hrtf, dir, &mut inp, &mut out)
+        };
         for i in 0..FRAME {
             self.next_wet[i * 2] = self.out.data[0][i];
             self.next_wet[i * 2 + 1] = self.out.data[1][i];
         }
-        self.phase = (self.phase + 2.0 * PI * FRAME as f64 / (self.cur_period * self.sample_rate)) % (2.0 * PI);
+        self.phase = (self.phase + 2.0 * PI * FRAME as f64 / (self.cur_period * self.sample_rate))
+            % (2.0 * PI);
     }
 
     /// Process interleaved stereo in place. Output lags input by `LATENCY_FRAMES`.
     pub fn process(&mut self, io: &mut [f32]) {
-        for frame in io.chunks_exact_mut(2) {
+        for frame in io.as_chunks_mut::<2>().0 {
             // 1. emit from the block that finished one block ago
             self.cur_mix += (self.target.mix as f64 - self.cur_mix) * self.mix_smooth;
             let (dl, dr) = (self.play_dry[self.pos * 2], self.play_dry[self.pos * 2 + 1]);
             let side = 0.5 * (dl - dr);
-            let (wl, wr) = (self.play_wet[self.pos * 2] + side, self.play_wet[self.pos * 2 + 1] - side);
+            let (wl, wr) = (
+                self.play_wet[self.pos * 2] + side,
+                self.play_wet[self.pos * 2 + 1] - side,
+            );
             let m = self.cur_mix as f32;
             let (l, r) = (frame[0], frame[1]);
             frame[0] = dl + (wl - dl) * m;
@@ -376,11 +435,30 @@ const LFE_TO_EARS: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 /// ITU-R BS.775-style placement for the standard layouts (channel order FL FR FC LFE BL BR [SL SR]).
 pub fn standard_speakers(channels: usize) -> Option<Vec<VirtualSpeaker>> {
-    let s = |az: f32| VirtualSpeaker { azimuth_deg: az, elevation_deg: 0.0, gain: 1.0, spatialize: true };
-    let lfe = VirtualSpeaker { azimuth_deg: 0.0, elevation_deg: 0.0, gain: 1.0, spatialize: false };
+    let s = |az: f32| VirtualSpeaker {
+        azimuth_deg: az,
+        elevation_deg: 0.0,
+        gain: 1.0,
+        spatialize: true,
+    };
+    let lfe = VirtualSpeaker {
+        azimuth_deg: 0.0,
+        elevation_deg: 0.0,
+        gain: 1.0,
+        spatialize: false,
+    };
     match channels {
         6 => Some(vec![s(-30.0), s(30.0), s(0.0), lfe, s(-110.0), s(110.0)]),
-        8 => Some(vec![s(-30.0), s(30.0), s(0.0), lfe, s(-150.0), s(150.0), s(-90.0), s(90.0)]),
+        8 => Some(vec![
+            s(-30.0),
+            s(30.0),
+            s(0.0),
+            lfe,
+            s(-150.0),
+            s(150.0),
+            s(-90.0),
+            s(90.0),
+        ]),
         _ => None,
     }
 }
@@ -413,7 +491,8 @@ unsafe impl Send for VirtualSurround {}
 impl VirtualSurround {
     /// Standard placement for 6 (5.1) or 8 (7.1) channels.
     pub fn new(sample_rate: u32, channels: usize) -> Result<Self, String> {
-        let speakers = standard_speakers(channels).ok_or_else(|| format!("virtual surround supports 6 or 8 channels, got {channels}"))?;
+        let speakers = standard_speakers(channels)
+            .ok_or_else(|| format!("virtual surround supports 6 or 8 channels, got {channels}"))?;
         Self::with_speakers(sample_rate, speakers)
     }
 
@@ -426,7 +505,14 @@ impl VirtualSurround {
         let mut fx = Vec::with_capacity(speakers.len());
         for sp in &speakers {
             if sp.spatialize {
-                fx.push(unsafe { session.api.binaural_create(session.ctx, session.hrtf, sample_rate as i32, FRAME as i32)? });
+                fx.push(unsafe {
+                    session.api.binaural_create(
+                        session.ctx,
+                        session.hrtf,
+                        sample_rate as i32,
+                        FRAME as i32,
+                    )?
+                });
             } else {
                 fx.push(std::ptr::null_mut());
             }
@@ -498,7 +584,7 @@ impl VirtualSurround {
     }
 
     fn render_block(&mut self) {
-        self.cur_yaw += (self.target_yaw - self.cur_yaw) * 0.25;
+        self.cur_yaw = glide_yaw(self.cur_yaw, self.target_yaw, 0.25);
         self.mix.fill(0.0);
         for (i, sp) in self.speakers.iter().enumerate() {
             let gain = sp.gain * self.headroom;
@@ -507,7 +593,15 @@ impl VirtualSurround {
                 let az = (sp.azimuth_deg + self.cur_yaw) as f64;
                 let dir = direction(az.to_radians(), sp.elevation_deg as f64);
                 let (mut inp, mut out) = (self.mono_in.ipl(), self.out.ipl());
-                unsafe { self.session.api.binaural_apply(self.fx[i], self.session.hrtf, dir, &mut inp, &mut out) };
+                unsafe {
+                    self.session.api.binaural_apply(
+                        self.fx[i],
+                        self.session.hrtf,
+                        dir,
+                        &mut inp,
+                        &mut out,
+                    )
+                };
                 for k in 0..FRAME {
                     self.mix[k] += self.out.data[0][k] * gain;
                     self.mix[FRAME + k] += self.out.data[1][k] * gain;
@@ -563,7 +657,6 @@ impl Drop for VirtualSurround {
 
 // ---------------------------------------------------------------- SDK virtual surround (reference)
 
-
 /// Steam Audio's own built-in virtual-surround effect. Kept as a reference to cross-check the
 /// explicit per-speaker renderer against; the engine uses `VirtualSurround`.
 pub struct SdkVirtualSurround {
@@ -586,10 +679,22 @@ impl SdkVirtualSurround {
         let layout = match channels {
             6 => ffi::SPEAKERLAYOUT_5_1,
             8 => ffi::SPEAKERLAYOUT_7_1,
-            n => return Err(format!("virtual surround supports 6 or 8 channels, got {n}")),
+            n => {
+                return Err(format!(
+                    "virtual surround supports 6 or 8 channels, got {n}"
+                ))
+            }
         };
         let session = Session::new(sample_rate)?;
-        let fx = unsafe { session.api.vs_create(session.ctx, session.hrtf, layout, sample_rate as i32, FRAME as i32)? };
+        let fx = unsafe {
+            session.api.vs_create(
+                session.ctx,
+                session.hrtf,
+                layout,
+                sample_rate as i32,
+                FRAME as i32,
+            )?
+        };
         Ok(Self {
             fx,
             session,
@@ -630,7 +735,11 @@ impl SdkVirtualSurround {
             self.fill += 1;
             if self.fill == FRAME {
                 let (mut i, mut o) = (self.input.ipl(), self.out.ipl());
-                unsafe { self.session.api.vs_apply(self.fx, self.session.hrtf, &mut i, &mut o) };
+                unsafe {
+                    self.session
+                        .api
+                        .vs_apply(self.fx, self.session.hrtf, &mut i, &mut o)
+                };
                 for k in 0..FRAME {
                     self.next[k * 2] = self.out.data[0][k];
                     self.next[k * 2 + 1] = self.out.data[1][k];
@@ -649,8 +758,50 @@ impl Drop for SdkVirtualSurround {
     }
 }
 
+/// One smoothing step of the room rotation, taken along the shortest arc: from +179 to -179 degrees is a 2 degree turn, not 358
+/// the other way round. The result stays within +-360 degrees.
+fn glide_yaw(cur: f32, target: f32, k: f32) -> f32 {
+    let mut delta = (target - cur) % 360.0;
+    if delta > 180.0 {
+        delta -= 360.0;
+    } else if delta < -180.0 {
+        delta += 360.0;
+    }
+    let mut next = cur + delta * k;
+    if next > 360.0 {
+        next -= 360.0;
+    } else if next < -360.0 {
+        next += 360.0;
+    }
+    next
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_room_turns_along_the_shortest_arc() {
+        let mut y = 179.0f32;
+        for _ in 0..40 {
+            y = super::glide_yaw(y, -179.0, 0.25);
+            assert!(
+                (y - 179.0).abs() <= 2.5 || (y + 179.0).abs() <= 2.5 || y.abs() > 176.0,
+                "swung through the middle: {y}"
+            );
+        }
+        assert!(
+            super::glide_yaw(-179.0, 179.0, 0.25) < -179.0,
+            "the other way round goes the short way too"
+        );
+        assert!(
+            (super::glide_yaw(10.0, 20.0, 0.5) - 15.0).abs() < 1e-6,
+            "small turns are unchanged"
+        );
+        assert!(
+            (super::glide_yaw(0.0, 360.0, 0.25)).abs() < 1e-3,
+            "a full turn is no turn"
+        );
+    }
+
     use super::*;
 
     fn noise(n: usize, seed: u64) -> Vec<f32> {
@@ -694,7 +845,14 @@ mod tests {
 
     /// Render mono noise at a fixed azimuth through the binaural effect by pinning the phase.
     fn level_diff_at(az_deg: f64) -> f64 {
-        let mut b = BinauralOrbit::new(48000, BinauralOrbitParams { mix: 1.0, ..Default::default() }).unwrap();
+        let mut b = BinauralOrbit::new(
+            48000,
+            BinauralOrbitParams {
+                mix: 1.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let sig = noise(48000, 7);
         let mut io: Vec<f32> = sig.iter().flat_map(|s| [*s, *s]).collect();
         // Pin the orbit direction: re-set the phase before every block so it never advances.
@@ -703,8 +861,8 @@ mod tests {
             b.phase = phase;
             b.process(chunk);
         }
-        let l = rms(io.chunks_exact(2).skip(2000).map(|f| f[0]));
-        let r = rms(io.chunks_exact(2).skip(2000).map(|f| f[1]));
+        let l = rms(io.as_chunks::<2>().0.iter().skip(2000).map(|f| f[0]));
+        let r = rms(io.as_chunks::<2>().0.iter().skip(2000).map(|f| f[1]));
         db(r) - db(l)
     }
 
@@ -726,11 +884,23 @@ mod tests {
         let right = level_diff_at(90.0);
         let left = level_diff_at(-90.0);
         let front = level_diff_at(0.0);
-        assert!(right > 6.0, "source at +90 deg should be clearly louder in the right ear: {right:.1} dB");
-        assert!(left < -6.0, "source at -90 deg should be clearly louder in the left ear: {left:.1} dB");
+        assert!(
+            right > 6.0,
+            "source at +90 deg should be clearly louder in the right ear: {right:.1} dB"
+        );
+        assert!(
+            left < -6.0,
+            "source at -90 deg should be clearly louder in the left ear: {left:.1} dB"
+        );
         // The bundled generic HRTF is not perfectly symmetric (measured ~2.1 dB at the front).
-        assert!(front.abs() < 3.0, "frontal source should be nearly balanced: {front:.1} dB");
-        assert!((right + left).abs() < 3.0, "left/right should mirror: {right:.1} vs {left:.1}");
+        assert!(
+            front.abs() < 3.0,
+            "frontal source should be nearly balanced: {front:.1} dB"
+        );
+        assert!(
+            (right + left).abs() < 3.0,
+            "left/right should mirror: {right:.1} vs {left:.1}"
+        );
     }
 
     #[test]
@@ -738,14 +908,28 @@ mod tests {
         if !require_sdk() {
             return;
         }
-        let mut b = BinauralOrbit::new(48000, BinauralOrbitParams { mix: 0.0, ..Default::default() }).unwrap();
+        let mut b = BinauralOrbit::new(
+            48000,
+            BinauralOrbitParams {
+                mix: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let sig = noise(FRAME * 10, 11);
         let orig: Vec<f32> = sig.iter().flat_map(|s| [*s, *s * 0.5]).collect();
         let mut io = orig.clone();
         b.process(&mut io);
         let d = b.latency_frames();
-        assert!(io[..d * 2].iter().all(|v| *v == 0.0), "output before the latency must be silent");
-        assert_eq!(&io[d * 2..], &orig[..orig.len() - d * 2], "mix=0 must reproduce the input exactly, delayed by the latency");
+        assert!(
+            io[..d * 2].iter().all(|v| *v == 0.0),
+            "output before the latency must be silent"
+        );
+        assert_eq!(
+            &io[d * 2..],
+            &orig[..orig.len() - d * 2],
+            "mix=0 must reproduce the input exactly, delayed by the latency"
+        );
     }
 
     #[test]
@@ -772,22 +956,49 @@ mod tests {
         if !require_sdk() {
             return;
         }
-        let mut b = BinauralOrbit::new(48000, BinauralOrbitParams { period_secs: 6.0, mix: 1.0, elevation_deg: 0.0 }).unwrap();
+        let mut b = BinauralOrbit::new(
+            48000,
+            BinauralOrbitParams {
+                period_secs: 6.0,
+                mix: 1.0,
+                elevation_deg: 0.0,
+            },
+        )
+        .unwrap();
         // Broadband noise: interaural level differences are tiny at low frequencies (weak head
         // shadow), so a pure low tone would not reveal the movement.
         let sig: Vec<f32> = noise(48000 * 6, 21).iter().map(|s| s * 0.4).collect();
         let mut io: Vec<f32> = sig.iter().flat_map(|s| [*s, *s]).collect();
         b.process(&mut io);
         let nonfinite = io.iter().filter(|v| !v.is_finite()).count();
-        let peak = io.iter().filter(|v| v.is_finite()).fold(0f32, |m, v| m.max(v.abs()));
+        let peak = io
+            .iter()
+            .filter(|v| v.is_finite())
+            .fold(0f32, |m, v| m.max(v.abs()));
         // HRTF filters can raise the near-ear level (measured 3.9x on 0.4-amplitude noise); the graph
         // limiter handles that. Here we only require sane, finite output.
-        assert!(nonfinite == 0 && peak <= 0.4 * 6.0, "non-finite {nonfinite}, peak {peak}");
+        assert!(
+            nonfinite == 0 && peak <= 0.4 * 6.0,
+            "non-finite {nonfinite}, peak {peak}"
+        );
         // Interaural level difference must swing both ways over one revolution.
         let win = 4800;
-        let ild: Vec<f64> = io.chunks(win * 2).skip(1).map(|c| db(rms(c.chunks_exact(2).map(|f| f[1]))) - db(rms(c.chunks_exact(2).map(|f| f[0])))).collect();
-        let (mx, mn) = (ild.iter().cloned().fold(f64::MIN, f64::max), ild.iter().cloned().fold(f64::MAX, f64::min));
-        assert!(mx > 4.0 && mn < -4.0, "orbit did not sweep left and right: {mn:.1}..{mx:.1} dB");
+        let ild: Vec<f64> = io
+            .chunks(win * 2)
+            .skip(1)
+            .map(|c| {
+                db(rms(c.as_chunks::<2>().0.iter().map(|f| f[1])))
+                    - db(rms(c.as_chunks::<2>().0.iter().map(|f| f[0])))
+            })
+            .collect();
+        let (mx, mn) = (
+            ild.iter().cloned().fold(f64::MIN, f64::max),
+            ild.iter().cloned().fold(f64::MAX, f64::min),
+        );
+        assert!(
+            mx > 4.0 && mn < -4.0,
+            "orbit did not sweep left and right: {mn:.1}..{mx:.1} dB"
+        );
     }
 
     #[test]
@@ -798,11 +1009,21 @@ mod tests {
         let render = |speaker: usize| {
             let mut vs = VirtualSurround::new(48000, 6).unwrap();
             let sig = noise(48000, 5);
-            let input: Vec<f32> = sig.iter().flat_map(|s| { let mut f = [0.0f32; 6]; f[speaker] = *s; f }).collect();
+            let input: Vec<f32> = sig
+                .iter()
+                .flat_map(|s| {
+                    let mut f = [0.0f32; 6];
+                    f[speaker] = *s;
+                    f
+                })
+                .collect();
             let mut out = vec![0.0; 48000 * 2];
             vs.process(&input, &mut out);
             assert!(out.iter().all(|v| v.is_finite()));
-            (rms(out.chunks_exact(2).skip(2000).map(|f| f[0])), rms(out.chunks_exact(2).skip(2000).map(|f| f[1])))
+            (
+                rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[0])),
+                rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[1])),
+            )
         };
         let (fl_l, fl_r) = render(0);
         let (fr_l, fr_r) = render(1);
@@ -814,24 +1035,43 @@ mod tests {
         assert!((db(fl_l) - db(bl_l)).abs() > 0.2 || (db(fl_r) - db(bl_r)).abs() > 0.2);
     }
 
-
     fn render_vs(speaker: usize, channels: usize, seed: u64) -> (f64, f64) {
         let mut vs = VirtualSurround::new(48000, channels).unwrap();
         let sig = noise(48000, seed);
-        let input: Vec<f32> = sig.iter().flat_map(|s| { let mut f = vec![0.0f32; channels]; f[speaker] = *s; f }).collect();
+        let input: Vec<f32> = sig
+            .iter()
+            .flat_map(|s| {
+                let mut f = vec![0.0f32; channels];
+                f[speaker] = *s;
+                f
+            })
+            .collect();
         let mut out = vec![0.0; 48000 * 2];
         vs.process(&input, &mut out);
         assert!(out.iter().all(|v| v.is_finite()));
-        (rms(out.chunks_exact(2).skip(2000).map(|f| f[0])), rms(out.chunks_exact(2).skip(2000).map(|f| f[1])))
+        (
+            rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[0])),
+            rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[1])),
+        )
     }
 
     fn sdk_vs(speaker: usize) -> (f64, f64) {
         let mut vs = SdkVirtualSurround::new(48000, 6).unwrap();
         let sig = noise(48000, 5);
-        let input: Vec<f32> = sig.iter().flat_map(|s| { let mut f = [0.0f32; 6]; f[speaker] = *s; f }).collect();
+        let input: Vec<f32> = sig
+            .iter()
+            .flat_map(|s| {
+                let mut f = [0.0f32; 6];
+                f[speaker] = *s;
+                f
+            })
+            .collect();
         let mut out = vec![0.0; 48000 * 2];
         vs.process(&input, &mut out);
-        (rms(out.chunks_exact(2).skip(2000).map(|f| f[0])), rms(out.chunks_exact(2).skip(2000).map(|f| f[1])))
+        (
+            rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[0])),
+            rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[1])),
+        )
     }
 
     #[test]
@@ -840,12 +1080,24 @@ mod tests {
             return;
         }
         // Interaural level difference (R - L, dB) by speaker: FL < 0, FR > 0, FC ~ 0, rears mirror.
-        let ild = |sp: usize| { let (l, r) = render_vs(sp, 6, 5); db(r) - db(l) };
+        let ild = |sp: usize| {
+            let (l, r) = render_vs(sp, 6, 5);
+            db(r) - db(l)
+        };
         let (fl, fr, fc, bl, br) = (ild(0), ild(1), ild(2), ild(4), ild(5));
-        assert!(fl < -3.0 && fr > 3.0, "front pair must lie on opposite sides: FL {fl:.1} FR {fr:.1}");
+        assert!(
+            fl < -3.0 && fr > 3.0,
+            "front pair must lie on opposite sides: FL {fl:.1} FR {fr:.1}"
+        );
         assert!(fc.abs() < 3.0, "centre should be near-balanced: {fc:.1}");
-        assert!(bl < -1.0 && br > 1.0, "rear pair must lie on opposite sides: BL {bl:.1} BR {br:.1}");
-        assert!((fl + fr).abs() < 3.5 && (bl + br).abs() < 3.5, "left/right mirror symmetry");
+        assert!(
+            bl < -1.0 && br > 1.0,
+            "rear pair must lie on opposite sides: BL {bl:.1} BR {br:.1}"
+        );
+        assert!(
+            (fl + fr).abs() < 3.5 && (bl + br).abs() < 3.5,
+            "left/right mirror symmetry"
+        );
     }
 
     #[test]
@@ -859,7 +1111,15 @@ mod tests {
         let (a, b) = (noise(n, 1), noise(n, 2));
         let run = |chan: &[(usize, &[f32])]| {
             let mut vs = VirtualSurround::new(48000, 6).unwrap();
-            let input: Vec<f32> = (0..n).flat_map(|i| { let mut f = [0.0f32; 6]; for (c, s) in chan { f[*c] = s[i]; } f }).collect();
+            let input: Vec<f32> = (0..n)
+                .flat_map(|i| {
+                    let mut f = [0.0f32; 6];
+                    for (c, s) in chan {
+                        f[*c] = s[i];
+                    }
+                    f
+                })
+                .collect();
             let mut out = vec![0.0; n * 2];
             vs.process(&input, &mut out);
             out
@@ -867,7 +1127,10 @@ mod tests {
         let only_fl = run(&[(0, &a)]);
         let only_br = run(&[(5, &b)]);
         let both = run(&[(0, &a), (5, &b)]);
-        let max_err = both.iter().zip(only_fl.iter().zip(&only_br)).fold(0f32, |m, (x, (p, q))| m.max((x - (p + q)).abs()));
+        let max_err = both
+            .iter()
+            .zip(only_fl.iter().zip(&only_br))
+            .fold(0f32, |m, (x, (p, q))| m.max((x - (p + q)).abs()));
         assert!(max_err < 1e-4, "summation is not linear: {max_err}");
     }
 
@@ -877,7 +1140,10 @@ mod tests {
             return;
         }
         let (l, r) = render_vs(3, 6, 9);
-        assert!((db(l) - db(r)).abs() < 0.01, "LFE must be identical in both ears");
+        assert!(
+            (db(l) - db(r)).abs() < 0.01,
+            "LFE must be identical in both ears"
+        );
         assert!(l > 0.0);
     }
 
@@ -895,9 +1161,16 @@ mod tests {
             // surround speakers sit at different angles than ITU-R BS.775 (110 deg), so for the rears
             // require the same side and agreement within 6 dB.
             let tolerance = if sp >= 4 { 6.0 } else { 3.0 };
-            assert!((ei - ri).abs() < tolerance, "speaker {sp}: ILD explicit {ei:.1} vs SDK {ri:.1}");
+            assert!(
+                (ei - ri).abs() < tolerance,
+                "speaker {sp}: ILD explicit {ei:.1} vs SDK {ri:.1}"
+            );
             if sp != 2 {
-                assert_eq!(ei.signum(), ri.signum(), "speaker {sp}: opposite sides: explicit {ei:.1} vs SDK {ri:.1}");
+                assert_eq!(
+                    ei.signum(),
+                    ri.signum(),
+                    "speaker {sp}: opposite sides: explicit {ei:.1} vs SDK {ri:.1}"
+                );
             }
         }
     }
@@ -910,12 +1183,22 @@ mod tests {
         // Headroom: five uncorrelated full-band feeds must not come out much louder than one feed.
         let mut vs = VirtualSurround::new(48000, 6).unwrap();
         let chans: Vec<Vec<f32>> = (0..6).map(|c| noise(48000, 100 + c as u64)).collect();
-        let input: Vec<f32> = (0..48000).flat_map(|i| (0..6).map(|c| if c == 3 { 0.0 } else { chans[c][i] * 0.2 }).collect::<Vec<_>>()).collect();
+        let input: Vec<f32> = (0..48000)
+            .flat_map(|i| {
+                (0..6)
+                    .map(|c| if c == 3 { 0.0 } else { chans[c][i] * 0.2 })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
         let mut out = vec![0.0; 48000 * 2];
         vs.process(&input, &mut out);
         let total = rms(out.iter().copied().skip(4000));
         let single = rms(chans[0].iter().map(|s| s * 0.2));
-        assert!(db(total) - db(single) < 6.0, "summed level {:.1} dB over a single feed", db(total) - db(single));
+        assert!(
+            db(total) - db(single) < 6.0,
+            "summed level {:.1} dB over a single feed",
+            db(total) - db(single)
+        );
         assert!(out.iter().all(|v| v.abs() < 1.0));
     }
 
@@ -929,14 +1212,23 @@ mod tests {
             let mut vs = VirtualSurround::new(48000, 6).unwrap();
             vs.set_yaw_deg(yaw);
             let sig = noise(48000, 4);
-            let input: Vec<f32> = sig.iter().flat_map(|s| [0.0, 0.0, *s, 0.0, 0.0, 0.0]).collect();
+            let input: Vec<f32> = sig
+                .iter()
+                .flat_map(|s| [0.0, 0.0, *s, 0.0, 0.0, 0.0])
+                .collect();
             let mut out = vec![0.0; 48000 * 2];
             vs.process(&input, &mut out);
-            let (l, r) = (rms(out.chunks_exact(2).skip(8000).map(|f| f[0])), rms(out.chunks_exact(2).skip(8000).map(|f| f[1])));
+            let (l, r) = (
+                rms(out.as_chunks::<2>().0.iter().skip(8000).map(|f| f[0])),
+                rms(out.as_chunks::<2>().0.iter().skip(8000).map(|f| f[1])),
+            );
             db(r) - db(l)
         };
         let (front, right) = (run(0.0), run(90.0));
-        assert!(front.abs() < 3.0 && right > 4.0, "yaw 0: {front:.1} dB, yaw 90: {right:.1} dB");
+        assert!(
+            front.abs() < 3.0 && right > 4.0,
+            "yaw 0: {front:.1} dB, yaw 90: {right:.1} dB"
+        );
     }
 
     #[test]
@@ -945,10 +1237,19 @@ mod tests {
             return;
         }
         // 7.1 order: FL FR FC LFE BL BR SL SR
-        let ild = |sp: usize| { let (l, r) = render_vs(sp, 8, 6); db(r) - db(l) };
+        let ild = |sp: usize| {
+            let (l, r) = render_vs(sp, 8, 6);
+            db(r) - db(l)
+        };
         let (sl, sr, bl, br) = (ild(6), ild(7), ild(4), ild(5));
-        assert!(sl < -5.0 && sr > 5.0, "side speakers should be strongly lateral: SL {sl:.1} SR {sr:.1}");
-        assert!(bl < -1.0 && br > 1.0, "back speakers favour their own side: BL {bl:.1} BR {br:.1}");
+        assert!(
+            sl < -5.0 && sr > 5.0,
+            "side speakers should be strongly lateral: SL {sl:.1} SR {sr:.1}"
+        );
+        assert!(
+            bl < -1.0 && br > 1.0,
+            "back speakers favour their own side: BL {bl:.1} BR {br:.1}"
+        );
     }
 
     #[test]
@@ -957,10 +1258,30 @@ mod tests {
             return;
         }
         let quad = vec![
-            VirtualSpeaker { azimuth_deg: -45.0, elevation_deg: 0.0, gain: 1.0, spatialize: true },
-            VirtualSpeaker { azimuth_deg: 45.0, elevation_deg: 0.0, gain: 1.0, spatialize: true },
-            VirtualSpeaker { azimuth_deg: -135.0, elevation_deg: 0.0, gain: 1.0, spatialize: true },
-            VirtualSpeaker { azimuth_deg: 135.0, elevation_deg: 0.0, gain: 1.0, spatialize: true },
+            VirtualSpeaker {
+                azimuth_deg: -45.0,
+                elevation_deg: 0.0,
+                gain: 1.0,
+                spatialize: true,
+            },
+            VirtualSpeaker {
+                azimuth_deg: 45.0,
+                elevation_deg: 0.0,
+                gain: 1.0,
+                spatialize: true,
+            },
+            VirtualSpeaker {
+                azimuth_deg: -135.0,
+                elevation_deg: 0.0,
+                gain: 1.0,
+                spatialize: true,
+            },
+            VirtualSpeaker {
+                azimuth_deg: 135.0,
+                elevation_deg: 0.0,
+                gain: 1.0,
+                spatialize: true,
+            },
         ];
         let vs = VirtualSurround::with_speakers(48000, quad).unwrap();
         assert_eq!(vs.channels(), 4);
@@ -981,7 +1302,9 @@ mod tests {
             return;
         }
         for i in 0..40 {
-            let mut b = BinauralOrbit::new(if i % 2 == 0 { 48000 } else { 44100 }, Default::default()).unwrap();
+            let mut b =
+                BinauralOrbit::new(if i % 2 == 0 { 48000 } else { 44100 }, Default::default())
+                    .unwrap();
             let mut io = vec![0.1f32; FRAME * 4];
             b.process(&mut io);
             let mut vs = VirtualSurround::new(48000, 6).unwrap();

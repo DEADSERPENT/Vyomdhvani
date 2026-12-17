@@ -25,26 +25,58 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     /// The render callback found less audio than it needed.
-    Underrun { frames: u32 },
+    Underrun {
+        frames: u32,
+    },
     /// A block took longer than the time it represents.
-    DeadlineMiss { took_ns: u64, budget_ns: u64 },
+    DeadlineMiss {
+        took_ns: u64,
+        budget_ns: u64,
+    },
     /// A graph was compiled off the render thread.
-    GraphCompiled { version: u64, took_us: u32, nodes: u32 },
-    CompileFailed { version: u64 },
+    GraphCompiled {
+        version: u64,
+        took_us: u32,
+        nodes: u32,
+    },
+    CompileFailed {
+        version: u64,
+    },
     /// A newer compile request replaced this one before it started.
-    CompileSuperseded { version: u64 },
+    CompileSuperseded {
+        version: u64,
+    },
     /// The render thread took a new graph at a block boundary.
-    GraphSwapped { version: u64, adopt_ns: u32, latency_frames: u32 },
+    GraphSwapped {
+        version: u64,
+        adopt_ns: u32,
+        latency_frames: u32,
+    },
     /// A published graph did not fit the running one (different inputs or outputs) and was handed back unused.
-    SwapRejected { version: u64 },
+    SwapRejected {
+        version: u64,
+    },
     /// A retired object could not be handed back yet because the return queue was full.
-    RetireBacklog { pending: u32 },
-    ExportStarted { job: u32 },
-    ExportFinished { job: u32, ok: bool, frames: u64 },
+    RetireBacklog {
+        pending: u32,
+    },
+    ExportStarted {
+        job: u32,
+    },
+    ExportFinished {
+        job: u32,
+        ok: bool,
+        frames: u64,
+    },
     /// A device event; `code` is the caller's own numbering (see `DEVICE_*`).
-    Device { code: u8 },
+    Device {
+        code: u8,
+    },
     /// Periodic block statistics (noncritical).
-    BlockStats { blocks: u32, max_ns: u32 },
+    BlockStats {
+        blocks: u32,
+        max_ns: u32,
+    },
 }
 
 pub const DEVICE_OPENED: u8 = 1;
@@ -55,7 +87,12 @@ pub const DEVICE_FORMAT_REJECTED: u8 = 4;
 impl Event {
     /// Critical events are kept in preference to noncritical ones when a ring is nearly full.
     pub fn is_critical(&self) -> bool {
-        !matches!(self, Event::BlockStats { .. } | Event::GraphCompiled { .. } | Event::CompileSuperseded { .. })
+        !matches!(
+            self,
+            Event::BlockStats { .. }
+                | Event::GraphCompiled { .. }
+                | Event::CompileSuperseded { .. }
+        )
     }
 }
 
@@ -126,12 +163,17 @@ impl Counters {
     }
 
     pub fn dropped(&self) -> u64 {
-        self.dropped_critical.load(Ordering::Relaxed) + self.dropped_noncritical.load(Ordering::Relaxed)
+        self.dropped_critical.load(Ordering::Relaxed)
+            + self.dropped_noncritical.load(Ordering::Relaxed)
     }
 
     /// Block time such that `q` (0..1) of blocks took no longer, as the upper edge of the histogram bucket, in ns.
     pub fn block_quantile_ns(&self, q: f64) -> u64 {
-        let counts: Vec<u64> = self.block_hist.iter().map(|b| b.load(Ordering::Relaxed)).collect();
+        let counts: Vec<u64> = self
+            .block_hist
+            .iter()
+            .map(|b| b.load(Ordering::Relaxed))
+            .collect();
         let total: u64 = counts.iter().sum();
         if total == 0 {
             return 0;
@@ -161,7 +203,9 @@ impl EventSender {
     pub fn send(&mut self, event: Event) -> bool {
         let critical = event.is_critical();
         if !critical && self.prod.slots() < self.capacity / 4 {
-            self.counters.dropped_noncritical.fetch_add(1, Ordering::Relaxed);
+            self.counters
+                .dropped_noncritical
+                .fetch_add(1, Ordering::Relaxed);
             return false;
         }
         let at_ns = self.epoch.elapsed().as_nanos() as u64;
@@ -171,7 +215,11 @@ impl EventSender {
                 true
             }
             Err(_) => {
-                let c = if critical { &self.counters.dropped_critical } else { &self.counters.dropped_noncritical };
+                let c = if critical {
+                    &self.counters.dropped_critical
+                } else {
+                    &self.counters.dropped_noncritical
+                };
                 c.fetch_add(1, Ordering::Relaxed);
                 false
             }
@@ -180,7 +228,9 @@ impl EventSender {
 
     pub fn underrun(&mut self, frames: u32) {
         self.counters.underruns.fetch_add(1, Ordering::Relaxed);
-        self.counters.underrun_frames.fetch_add(frames as u64, Ordering::Relaxed);
+        self.counters
+            .underrun_frames
+            .fetch_add(frames as u64, Ordering::Relaxed);
         self.send(Event::Underrun { frames });
     }
 
@@ -203,29 +253,48 @@ impl EventSender {
         c.block_hist[bucket].fetch_add(1, Ordering::Relaxed);
         if budget_ns > 0 && took > budget_ns {
             c.deadline_misses.fetch_add(1, Ordering::Relaxed);
-            self.send(Event::DeadlineMiss { took_ns: took, budget_ns });
+            self.send(Event::DeadlineMiss {
+                took_ns: took,
+                budget_ns,
+            });
         }
     }
 
     pub fn graph_compiled(&mut self, version: u64, took_us: u32, nodes: u32) {
-        self.counters.graphs_compiled.fetch_add(1, Ordering::Relaxed);
-        self.send(Event::GraphCompiled { version, took_us, nodes });
+        self.counters
+            .graphs_compiled
+            .fetch_add(1, Ordering::Relaxed);
+        self.send(Event::GraphCompiled {
+            version,
+            took_us,
+            nodes,
+        });
     }
 
     pub fn compile_failed(&mut self, version: u64) {
-        self.counters.compile_failures.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .compile_failures
+            .fetch_add(1, Ordering::Relaxed);
         self.send(Event::CompileFailed { version });
     }
 
     pub fn compile_superseded(&mut self, version: u64) {
-        self.counters.compiles_superseded.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .compiles_superseded
+            .fetch_add(1, Ordering::Relaxed);
         self.send(Event::CompileSuperseded { version });
     }
 
     pub fn graph_swapped(&mut self, version: u64, adopt_ns: u32, latency_frames: u32) {
         self.counters.swaps.fetch_add(1, Ordering::Relaxed);
-        self.counters.swap_max_ns.fetch_max(adopt_ns as u64, Ordering::Relaxed);
-        self.send(Event::GraphSwapped { version, adopt_ns, latency_frames });
+        self.counters
+            .swap_max_ns
+            .fetch_max(adopt_ns as u64, Ordering::Relaxed);
+        self.send(Event::GraphSwapped {
+            version,
+            adopt_ns,
+            latency_frames,
+        });
     }
 
     pub fn swap_rejected(&mut self, version: u64) {
@@ -239,12 +308,16 @@ impl EventSender {
     }
 
     pub fn export_started(&mut self, job: u32) {
-        self.counters.exports_started.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .exports_started
+            .fetch_add(1, Ordering::Relaxed);
         self.send(Event::ExportStarted { job });
     }
 
     pub fn export_finished(&mut self, job: u32, ok: bool, frames: u64) {
-        self.counters.exports_finished.fetch_add(1, Ordering::Relaxed);
+        self.counters
+            .exports_finished
+            .fetch_add(1, Ordering::Relaxed);
         if !ok {
             self.counters.exports_failed.fetch_add(1, Ordering::Relaxed);
         }
@@ -280,7 +353,9 @@ impl Aggregate {
                 self.compile_us_max = self.compile_us_max.max(took_us);
                 self.compile_count += 1;
             }
-            Event::GraphSwapped { version, adopt_ns, .. } => self.last_swap = Some((version, adopt_ns)),
+            Event::GraphSwapped {
+                version, adopt_ns, ..
+            } => self.last_swap = Some((version, adopt_ns)),
             _ => {}
         }
         if self.recent.len() == RECENT {
@@ -343,15 +418,51 @@ impl Report {
         let mut s = String::new();
         let _ = writeln!(s, "Vyomdhvani engine diagnostics (Deadserpent Studios)");
         let _ = writeln!(s, "uptime            {} ms", self.uptime_ms);
-        let _ = writeln!(s, "render blocks     {}  mean {:.1} us  p50 {:.1} us  p99 {:.1} us  max {:.1} us", self.blocks, self.block_mean_us, self.block_p50_us, self.block_p99_us, self.block_max_us);
-        let _ = writeln!(s, "underruns         {} ({} frames short)", self.underruns, self.underrun_frames);
+        let _ = writeln!(
+            s,
+            "render blocks     {}  mean {:.1} us  p50 {:.1} us  p99 {:.1} us  max {:.1} us",
+            self.blocks,
+            self.block_mean_us,
+            self.block_p50_us,
+            self.block_p99_us,
+            self.block_max_us
+        );
+        let _ = writeln!(
+            s,
+            "underruns         {} ({} frames short)",
+            self.underruns, self.underrun_frames
+        );
         let _ = writeln!(s, "deadline misses   {}", self.deadline_misses);
-        let _ = writeln!(s, "graphs compiled   {}  failed {}  superseded {}  mean {:.0} us  max {} us", self.graphs_compiled, self.compile_failures, self.compiles_superseded, self.compile_mean_us, self.compile_max_us);
-        let _ = writeln!(s, "graph swaps       {}  rejected {}  slowest adoption {:.1} us  retire backlog {}", self.swaps, self.swaps_rejected, self.swap_max_us, self.retire_backlog);
-        let _ = writeln!(s, "exports           started {}  finished {}  failed {}", self.exports_started, self.exports_finished, self.exports_failed);
+        let _ = writeln!(
+            s,
+            "graphs compiled   {}  failed {}  superseded {}  mean {:.0} us  max {} us",
+            self.graphs_compiled,
+            self.compile_failures,
+            self.compiles_superseded,
+            self.compile_mean_us,
+            self.compile_max_us
+        );
+        let _ = writeln!(
+            s,
+            "graph swaps       {}  rejected {}  slowest adoption {:.1} us  retire backlog {}",
+            self.swaps, self.swaps_rejected, self.swap_max_us, self.retire_backlog
+        );
+        let _ = writeln!(
+            s,
+            "exports           started {}  finished {}  failed {}",
+            self.exports_started, self.exports_finished, self.exports_failed
+        );
         let _ = writeln!(s, "device events     {}", self.device_events);
-        let _ = writeln!(s, "events            sent {}  received {}  dropped critical {}  dropped noncritical {}", self.events_sent, self.events_received, self.dropped_critical, self.dropped_noncritical);
-        let _ = writeln!(s, "recent events (oldest first, {} shown)", self.recent.len());
+        let _ = writeln!(
+            s,
+            "events            sent {}  received {}  dropped critical {}  dropped noncritical {}",
+            self.events_sent, self.events_received, self.dropped_critical, self.dropped_noncritical
+        );
+        let _ = writeln!(
+            s,
+            "recent events (oldest first, {} shown)",
+            self.recent.len()
+        );
         for e in &self.recent {
             let _ = writeln!(s, "  {:>10.3} ms  {:?}", e.at_ns as f64 / 1e6, e.event);
         }
@@ -369,18 +480,41 @@ pub struct Telemetry {
 impl Telemetry {
     /// Start the worker. `ring_capacity` is the size of each sender's ring (events).
     pub fn start(ring_capacity: usize) -> Self {
-        let shared = Arc::new(Shared { counters: Arc::new(Counters::new()), epoch: Instant::now(), new_rings: Mutex::new(Vec::new()), state: Mutex::new(Aggregate::default()), stop: AtomicBool::new(false) });
+        let shared = Arc::new(Shared {
+            counters: Arc::new(Counters::new()),
+            epoch: Instant::now(),
+            new_rings: Mutex::new(Vec::new()),
+            state: Mutex::new(Aggregate::default()),
+            stop: AtomicBool::new(false),
+        });
         let (cmd, rx) = mpsc::channel();
         let sh = shared.clone();
-        let worker = std::thread::Builder::new().name("diagnostics".into()).spawn(move || worker_loop(sh, rx)).expect("spawn diagnostics worker");
-        Self { shared, ring_capacity: ring_capacity.max(8), cmd, worker: Some(worker) }
+        let worker = std::thread::Builder::new()
+            .name("diagnostics".into())
+            .spawn(move || worker_loop(sh, rx))
+            .expect("spawn diagnostics worker");
+        Self {
+            shared,
+            ring_capacity: ring_capacity.max(8),
+            cmd,
+            worker: Some(worker),
+        }
     }
 
     /// A new sender with its own ring. Allocates; call it on a control thread, then move the sender to the thread that reports.
     pub fn sender(&self) -> EventSender {
         let (prod, cons) = RingBuffer::new(self.ring_capacity);
-        self.shared.new_rings.lock().expect("telemetry registry").push(cons);
-        EventSender { prod, capacity: self.ring_capacity, counters: self.shared.counters.clone(), epoch: self.shared.epoch }
+        self.shared
+            .new_rings
+            .lock()
+            .expect("telemetry registry")
+            .push(cons);
+        EventSender {
+            prod,
+            capacity: self.ring_capacity,
+            counters: self.shared.counters.clone(),
+            epoch: self.shared.epoch,
+        }
     }
 
     pub fn counters(&self) -> Arc<Counters> {
@@ -403,8 +537,11 @@ impl Telemetry {
     /// Ask the worker to write the report to `path` and wait for it to finish.
     pub fn write_report(&self, path: impl Into<PathBuf>) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
-        self.cmd.send(Cmd::Write(path.into(), tx)).map_err(|_| "the diagnostics worker has stopped".to_string())?;
-        rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "the diagnostics worker did not answer".to_string())?
+        self.cmd
+            .send(Cmd::Write(path.into(), tx))
+            .map_err(|_| "the diagnostics worker has stopped".to_string())?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "the diagnostics worker did not answer".to_string())?
     }
 }
 
@@ -448,14 +585,22 @@ fn build_report(shared: &Shared) -> Report {
         underrun_frames: l(&c.underrun_frames),
         deadline_misses: l(&c.deadline_misses),
         blocks,
-        block_mean_us: if blocks == 0 { 0.0 } else { l(&c.block_total_ns) as f64 / blocks as f64 / 1000.0 },
+        block_mean_us: if blocks == 0 {
+            0.0
+        } else {
+            l(&c.block_total_ns) as f64 / blocks as f64 / 1000.0
+        },
         block_p50_us: c.block_quantile_ns(0.5) as f64 / 1000.0,
         block_p99_us: c.block_quantile_ns(0.99) as f64 / 1000.0,
         block_max_us: l(&c.block_max_ns) as f64 / 1000.0,
         graphs_compiled: l(&c.graphs_compiled),
         compile_failures: l(&c.compile_failures),
         compiles_superseded: l(&c.compiles_superseded),
-        compile_mean_us: if st.compile_count == 0 { 0.0 } else { st.compile_us_total as f64 / st.compile_count as f64 },
+        compile_mean_us: if st.compile_count == 0 {
+            0.0
+        } else {
+            st.compile_us_total as f64 / st.compile_count as f64
+        },
         compile_max_us: st.compile_us_max,
         swaps: l(&c.swaps),
         swaps_rejected: l(&c.swaps_rejected),
@@ -491,7 +636,13 @@ fn worker_loop(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 let text = build_report(&shared).to_text();
                 let r = path
                     .parent()
-                    .map_or(Ok(()), |p| if p.as_os_str().is_empty() { Ok(()) } else { std::fs::create_dir_all(p) })
+                    .map_or(Ok(()), |p| {
+                        if p.as_os_str().is_empty() {
+                            Ok(())
+                        } else {
+                            std::fs::create_dir_all(p)
+                        }
+                    })
                     .and_then(|_| std::fs::write(&path, text))
                     .map_err(|e| format!("could not write the diagnostics report: {e}"));
                 let _ = reply.send(r);
@@ -527,7 +678,10 @@ mod tests {
         let r = t.report();
         assert_eq!((r.underruns, r.underrun_frames, r.swaps), (1, 128, 1));
         assert_eq!(r.events_received, 2);
-        assert!(r.recent.iter().any(|e| matches!(e.event, Event::GraphSwapped { version: 7, .. })));
+        assert!(r
+            .recent
+            .iter()
+            .any(|e| matches!(e.event, Event::GraphSwapped { version: 7, .. })));
     }
 
     #[test]
@@ -539,15 +693,29 @@ mod tests {
         let started = Instant::now();
         let mut sent_ok = 0u64;
         for i in 0..burst {
-            if s.send(Event::BlockStats { blocks: i, max_ns: 1 }) {
+            if s.send(Event::BlockStats {
+                blocks: i,
+                max_ns: 1,
+            }) {
                 sent_ok += 1;
             }
         }
         // the producer never blocked: 100k sends are a few milliseconds of work
-        assert!(started.elapsed() < Duration::from_secs(2), "sending took {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "sending took {:?}",
+            started.elapsed()
+        );
         let c = t.counters();
-        assert_eq!(sent_ok + c.dropped(), burst as u64, "every event is either sent or counted as dropped");
-        assert!(c.dropped() > 0, "a burst far larger than the ring must overflow it");
+        assert_eq!(
+            sent_ok + c.dropped(),
+            burst as u64,
+            "every event is either sent or counted as dropped"
+        );
+        assert!(
+            c.dropped() > 0,
+            "a burst far larger than the ring must overflow it"
+        );
         // critical events are still accepted while noncritical ones were being shed
         t.flush();
         let before = c.dropped_critical.load(Ordering::Relaxed);
@@ -570,7 +738,10 @@ mod tests {
         assert_eq!(r.deadline_misses, 1);
         assert!(r.block_max_us >= 3000.0);
         assert!(r.block_p99_us >= r.block_p50_us);
-        assert!(r.recent.iter().any(|e| matches!(e.event, Event::DeadlineMiss { .. })));
+        assert!(r
+            .recent
+            .iter()
+            .any(|e| matches!(e.event, Event::DeadlineMiss { .. })));
     }
 
     #[test]

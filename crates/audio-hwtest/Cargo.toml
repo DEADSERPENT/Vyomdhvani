@@ -3,7 +3,8 @@ name = "audio-hwtest"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
+publish.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 audio-types.workspace = true
@@ -12,3 +13,6 @@ audio-decode.workspace = true
 audio-resample.workspace = true
 audio-output-wasapi.workspace = true
 serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

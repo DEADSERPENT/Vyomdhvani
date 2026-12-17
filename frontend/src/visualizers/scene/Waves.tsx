@@ -4,6 +4,7 @@
 
 import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
+import { useDispose } from "./dispose";
 import * as THREE from "three";
 
 const VERTEX = /* glsl */ `
@@ -74,6 +75,7 @@ export function WaveStream({
     g.setAttribute("aSeed", new THREE.BufferAttribute(s, 1));
     return g;
   }, [seed]);
+  useDispose(geometry);
   const uniforms = useMemo(
     () => ({
       uFrom: { value: new THREE.Vector3() }, uTo: { value: new THREE.Vector3() }, uTime: { value: 0 },
@@ -112,6 +114,7 @@ export function Wavefronts({ getLevel, color }: { getLevel: () => number; color:
   const rings = useRef<(THREE.Mesh | null)[]>([]);
   const smooth = useRef(0);
   const geometry = useMemo(() => new THREE.RingGeometry(0.17, 0.185, 64), []);
+  useDispose(geometry);
 
   useFrame((state, dt) => {
     const target = getLevel();

@@ -1,9 +1,14 @@
 //! Serializable types exchanged with the frontend (camelCase JSON). Only control state, meter
 //! readings and summaries cross this boundary; audio samples never do.
 
-use audio_dsp::fx::{valid_order, DEFAULT_ORDER, STAGES, CompSettings, CrossfeedSettings, DelaySettings, FilterSettings, FxSettings, ModKind, ModSettings, ReverbSettings, SatSettings, WidthSettings};
+use audio_dsp::fx::{
+    valid_order, CompSettings, CrossfeedSettings, DelaySettings, FilterSettings, FxSettings,
+    ModKind, ModSettings, ReverbSettings, SatSettings, WidthSettings, DEFAULT_ORDER, STAGES,
+};
 use audio_dsp::{BandKind, EqBand};
-use audio_engine::{BinauralOrbitParams, GraphParams, HrtfAvailability, PlayState, SpatialMode, Status, TrackInfo};
+use audio_engine::{
+    BinauralOrbitParams, GraphParams, HrtfAvailability, PlayState, SpatialMode, Status, TrackInfo,
+};
 use audio_graph::{EqSettings, ObjectPos, ObjectsParams, MAX_OBJECTS};
 use audio_output_wasapi::{ProbeReport, Support};
 use audio_spatial::OrbitParams;
@@ -25,15 +30,45 @@ pub fn layout_name(l: ChannelLayout) -> String {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ModeDto {
     Bypass,
-    Orbit { period_secs: f32, mix: f32, depth: f32 },
-    Upmix { centre_level: f32, surround_level: f32, decorrelation: f32, lfe: bool, #[serde(default = "five_one")] layout: String },
-    BinauralOrbit { period_secs: f32, mix: f32, elevation_deg: f32 },
-    VirtualSurround { centre_level: f32, surround_level: f32, decorrelation: f32, #[serde(default = "five_one")] layout: String },
+    Orbit {
+        period_secs: f32,
+        mix: f32,
+        depth: f32,
+    },
+    Upmix {
+        centre_level: f32,
+        surround_level: f32,
+        decorrelation: f32,
+        lfe: bool,
+        #[serde(default = "five_one")]
+        layout: String,
+    },
+    BinauralOrbit {
+        period_secs: f32,
+        mix: f32,
+        elevation_deg: f32,
+    },
+    VirtualSurround {
+        centre_level: f32,
+        surround_level: f32,
+        decorrelation: f32,
+        #[serde(default = "five_one")]
+        layout: String,
+    },
     /// Every input channel is a source with its own position. `target` is "headphones", "5.1" or "7.1".
-    Objects { target: String, #[serde(default)] listener_yaw: f32, objects: Vec<ObjectDto> },
+    Objects {
+        target: String,
+        #[serde(default)]
+        listener_yaw: f32,
+        objects: Vec<ObjectDto>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -72,10 +107,16 @@ impl ModeDto {
 
     /// Checks that cannot be expressed in the type.
     pub fn validate(&self) -> Result<(), String> {
-        if let Self::Objects { target, objects, .. } = self {
+        if let Self::Objects {
+            target, objects, ..
+        } = self
+        {
             objects_target(target)?;
             if objects.is_empty() || objects.len() > MAX_OBJECTS {
-                return Err(format!("object mode needs 1 to {MAX_OBJECTS} sources, got {}", objects.len()));
+                return Err(format!(
+                    "object mode needs 1 to {MAX_OBJECTS} sources, got {}",
+                    objects.len()
+                ));
             }
         }
         Ok(())
@@ -84,29 +125,77 @@ impl ModeDto {
     pub fn to_mode(&self) -> SpatialMode {
         match self {
             Self::Bypass => SpatialMode::Bypass,
-            Self::Orbit { period_secs, mix, depth } => {
-                SpatialMode::Orbit(OrbitParams { period_secs: *period_secs, mix: *mix, depth: *depth, phase0: 0.0 })
-            }
-            Self::Upmix { centre_level, surround_level, decorrelation, lfe, .. } => SpatialMode::Upmix(UpmixParams {
+            Self::Orbit {
+                period_secs,
+                mix,
+                depth,
+            } => SpatialMode::Orbit(OrbitParams {
+                period_secs: *period_secs,
+                mix: *mix,
+                depth: *depth,
+                phase0: 0.0,
+            }),
+            Self::Upmix {
+                centre_level,
+                surround_level,
+                decorrelation,
+                lfe,
+                ..
+            } => SpatialMode::Upmix(UpmixParams {
                 centre_level: *centre_level,
                 surround_level: *surround_level,
                 decorrelation: *decorrelation,
-                lfe: if *lfe { LfeMode::Synthetic { crossover_hz: 120.0, level_db: 0.0 } } else { LfeMode::Off },
+                lfe: if *lfe {
+                    LfeMode::Synthetic {
+                        crossover_hz: 120.0,
+                        level_db: 0.0,
+                    }
+                } else {
+                    LfeMode::Off
+                },
             }),
-            Self::BinauralOrbit { period_secs, mix, elevation_deg } => SpatialMode::BinauralOrbit(BinauralOrbitParams {
+            Self::BinauralOrbit {
+                period_secs,
+                mix,
+                elevation_deg,
+            } => SpatialMode::BinauralOrbit(BinauralOrbitParams {
                 period_secs: *period_secs,
                 mix: *mix,
                 elevation_deg: *elevation_deg,
             }),
-            Self::VirtualSurround { centre_level, surround_level, decorrelation, layout } => {
-                let p = UpmixParams { centre_level: *centre_level, surround_level: *surround_level, decorrelation: *decorrelation, lfe: LfeMode::Off };
-                if layout == "7.1" { SpatialMode::VirtualSurround71(p) } else { SpatialMode::VirtualSurround(p) }
+            Self::VirtualSurround {
+                centre_level,
+                surround_level,
+                decorrelation,
+                layout,
+            } => {
+                let p = UpmixParams {
+                    centre_level: *centre_level,
+                    surround_level: *surround_level,
+                    decorrelation: *decorrelation,
+                    lfe: LfeMode::Off,
+                };
+                if layout == "7.1" {
+                    SpatialMode::VirtualSurround71(p)
+                } else {
+                    SpatialMode::VirtualSurround(p)
+                }
             }
-            Self::Objects { target, listener_yaw, objects } => {
+            Self::Objects {
+                target,
+                listener_yaw,
+                objects,
+            } => {
                 let mut p = ObjectsParams::default_for(1);
                 p.count = objects.len().min(MAX_OBJECTS);
                 for (slot, o) in p.objects.iter_mut().zip(objects) {
-                    *slot = ObjectPos { azimuth_deg: o.azimuth, elevation_deg: o.elevation, gain_db: o.gain_db, mute: o.mute, lfe: o.lfe };
+                    *slot = ObjectPos {
+                        azimuth_deg: o.azimuth,
+                        elevation_deg: o.elevation,
+                        gain_db: o.gain_db,
+                        mute: o.mute,
+                        lfe: o.lfe,
+                    };
                 }
                 p.listener_yaw_deg = *listener_yaw;
                 p.target = objects_target(target).unwrap_or(ChannelLayout::Stereo);
@@ -140,10 +229,18 @@ impl BandDto {
             "highShelf" => BandKind::HighShelf,
             o => return Err(format!("unknown band kind '{o}'")),
         };
-        if !(10.0..=24000.0).contains(&self.freq) || !(0.1..=18.0).contains(&self.q) || self.gain_db.abs() > 24.0 {
+        if !(10.0..=24000.0).contains(&self.freq)
+            || !(0.1..=18.0).contains(&self.q)
+            || self.gain_db.abs() > 24.0
+        {
             return Err("band parameter out of range".into());
         }
-        Ok(EqBand { kind, freq: self.freq, gain_db: if self.enabled { self.gain_db } else { 0.0 }, q: self.q })
+        Ok(EqBand {
+            kind,
+            freq: self.freq,
+            gain_db: if self.enabled { self.gain_db } else { 0.0 },
+            q: self.q,
+        })
     }
 }
 
@@ -174,12 +271,16 @@ impl ParamsDto {
         if !self.gain_db.is_finite() || !(-24.0..=24.0).contains(&self.gain_db) {
             return Err("output gain must be within -24..+24 dB".into());
         }
-        if !self.limiter_ceiling_db.is_finite() || !(-12.0..=0.0).contains(&self.limiter_ceiling_db) {
+        if !self.limiter_ceiling_db.is_finite() || !(-12.0..=0.0).contains(&self.limiter_ceiling_db)
+        {
             return Err("limiter ceiling must be within -12..0 dB".into());
         }
         self.fx.validate()?;
         if self.eq.len() > audio_dsp::MAX_EQ_BANDS {
-            return Err(format!("at most {} EQ bands are supported", audio_dsp::MAX_EQ_BANDS));
+            return Err(format!(
+                "at most {} EQ bands are supported",
+                audio_dsp::MAX_EQ_BANDS
+            ));
         }
         for (i, b) in self.eq.iter().enumerate() {
             if !b.freq.is_finite() || !b.gain_db.is_finite() || !b.q.is_finite() {
@@ -195,10 +296,19 @@ impl ParamsDto {
         let bands = bands?;
         // Solo replaces the whole EQ with a band-pass at the soloed band, so only what that band acts on is heard.
         let eq = match self.eq_solo.and_then(|i| self.eq.get(i)) {
-            Some(b) => EqSettings::from_bands(&[EqBand { kind: BandKind::BandPass, freq: b.freq, gain_db: 0.0, q: b.q }]),
+            Some(b) => EqSettings::from_bands(&[EqBand {
+                kind: BandKind::BandPass,
+                freq: b.freq,
+                gain_db: 0.0,
+                q: b.q,
+            }]),
             None => EqSettings::from_bands(&bands),
         };
-        let auto = if self.eq_auto_gain && self.eq_solo.is_none() { -audio_dsp::eq_loudness_change_db(&bands, 48000.0) } else { 0.0 };
+        let auto = if self.eq_auto_gain && self.eq_solo.is_none() {
+            -audio_dsp::eq_loudness_change_db(&bands, 48000.0)
+        } else {
+            0.0
+        };
         Ok(GraphParams {
             gain_db: (self.gain_db as f64 + auto).clamp(-24.0, 24.0) as f32,
             eq,
@@ -213,7 +323,11 @@ impl ParamsDto {
 // ---------------------------------------------------------------- effects rack
 
 fn within(name: &str, v: f32, lo: f32, hi: f32) -> Result<(), String> {
-    if v.is_finite() && (lo..=hi).contains(&v) { Ok(()) } else { Err(format!("{name} must be within {lo}..{hi}")) }
+    if v.is_finite() && (lo..=hi).contains(&v) {
+        Ok(())
+    } else {
+        Err(format!("{name} must be within {lo}..{hi}"))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -338,17 +452,43 @@ macro_rules! dto_default_from_off {
 }
 
 dto_default_from_off!(FilterDto, filters, hp_enabled, hp_hz, lp_enabled, lp_hz);
-dto_default_from_off!(CompDto, comp, enabled, threshold_db, ratio, attack_ms, release_ms, knee_db, makeup_db);
+dto_default_from_off!(
+    CompDto,
+    comp,
+    enabled,
+    threshold_db,
+    ratio,
+    attack_ms,
+    release_ms,
+    knee_db,
+    makeup_db
+);
 dto_default_from_off!(SatDto, sat, enabled, drive_db, mix);
 dto_default_from_off!(WidthDto, width, enabled, width, mid_db, side_db);
 dto_default_from_off!(CrossfeedDto, crossfeed, enabled, level_db, cutoff_hz);
 dto_default_from_off!(DelayDto, delay, enabled, time_ms, feedback, mix, ping_pong);
-dto_default_from_off!(ReverbDto, reverb, enabled, decay_secs, damping, predelay_ms, early, mix);
+dto_default_from_off!(
+    ReverbDto,
+    reverb,
+    enabled,
+    decay_secs,
+    damping,
+    predelay_ms,
+    early,
+    mix
+);
 
 impl Default for ModDto {
     fn default() -> Self {
         let o = FxSettings::OFF.modulation;
-        Self { enabled: o.enabled, kind: "chorus".into(), rate_hz: o.rate_hz, depth: o.depth, feedback: o.feedback, mix: o.mix }
+        Self {
+            enabled: o.enabled,
+            kind: "chorus".into(),
+            rate_hz: o.rate_hz,
+            depth: o.depth,
+            feedback: o.feedback,
+            mix: o.mix,
+        }
     }
 }
 
@@ -373,7 +513,10 @@ impl FxDto {
         within("side gain", self.width.side_db, -24.0, 12.0)?;
         within("crossfeed level", self.crossfeed.level_db, -20.0, 0.0)?;
         within("crossfeed cutoff", self.crossfeed.cutoff_hz, 200.0, 2000.0)?;
-        if !matches!(self.modulation.kind.as_str(), "chorus" | "flanger" | "phaser") {
+        if !matches!(
+            self.modulation.kind.as_str(),
+            "chorus" | "flanger" | "phaser"
+        ) {
             return Err("modulation kind must be chorus, flanger or phaser".into());
         }
         within("modulation rate", self.modulation.rate_hz, 0.05, 10.0)?;
@@ -394,8 +537,17 @@ impl FxDto {
     pub fn to_settings(&self) -> FxSettings {
         let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { lo };
         FxSettings {
-            order: if valid_order(&self.order) { self.order } else { DEFAULT_ORDER },
-            filters: FilterSettings { hp_enabled: self.filters.hp_enabled, hp_hz: c(self.filters.hp_hz, 20.0, 2000.0), lp_enabled: self.filters.lp_enabled, lp_hz: c(self.filters.lp_hz, 1000.0, 20000.0) },
+            order: if valid_order(&self.order) {
+                self.order
+            } else {
+                DEFAULT_ORDER
+            },
+            filters: FilterSettings {
+                hp_enabled: self.filters.hp_enabled,
+                hp_hz: c(self.filters.hp_hz, 20.0, 2000.0),
+                lp_enabled: self.filters.lp_enabled,
+                lp_hz: c(self.filters.lp_hz, 1000.0, 20000.0),
+            },
             comp: CompSettings {
                 enabled: self.comp.enabled,
                 threshold_db: c(self.comp.threshold_db, -60.0, 0.0),
@@ -405,9 +557,22 @@ impl FxDto {
                 knee_db: c(self.comp.knee_db, 0.0, 24.0),
                 makeup_db: c(self.comp.makeup_db, 0.0, 24.0),
             },
-            sat: SatSettings { enabled: self.sat.enabled, drive_db: c(self.sat.drive_db, 0.0, 36.0), mix: c(self.sat.mix, 0.0, 1.0) },
-            width: WidthSettings { enabled: self.width.enabled, width: c(self.width.width, 0.0, 2.0), mid_db: c(self.width.mid_db, -24.0, 12.0), side_db: c(self.width.side_db, -24.0, 12.0) },
-            crossfeed: CrossfeedSettings { enabled: self.crossfeed.enabled, level_db: c(self.crossfeed.level_db, -20.0, 0.0), cutoff_hz: c(self.crossfeed.cutoff_hz, 200.0, 2000.0) },
+            sat: SatSettings {
+                enabled: self.sat.enabled,
+                drive_db: c(self.sat.drive_db, 0.0, 36.0),
+                mix: c(self.sat.mix, 0.0, 1.0),
+            },
+            width: WidthSettings {
+                enabled: self.width.enabled,
+                width: c(self.width.width, 0.0, 2.0),
+                mid_db: c(self.width.mid_db, -24.0, 12.0),
+                side_db: c(self.width.side_db, -24.0, 12.0),
+            },
+            crossfeed: CrossfeedSettings {
+                enabled: self.crossfeed.enabled,
+                level_db: c(self.crossfeed.level_db, -20.0, 0.0),
+                cutoff_hz: c(self.crossfeed.cutoff_hz, 200.0, 2000.0),
+            },
             modulation: ModSettings {
                 enabled: self.modulation.enabled,
                 kind: match self.modulation.kind.as_str() {
@@ -420,7 +585,13 @@ impl FxDto {
                 feedback: c(self.modulation.feedback, -0.9, 0.9),
                 mix: c(self.modulation.mix, 0.0, 1.0),
             },
-            delay: DelaySettings { enabled: self.delay.enabled, time_ms: c(self.delay.time_ms, 1.0, 2000.0), feedback: c(self.delay.feedback, 0.0, 0.95), mix: c(self.delay.mix, 0.0, 1.0), ping_pong: self.delay.ping_pong },
+            delay: DelaySettings {
+                enabled: self.delay.enabled,
+                time_ms: c(self.delay.time_ms, 1.0, 2000.0),
+                feedback: c(self.delay.feedback, 0.0, 0.95),
+                mix: c(self.delay.mix, 0.0, 1.0),
+                ping_pong: self.delay.ping_pong,
+            },
             reverb: ReverbSettings {
                 enabled: self.reverb.enabled,
                 decay_secs: c(self.reverb.decay_secs, 0.1, 20.0),
@@ -452,7 +623,11 @@ impl From<&TrackInfo> for TrackDto {
     fn from(t: &TrackInfo) -> Self {
         Self {
             path: t.path.display().to_string(),
-            name: t.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            name: t
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             codec: t.source.codec.clone(),
             sample_rate: t.source.sample_rate,
             channels: t.source.channels,
@@ -489,7 +664,13 @@ pub struct StatusDto {
 
 impl From<Status> for StatusDto {
     fn from(s: Status) -> Self {
-        let db = |p: f32| if p <= 0.0 { -120.0 } else { (20.0 * p.log10()).max(-120.0) };
+        let db = |p: f32| {
+            if p <= 0.0 {
+                -120.0
+            } else {
+                (20.0 * p.log10()).max(-120.0)
+            }
+        };
         Self {
             state: match s.state {
                 PlayState::Stopped => "stopped",
@@ -743,7 +924,12 @@ pub struct HrtfStatusDto {
 
 impl From<HrtfAvailability> for HrtfStatusDto {
     fn from(a: HrtfAvailability) -> Self {
-        Self { available: a.available, version: a.version.to_string(), path: a.path, error: a.error }
+        Self {
+            available: a.available,
+            version: a.version.to_string(),
+            path: a.path,
+            error: a.error,
+        }
     }
 }
 
@@ -802,7 +988,11 @@ impl SofaDto {
             elevation_max_deg: i.elevation_max_deg,
             max_gap_deg: i.max_gap_deg,
             warnings: i.warnings.clone(),
-            positions: i.positions.iter().map(|p| [p.azimuth_deg as f32, p.elevation_deg as f32]).collect(),
+            positions: i
+                .positions
+                .iter()
+                .map(|p| [p.azimuth_deg as f32, p.elevation_deg as f32])
+                .collect(),
         }
     }
 }
@@ -841,7 +1031,9 @@ mod fx_tests {
     /// The UI's defaults file and the engine's defaults must be the same data.
     #[test]
     fn ui_effect_defaults_equal_the_engine_defaults() {
-        let ui: FxDto = serde_json::from_str(include_str!("../../../frontend/src/lib/fxDefaults.json")).unwrap();
+        let ui: FxDto =
+            serde_json::from_str(include_str!("../../../frontend/src/lib/fxDefaults.json"))
+                .unwrap();
         assert_eq!(ui, FxDto::default());
     }
 
@@ -864,14 +1056,24 @@ mod fx_tests {
 
     #[test]
     fn effect_order_is_validated_and_never_reaches_the_engine_invalid() {
-        let mut d = FxDto::default();
-        d.order = [2, 1, 0, 3, 4, 5, 6, 7];
+        let mut d = FxDto {
+            order: [2, 1, 0, 3, 4, 5, 6, 7],
+            ..Default::default()
+        };
         d.validate().unwrap();
         assert_eq!(d.to_settings().order, [2, 1, 0, 3, 4, 5, 6, 7]);
-        for bad in [[0u8, 0, 1, 2, 3, 4, 5, 6], [9, 1, 2, 3, 4, 5, 6, 7], [255; 8]] {
+        for bad in [
+            [0u8, 0, 1, 2, 3, 4, 5, 6],
+            [9, 1, 2, 3, 4, 5, 6, 7],
+            [255; 8],
+        ] {
             d.order = bad;
             assert!(d.validate().is_err(), "{bad:?}");
-            assert_eq!(d.to_settings().order, audio_dsp::fx::DEFAULT_ORDER, "live path falls back to the default order");
+            assert_eq!(
+                d.to_settings().order,
+                audio_dsp::fx::DEFAULT_ORDER,
+                "live path falls back to the default order"
+            );
         }
     }
 

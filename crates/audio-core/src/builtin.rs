@@ -31,15 +31,30 @@ fn any_port(name: &str) -> Vec<PortSpec> {
 impl GraphBuilder {
     /// A graph input carrying `format` (a concrete layout or channel count).
     pub fn add_input(&mut self, format: PortFormat) -> Result<NodeId, GraphError> {
-        self.add_node(KIND_INPUT, vec![], vec![PortSpec::new("out", format)], LatencySamples(0))
+        self.add_node(
+            KIND_INPUT,
+            vec![],
+            vec![PortSpec::new("out", format)],
+            LatencySamples(0),
+        )
     }
 
     pub fn add_output(&mut self, format: PortFormat) -> Result<NodeId, GraphError> {
-        self.add_node(KIND_OUTPUT, vec![PortSpec::new("in", format)], vec![], LatencySamples(0))
+        self.add_node(
+            KIND_OUTPUT,
+            vec![PortSpec::new("in", format)],
+            vec![],
+            LatencySamples(0),
+        )
     }
 
     fn add_any(&mut self, kind: &str, latency: u32, args: Vec<f32>) -> Result<NodeId, GraphError> {
-        let id = self.add_node(kind, any_port("in"), any_port("out"), LatencySamples(latency))?;
+        let id = self.add_node(
+            kind,
+            any_port("in"),
+            any_port("out"),
+            LatencySamples(latency),
+        )?;
         self.node_mut(id)?.args = args;
         Ok(id)
     }
@@ -65,17 +80,30 @@ impl GraphBuilder {
 
     pub fn add_delay(&mut self, frames: u32) -> Result<NodeId, GraphError> {
         if frames == 0 {
-            return Err(GraphError::BadConfig("a delay node needs at least one frame".into()));
+            return Err(GraphError::BadConfig(
+                "a delay node needs at least one frame".into(),
+            ));
         }
         self.add_any("delay", frames, vec![frames as f32])
     }
 
     /// An explicit channel-layout conversion. Fails if no conversion is defined between the two layouts.
-    pub fn add_convert(&mut self, from: ChannelLayout, to: ChannelLayout) -> Result<NodeId, GraphError> {
+    pub fn add_convert(
+        &mut self,
+        from: ChannelLayout,
+        to: ChannelLayout,
+    ) -> Result<NodeId, GraphError> {
         if convert_matrix(from, to).is_none() {
-            return Err(GraphError::BadConfig(format!("no conversion is defined from {from} to {to}")));
+            return Err(GraphError::BadConfig(format!(
+                "no conversion is defined from {from} to {to}"
+            )));
         }
-        self.add_node("convert", vec![PortSpec::new("in", PortFormat::Layout(from))], vec![PortSpec::new("out", PortFormat::Layout(to))], LatencySamples(0))
+        self.add_node(
+            "convert",
+            vec![PortSpec::new("in", PortFormat::Layout(from))],
+            vec![PortSpec::new("out", PortFormat::Layout(to))],
+            LatencySamples(0),
+        )
     }
 
     /// The engine's parametric EQ; `bands` are its initial bands.
@@ -103,7 +131,14 @@ impl GraphBuilder {
 
     /// The true-peak limiter, with its lookahead reported as latency.
     pub fn add_limiter(&mut self, sample_rate: u32, ceiling_db: f32) -> Result<NodeId, GraphError> {
-        let latency = Limiter::new(sample_rate, 1, -1.0, LIMITER_LOOKAHEAD_MS, LIMITER_RELEASE_MS).latency_frames() as u32;
+        let latency = Limiter::new(
+            sample_rate,
+            1,
+            -1.0,
+            LIMITER_LOOKAHEAD_MS,
+            LIMITER_RELEASE_MS,
+        )
+        .latency_frames() as u32;
         self.add_any("limiter", latency, vec![ceiling_db])
     }
 }
@@ -178,7 +213,13 @@ impl Processor for ConvertProc {
 
 // ------------------------------------------------------------------------------------------ simple nodes
 
-const GAIN_SPECS: [ParamSpec; 1] = [ParamSpec { id: 0, name: "gain (dB)", min: -120.0, max: 24.0, default: 0.0 }];
+const GAIN_SPECS: [ParamSpec; 1] = [ParamSpec {
+    id: 0,
+    name: "gain (dB)",
+    min: -120.0,
+    max: 24.0,
+    default: 0.0,
+}];
 
 struct GainProc {
     g: f32,
@@ -189,7 +230,11 @@ impl Processor for GainProc {
         &GAIN_SPECS
     }
     fn set_param(&mut self, _id: u16, v: f32) {
-        self.g = if v <= -120.0 { 0.0 } else { db_to_lin(v as f64) as f32 };
+        self.g = if v <= -120.0 {
+            0.0
+        } else {
+            db_to_lin(v as f64) as f32
+        };
     }
     fn process(&mut self, ins: &[&[f32]], outs: &mut [&mut [f32]], frames: usize) {
         let n = frames * (ins[0].len() / frames.max(1));
@@ -229,7 +274,13 @@ impl Processor for SmoothedGainProc {
     }
 }
 
-const TRIM_SPECS: [ParamSpec; 1] = [ParamSpec { id: 0, name: "trim (dB)", min: -60.0, max: 24.0, default: 0.0 }];
+const TRIM_SPECS: [ParamSpec; 1] = [ParamSpec {
+    id: 0,
+    name: "trim (dB)",
+    min: -60.0,
+    max: 24.0,
+    default: 0.0,
+}];
 
 struct SumProc {
     base: f32,
@@ -278,16 +329,46 @@ impl Processor for DelayProc {
 // ------------------------------------------------------------------------------------------ adapters over the engine's DSP
 
 const fn eq_specs() -> [ParamSpec; MAX_EQ_BANDS * 3 + 1] {
-    let blank = ParamSpec { id: 0, name: "", min: 0.0, max: 0.0, default: 0.0 };
+    let blank = ParamSpec {
+        id: 0,
+        name: "",
+        min: 0.0,
+        max: 0.0,
+        default: 0.0,
+    };
     let mut a = [blank; MAX_EQ_BANDS * 3 + 1];
     let mut i = 0;
     while i < MAX_EQ_BANDS {
-        a[i * 3] = ParamSpec { id: (i * 4) as u16, name: "band frequency (Hz)", min: 10.0, max: 24000.0, default: 1000.0 };
-        a[i * 3 + 1] = ParamSpec { id: (i * 4 + 1) as u16, name: "band gain (dB)", min: -24.0, max: 24.0, default: 0.0 };
-        a[i * 3 + 2] = ParamSpec { id: (i * 4 + 2) as u16, name: "band Q", min: 0.1, max: 18.0, default: 1.0 };
+        a[i * 3] = ParamSpec {
+            id: (i * 4) as u16,
+            name: "band frequency (Hz)",
+            min: 10.0,
+            max: 24000.0,
+            default: 1000.0,
+        };
+        a[i * 3 + 1] = ParamSpec {
+            id: (i * 4 + 1) as u16,
+            name: "band gain (dB)",
+            min: -24.0,
+            max: 24.0,
+            default: 0.0,
+        };
+        a[i * 3 + 2] = ParamSpec {
+            id: (i * 4 + 2) as u16,
+            name: "band Q",
+            min: 0.1,
+            max: 18.0,
+            default: 1.0,
+        };
         i += 1;
     }
-    a[MAX_EQ_BANDS * 3] = ParamSpec { id: EQ_COUNT_PARAM, name: "active band count", min: 0.0, max: MAX_EQ_BANDS as f32, default: 0.0 };
+    a[MAX_EQ_BANDS * 3] = ParamSpec {
+        id: EQ_COUNT_PARAM,
+        name: "active band count",
+        min: 0.0,
+        max: MAX_EQ_BANDS as f32,
+        default: 0.0,
+    };
     a
 }
 
@@ -304,7 +385,17 @@ pub struct EqProc {
 
 impl EqProc {
     pub fn new(sample_rate: u32, channels: usize, initial: &[EqBand]) -> Self {
-        let mut s = Self { eq: ParametricEq::new(sample_rate, channels), bands: [EqBand { kind: BandKind::Peaking, freq: 1000.0, gain_db: 0.0, q: 1.0 }; MAX_EQ_BANDS], count: initial.len().min(MAX_EQ_BANDS), ch: channels };
+        let mut s = Self {
+            eq: ParametricEq::new(sample_rate, channels),
+            bands: [EqBand {
+                kind: BandKind::Peaking,
+                freq: 1000.0,
+                gain_db: 0.0,
+                q: 1.0,
+            }; MAX_EQ_BANDS],
+            count: initial.len().min(MAX_EQ_BANDS),
+            ch: channels,
+        };
         s.bands[..s.count].copy_from_slice(&initial[..s.count]);
         s.eq.set_bands(&s.bands[..s.count]);
         s
@@ -345,7 +436,12 @@ pub struct FxProc {
 }
 
 impl FxProc {
-    pub fn new(sample_rate: u32, channels: usize, max_frames: usize, settings: &FxSettings) -> Self {
+    pub fn new(
+        sample_rate: u32,
+        channels: usize,
+        max_frames: usize,
+        settings: &FxSettings,
+    ) -> Self {
         let mut fx = FxChain::new(sample_rate, channels, max_frames);
         fx.set(settings);
         Self { fx, ch: channels }
@@ -364,8 +460,20 @@ impl Processor for FxProc {
 }
 
 const LIMITER_SPECS: [ParamSpec; 2] = [
-    ParamSpec { id: 0, name: "ceiling (dBTP)", min: -24.0, max: 0.0, default: -1.0 },
-    ParamSpec { id: 1, name: "enabled", min: 0.0, max: 1.0, default: 1.0 },
+    ParamSpec {
+        id: 0,
+        name: "ceiling (dBTP)",
+        min: -24.0,
+        max: 0.0,
+        default: -1.0,
+    },
+    ParamSpec {
+        id: 1,
+        name: "enabled",
+        min: 0.0,
+        max: 1.0,
+        default: 1.0,
+    },
 ];
 
 pub struct LimiterProc {
@@ -376,9 +484,19 @@ pub struct LimiterProc {
 
 impl LimiterProc {
     pub fn new(sample_rate: u32, channels: usize, ceiling_db: f64) -> Self {
-        let l = Limiter::new(sample_rate, channels, ceiling_db, LIMITER_LOOKAHEAD_MS, LIMITER_RELEASE_MS);
+        let l = Limiter::new(
+            sample_rate,
+            channels,
+            ceiling_db,
+            LIMITER_LOOKAHEAD_MS,
+            LIMITER_RELEASE_MS,
+        );
         let latency = l.latency_frames() as u32;
-        Self { l, ch: channels, latency }
+        Self {
+            l,
+            ch: channels,
+            latency,
+        }
     }
 }
 
@@ -422,19 +540,34 @@ impl BuiltinFactory {
         Self::default()
     }
 
-    pub fn with_kind(mut self, kind: &str, make: impl Fn(&NodeCtx<'_>) -> Result<Box<dyn Processor>, String> + Send + Sync + 'static) -> Self {
+    pub fn with_kind(
+        mut self,
+        kind: &str,
+        make: impl Fn(&NodeCtx<'_>) -> Result<Box<dyn Processor>, String> + Send + Sync + 'static,
+    ) -> Self {
         self.kinds.insert(kind.to_string(), Arc::new(make));
         self
     }
 
-    pub fn with_node(mut self, id: NodeId, make: impl Fn(&NodeCtx<'_>) -> Result<Box<dyn Processor>, String> + Send + Sync + 'static) -> Self {
+    pub fn with_node(
+        mut self,
+        id: NodeId,
+        make: impl Fn(&NodeCtx<'_>) -> Result<Box<dyn Processor>, String> + Send + Sync + 'static,
+    ) -> Self {
         self.nodes.insert(id, Arc::new(make));
         self
     }
 
     /// The effects rack of node `id` starts with `settings`.
     pub fn with_fx(self, id: NodeId, settings: FxSettings) -> Self {
-        self.with_node(id, move |c| Ok(Box::new(FxProc::new(c.config.sample_rate, c.in_channels[0], c.config.max_block_frames, &settings))))
+        self.with_node(id, move |c| {
+            Ok(Box::new(FxProc::new(
+                c.config.sample_rate,
+                c.in_channels[0],
+                c.config.max_block_frames,
+                &settings,
+            )))
+        })
     }
 }
 
@@ -454,24 +587,43 @@ impl ProcessorFactory for BuiltinFactory {
         Ok(match c.desc.kind.as_str() {
             "gain" => {
                 let db = arg(c, 0, 0.0);
-                Box::new(GainProc { g: if db <= -120.0 { 0.0 } else { db_to_lin(db as f64) as f32 } })
+                Box::new(GainProc {
+                    g: if db <= -120.0 {
+                        0.0
+                    } else {
+                        db_to_lin(db as f64) as f32
+                    },
+                })
             }
             "smoothed_gain" => {
                 let mut g = Smoothed::new(1.0, sr, 0.02);
                 g.target = db_to_lin(arg(c, 0, 0.0) as f64);
-                Box::new(SmoothedGainProc { g, ch: c.in_channels[0] })
+                Box::new(SmoothedGainProc {
+                    g,
+                    ch: c.in_channels[0],
+                })
             }
             "sum" | "bus" => {
                 let headroom = db_to_lin(arg(c, 0, 0.0) as f64) as f32;
-                let norm = if arg(c, 1, 0.0) >= 0.5 { 1.0 / c.fan_in.first().copied().unwrap_or(1).max(1) as f32 } else { 1.0 };
-                Box::new(SumProc { base: headroom * norm, trim: 1.0 })
+                let norm = if arg(c, 1, 0.0) >= 0.5 {
+                    1.0 / c.fan_in.first().copied().unwrap_or(1).max(1) as f32
+                } else {
+                    1.0
+                };
+                Box::new(SumProc {
+                    base: headroom * norm,
+                    trim: 1.0,
+                })
             }
             "convert" => {
                 let (inc, outc) = (c.in_channels[0], c.out_channels[0]);
-                let (PortFormat::Layout(from), PortFormat::Layout(to)) = (c.desc.inputs[0].format, c.desc.outputs[0].format) else {
+                let (PortFormat::Layout(from), PortFormat::Layout(to)) =
+                    (c.desc.inputs[0].format, c.desc.outputs[0].format)
+                else {
                     return Err("a convert node needs standard layouts on both ports".into());
                 };
-                let m = convert_matrix(from, to).ok_or_else(|| format!("no conversion is defined from {from} to {to}"))?;
+                let m = convert_matrix(from, to)
+                    .ok_or_else(|| format!("no conversion is defined from {from} to {to}"))?;
                 Box::new(ConvertProc { inc, outc, m })
             }
             "delay" => {
@@ -479,13 +631,18 @@ impl ProcessorFactory for BuiltinFactory {
                 if frames == 0 {
                     return Err("a delay needs at least one frame".into());
                 }
-                Box::new(DelayProc { d: DelayLine::new(frames as usize, c.in_channels[0]), frames })
+                Box::new(DelayProc {
+                    d: DelayLine::new(frames as usize, c.in_channels[0]),
+                    frames,
+                })
             }
             "eq" => {
                 let bands: Vec<EqBand> = c
                     .desc
                     .args
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|a| EqBand {
                         kind: match a[0] as i32 {
                             1 => BandKind::LowShelf,
@@ -500,9 +657,22 @@ impl ProcessorFactory for BuiltinFactory {
                     .collect();
                 Box::new(EqProc::new(sr, c.in_channels[0], &bands))
             }
-            "fx" => Box::new(FxProc::new(sr, c.in_channels[0], c.config.max_block_frames, &FxSettings::OFF)),
-            "limiter" => Box::new(LimiterProc::new(sr, c.in_channels[0], arg(c, 0, -1.0) as f64)),
-            other => return Err(format!("no processor is registered for node kind '{other}'")),
+            "fx" => Box::new(FxProc::new(
+                sr,
+                c.in_channels[0],
+                c.config.max_block_frames,
+                &FxSettings::OFF,
+            )),
+            "limiter" => Box::new(LimiterProc::new(
+                sr,
+                c.in_channels[0],
+                arg(c, 0, -1.0) as f64,
+            )),
+            other => {
+                return Err(format!(
+                    "no processor is registered for node kind '{other}'"
+                ))
+            }
         })
     }
 }

@@ -12,6 +12,7 @@ export function matchingVenue(venues: Venue[], params: Params): Venue | null {
       (v) =>
         v.eq.length === params.eq.length &&
         v.eq.every((g, i) => near(g, params.eq[i].gainDb, 0.05)) &&
+        near(v.gainDb, params.gainDb, 0.05) &&
         JSON.stringify(v.fx) === JSON.stringify(params.fx),
     ) ?? null
   );

@@ -19,7 +19,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-pub use audio_graph::{current_hrtf, hrtf_availability, select_default_hrtf, select_sofa, HrtfChoice, BinauralOrbitParams, EqSettings, GraphParams, HrtfAvailability, Mode as SpatialMode};
+pub use audio_graph::{
+    current_hrtf, hrtf_availability, select_default_hrtf, select_sofa, BinauralOrbitParams,
+    EqSettings, GraphParams, HrtfAvailability, HrtfChoice, Mode as SpatialMode,
+};
 
 const MAX_BLOCK: usize = 2048;
 const RING_MS: u32 = 500;
@@ -69,6 +72,7 @@ pub struct Status {
     pub position_secs: f64,
     pub duration_secs: Option<f64>,
     pub buffered_ms: f64,
+    /// Buffer shortfalls: the decoder not keeping the ring full plus, on Windows, endpoint periods the render callback missed.
     pub underruns: u32,
     pub finished: bool,
     pub device_lost: bool,
@@ -129,7 +133,11 @@ impl Drop for Pipeline {
 pub struct Engine {
     sink: SinkKind,
     pipeline: Option<Pipeline>,
+    /// The output layout the user asked for (a surround endpoint, say). Modes that render to headphones or to their own layout do
+    /// not change it, so going back to Bypass returns to what was chosen.
     output: ChannelLayout,
+    /// The layout the loaded pipeline actually renders (what `render_manual` and the endpoint carry).
+    rendered: ChannelLayout,
     mode: Mode,
     params: GraphParams,
     volume: f32,
@@ -141,13 +149,25 @@ pub struct Engine {
     events: EventSender,
 }
 
-fn needed_output(mode: Mode, src_channels: usize, current: ChannelLayout, surround: ChannelLayout) -> ChannelLayout {
+fn needed_output(
+    mode: Mode,
+    src_channels: usize,
+    current: ChannelLayout,
+    surround: ChannelLayout,
+) -> ChannelLayout {
     match mode {
-        Mode::Orbit(_) | Mode::BinauralOrbit(_) | Mode::VirtualSurround(_) | Mode::VirtualSurround71(_) => ChannelLayout::Stereo,
+        Mode::Orbit(_)
+        | Mode::BinauralOrbit(_)
+        | Mode::VirtualSurround(_)
+        | Mode::VirtualSurround71(_) => ChannelLayout::Stereo,
         Mode::Upmix(_) => surround,
         Mode::Objects(p) => p.target,
         Mode::Bypass => {
-            if src_channels <= 2 { ChannelLayout::Stereo } else { current }
+            if src_channels <= 2 {
+                ChannelLayout::Stereo
+            } else {
+                current
+            }
         }
     }
 }
@@ -156,7 +176,19 @@ impl Engine {
     pub fn new(sink: SinkKind) -> Self {
         let telemetry = Arc::new(Telemetry::start(512));
         let events = telemetry.sender();
-        Self { sink, pipeline: None, output: ChannelLayout::Stereo, mode: Mode::Bypass, params: GraphParams::default(), volume: 0.5, low_latency: false, surround: ChannelLayout::Surround51, telemetry, events }
+        Self {
+            sink,
+            pipeline: None,
+            output: ChannelLayout::Stereo,
+            rendered: ChannelLayout::Stereo,
+            mode: Mode::Bypass,
+            params: GraphParams::default(),
+            volume: 0.5,
+            low_latency: false,
+            surround: ChannelLayout::Surround51,
+            telemetry,
+            events,
+        }
     }
 
     /// The diagnostics worker: counters, block timing, underruns, device events. Reading it never touches the render thread.
@@ -185,22 +217,49 @@ impl Engine {
         let source = dec.info().clone();
         let in_ch = source.channels;
 
-        let target = needed_output(self.mode, in_ch, if in_ch > 2 { source.layout.unwrap_or(self.output) } else { self.output }, self.surround);
-        let target = if matches!(self.mode, Mode::Bypass) && in_ch > 2 { self.output_for_multichannel(target, &source) } else { target };
+        let target = needed_output(
+            self.mode,
+            in_ch,
+            if in_ch > 2 {
+                source.layout.unwrap_or(self.output)
+            } else {
+                self.output
+            },
+            self.surround,
+        );
+        let target = if matches!(self.mode, Mode::Bypass) && in_ch > 2 {
+            self.output_for_multichannel(target, &source)
+        } else {
+            target
+        };
 
         // Output rate: the endpoint's mix rate for a device, or the requested rate for Manual.
         let out_rate = match &self.sink {
             SinkKind::Manual { sample_rate } => *sample_rate,
             #[cfg(windows)]
-            SinkKind::Device(sel) => audio_output_wasapi::probe_device(sel.as_deref()).map_err(|e| e.to_string())?.mix.sample_rate,
+            SinkKind::Device(sel) => {
+                audio_output_wasapi::probe_device(sel.as_deref())
+                    .map_err(|e| e.to_string())?
+                    .mix
+                    .sample_rate
+            }
             #[cfg(not(windows))]
             SinkKind::Device(_) => return Err("device output is Windows-only".into()),
         };
 
         // Plugin delay compensation: with the HRTF available every mode is padded to the HRTF
         // block latency, so live mode switches never comb-filter during the crossfade.
-        let pad = if audio_graph::hrtf_availability().available { HRTF_BLOCK_LATENCY } else { 0 };
-        let cfg = GraphConfig { mode: self.mode, params: self.params, bass_crossover_hz: 80.0, pad_latency: pad };
+        let pad = if audio_graph::hrtf_availability().available {
+            HRTF_BLOCK_LATENCY
+        } else {
+            0
+        };
+        let cfg = GraphConfig {
+            mode: self.mode,
+            params: self.params,
+            bass_crossover_hz: 80.0,
+            pad_latency: pad,
+        };
         let graph = Graph::new(out_rate, in_ch, target, cfg, MAX_BLOCK)?;
         let latency_frames = graph.latency_frames();
         let meters = graph.meters();
@@ -213,11 +272,24 @@ impl Engine {
         let (garbage_tx, garbage_rx) = RingBuffer::<Chain>::new(8);
 
         let shared = Shared::new();
-        shared.volume_bits.store(self.volume.to_bits(), Ordering::Relaxed);
+        shared
+            .volume_bits
+            .store(self.volume.to_bits(), Ordering::Relaxed);
         shared.request_seek(start_secs);
         // The initial request is "epoch 1": the render core starts at epoch 0 and adopts it once
         // the decoder acknowledges, exactly like a seek.
-        let core = RenderCore::new(shared.clone(), cons, cmd_rx, garbage_tx, graph, in_ch, out_rate, MAX_BLOCK, PREFILL_MS, Some(self.telemetry.sender()));
+        let core = RenderCore::new(
+            shared.clone(),
+            cons,
+            cmd_rx,
+            garbage_tx,
+            graph,
+            in_ch,
+            out_rate,
+            MAX_BLOCK,
+            PREFILL_MS,
+            Some(self.telemetry.sender()),
+        );
 
         let worker_shared = shared.clone();
         let worker = std::thread::Builder::new()
@@ -255,8 +327,19 @@ impl Engine {
             #[cfg(windows)]
             SinkKind::Device(sel) => {
                 let mut core = core;
-                let opts = audio_output_wasapi::StreamOptions { device: sel.clone(), layout: target, sample_rate: out_rate, allow_engine_convert: false, low_latency: self.low_latency, exclusive: false };
-                let stream = audio_output_wasapi::open_stream(opts, Box::new(move |out: &mut [f32]| core.render(out))).map_err(|e| e.to_string())?;
+                let opts = audio_output_wasapi::StreamOptions {
+                    device: sel.clone(),
+                    layout: target,
+                    sample_rate: out_rate,
+                    allow_engine_convert: false,
+                    low_latency: self.low_latency,
+                    exclusive: false,
+                };
+                let stream = audio_output_wasapi::open_stream(
+                    opts,
+                    Box::new(move |out: &mut [f32]| core.render(out)),
+                )
+                .map_err(|e| e.to_string())?;
                 pipeline.stream = Some(stream);
                 self.events.device(DEVICE_OPENED);
             }
@@ -264,7 +347,7 @@ impl Engine {
             SinkKind::Device(_) => unreachable!(),
         }
 
-        self.output = target;
+        self.rendered = target;
         self.pipeline = Some(pipeline);
         Ok(info)
     }
@@ -282,7 +365,9 @@ impl Engine {
     }
 
     fn pl(&self) -> Result<&Pipeline, String> {
-        self.pipeline.as_ref().ok_or_else(|| "no track loaded".to_string())
+        self.pipeline
+            .as_ref()
+            .ok_or_else(|| "no track loaded".to_string())
     }
 
     pub fn play(&mut self) -> Result<(), String> {
@@ -317,7 +402,9 @@ impl Engine {
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, 1.0);
         if let Some(p) = &self.pipeline {
-            p.shared.volume_bits.store(self.volume.to_bits(), Ordering::Relaxed);
+            p.shared
+                .volume_bits
+                .store(self.volume.to_bits(), Ordering::Relaxed);
         }
     }
 
@@ -325,9 +412,54 @@ impl Engine {
     pub fn set_params(&mut self, params: GraphParams) -> Result<(), String> {
         self.params = params;
         if let Some(p) = &mut self.pipeline {
-            p.cmd_tx.push(Cmd::SetParams(params)).map_err(|_| "command queue full".to_string())?;
+            p.cmd_tx
+                .push(Cmd::SetParams(params))
+                .map_err(|_| "command queue full".to_string())?;
         }
         Ok(())
+    }
+
+    /// Rebuild the output at the same position and play state after `change` has been applied to the settings. If the new settings
+    /// cannot be built (an endpoint that refuses the layout, say) the previous ones are restored and the previous output is built
+    /// again, so a failed switch never costs the user the loaded track.
+    fn rebuild_with(&mut self, change: impl FnOnce(&mut Self)) -> Result<(), String> {
+        let Some(p) = self.pipeline.as_ref() else {
+            change(self);
+            return Ok(());
+        };
+        let path = p.info.path.clone();
+        let pos =
+            p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
+        let previous = (
+            self.mode,
+            self.output,
+            self.surround,
+            self.low_latency,
+            self.sink.clone(),
+        );
+        change(self);
+        match self.build(&path, pos) {
+            Ok(_) => {
+                if was_playing {
+                    self.play()?;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                (
+                    self.mode,
+                    self.output,
+                    self.surround,
+                    self.low_latency,
+                    self.sink,
+                ) = previous;
+                if self.build(&path, pos).is_ok() && was_playing {
+                    let _ = self.play();
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Change the spatial mode. Same-layout changes crossfade live; a layout change rebuilds the
@@ -342,26 +474,38 @@ impl Engine {
         if want == p.info.output_layout {
             // Same-kind parameter tweak: no crossfade needed.
             if std::mem::discriminant(&mode) == std::mem::discriminant(&self.mode) {
-                p.cmd_tx.push(Cmd::UpdateMode(mode)).map_err(|_| "command queue full".to_string())?;
+                p.cmd_tx
+                    .push(Cmd::UpdateMode(mode))
+                    .map_err(|_| "command queue full".to_string())?;
             } else {
-                let chain = prepare_chain_padded(p.info.output_rate, src_ch, want, mode, MAX_BLOCK, p.pad_latency)?;
-                { while p.garbage_rx.pop().is_ok() {} p.cmd_tx.push(Cmd::Install(chain)) }.map_err(|_| "command queue full".to_string())?;
+                let chain = prepare_chain_padded(
+                    p.info.output_rate,
+                    src_ch,
+                    want,
+                    mode,
+                    MAX_BLOCK,
+                    p.pad_latency,
+                )?;
+                {
+                    while p.garbage_rx.pop().is_ok() {}
+                    p.cmd_tx.push(Cmd::Install(chain))
+                }
+                .map_err(|_| "command queue full".to_string())?;
             }
             self.mode = mode;
             return Ok(());
         }
-        // Layout change: validate first, then rebuild at the same position and play state.
-        prepare_chain_padded(p.info.output_rate, src_ch, want, mode, MAX_BLOCK, p.pad_latency)?;
-        let path = p.info.path.clone();
-        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
-        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
-        self.mode = mode;
-        self.output = want;
-        self.build(&path, pos)?;
-        if was_playing {
-            self.play()?;
-        }
-        Ok(())
+        // Layout change: validate first, then rebuild at the same position and play state. The layout the user asked for
+        // (`self.output`) is left alone: a mode that renders to its own layout does not change what Bypass returns to.
+        prepare_chain_padded(
+            p.info.output_rate,
+            src_ch,
+            want,
+            mode,
+            MAX_BLOCK,
+            p.pad_latency,
+        )?;
+        self.rebuild_with(|e| e.mode = mode)
     }
 
     /// Re-create the HRTF renderer after the HRTF selection changed (a SOFA file was chosen or the
@@ -375,77 +519,88 @@ impl Engine {
         if !uses_hrtf {
             return Ok(());
         }
-        let Some(p) = self.pipeline.as_mut() else { return Ok(()) };
-        let chain = prepare_chain_padded(p.info.output_rate, p.info.source.channels, p.info.output_layout, self.mode, MAX_BLOCK, p.pad_latency)?;
-        { while p.garbage_rx.pop().is_ok() {} p.cmd_tx.push(Cmd::Install(chain)) }.map_err(|_| "command queue full".to_string())
+        let Some(p) = self.pipeline.as_mut() else {
+            return Ok(());
+        };
+        let chain = prepare_chain_padded(
+            p.info.output_rate,
+            p.info.source.channels,
+            p.info.output_layout,
+            self.mode,
+            MAX_BLOCK,
+            p.pad_latency,
+        )?;
+        {
+            while p.garbage_rx.pop().is_ok() {}
+            p.cmd_tx.push(Cmd::Install(chain))
+        }
+        .map_err(|_| "command queue full".to_string())
     }
 
     /// Choose the speaker layout of the stereo upmix (5.1 or 7.1). If the upmix is active and a track
     /// is loaded, the output is rebuilt at the same position.
     pub fn set_surround_layout(&mut self, layout: ChannelLayout) -> Result<(), String> {
-        if !matches!(layout, ChannelLayout::Surround51 | ChannelLayout::Surround71) {
+        if !matches!(
+            layout,
+            ChannelLayout::Surround51 | ChannelLayout::Surround71
+        ) {
             return Err(format!("the upmix supports 5.1 and 7.1, not {layout}"));
         }
         if self.surround == layout {
             return Ok(());
         }
-        self.surround = layout;
-        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
-        if !matches!(self.mode, Mode::Upmix(_)) || p.info.output_layout == layout {
+        let rebuild = self
+            .pipeline
+            .as_ref()
+            .is_some_and(|p| matches!(self.mode, Mode::Upmix(_)) && p.info.output_layout != layout);
+        if !rebuild {
+            self.surround = layout;
             return Ok(());
         }
-        let path = p.info.path.clone();
-        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
-        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
-        self.output = layout;
-        self.build(&path, pos)?;
-        if was_playing {
-            self.play()?;
-        }
-        Ok(())
+        self.rebuild_with(|e| e.surround = layout)
     }
 
     /// Choose the output layout (e.g. 5.1 for a surround endpoint). A loaded track is rebuilt at
     /// the same position if the layout changes.
     pub fn set_output(&mut self, layout: ChannelLayout) -> Result<(), String> {
-        self.output = layout;
-        if matches!(layout, ChannelLayout::Surround51 | ChannelLayout::Surround71) {
-            self.surround = layout;
-        }
-        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
+        let surround = if matches!(
+            layout,
+            ChannelLayout::Surround51 | ChannelLayout::Surround71
+        ) {
+            layout
+        } else {
+            self.surround
+        };
+        let Some(p) = self.pipeline.as_ref() else {
+            self.output = layout;
+            self.surround = surround;
+            return Ok(());
+        };
         if p.info.output_layout == layout {
+            self.output = layout;
+            self.surround = surround;
             return Ok(());
         }
         // Validate before tearing anything down.
-        let want = needed_output(self.mode, p.info.source.channels, layout, self.surround);
-        prepare_chain_padded(p.info.output_rate, p.info.source.channels, want, self.mode, MAX_BLOCK, p.pad_latency)?;
-        let path = p.info.path.clone();
-        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
-        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
-        self.build(&path, pos)?;
-        if was_playing {
-            self.play()?;
-        }
-        Ok(())
+        let want = needed_output(self.mode, p.info.source.channels, layout, surround);
+        prepare_chain_padded(
+            p.info.output_rate,
+            p.info.source.channels,
+            want,
+            self.mode,
+            MAX_BLOCK,
+            p.pad_latency,
+        )?;
+        self.rebuild_with(|e| {
+            e.output = layout;
+            e.surround = surround;
+        })
     }
 
     /// Switch the output sink (e.g. pick another endpoint). A loaded track resumes at the same
     /// position and play state on the new sink; if it cannot be opened the old sink is restored.
     pub fn set_sink(&mut self, sink: SinkKind) -> Result<(), String> {
-        let previous = std::mem::replace(&mut self.sink, sink);
-        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
-        let path = p.info.path.clone();
-        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
-        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
-        if let Err(e) = self.build(&path, pos) {
-            self.sink = previous;
-            let _ = self.build(&path, pos);
-            return Err(e);
-        }
-        if was_playing {
-            self.play()?;
-        }
-        Ok(())
+        self.rebuild_with(|e| e.sink = sink)
     }
 
     /// Request the driver's smallest shared-mode period (when it offers one). Rebuilds the output.
@@ -453,16 +608,7 @@ impl Engine {
         if self.low_latency == on {
             return Ok(());
         }
-        self.low_latency = on;
-        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
-        let path = p.info.path.clone();
-        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
-        let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
-        self.build(&path, pos)?;
-        if was_playing {
-            self.play()?;
-        }
-        Ok(())
+        self.rebuild_with(|e| e.low_latency = on)
     }
 
     pub fn sink(&self) -> &SinkKind {
@@ -471,9 +617,12 @@ impl Engine {
 
     /// Reopen the output after a device loss, resuming from the current position.
     pub fn recover(&mut self, device: Option<String>) -> Result<(), String> {
-        let Some(p) = self.pipeline.as_ref() else { return Ok(()) };
+        let Some(p) = self.pipeline.as_ref() else {
+            return Ok(());
+        };
         let path = p.info.path.clone();
-        let pos = p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
+        let pos =
+            p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
         let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
         if matches!(self.sink, SinkKind::Device(_)) {
             self.sink = SinkKind::Device(device);
@@ -499,7 +648,15 @@ impl Engine {
     pub fn graph_status(&self) -> Option<GraphStatus> {
         let p = self.pipeline.as_ref()?;
         Some(GraphStatus {
-            stages: p.stages.iter().enumerate().map(|(i, s)| StageStatus { info: *s, peak: p.stage_peaks.take(i) }).collect(),
+            stages: p
+                .stages
+                .iter()
+                .enumerate()
+                .map(|(i, s)| StageStatus {
+                    info: *s,
+                    peak: p.stage_peaks.take(i),
+                })
+                .collect(),
             latency_frames: p.latency_frames,
             sample_rate: p.info.output_rate,
         })
@@ -516,22 +673,61 @@ impl Engine {
         };
         #[cfg(windows)]
         let (device_lost, stream_desc, stream_err) = match &p.stream {
-            Some(s) => (s.device_lost(), Some(format!("{} | {}{}", s.info.device_name, s.info.stream_format, if s.info.engine_converts { " (engine converts)" } else { "" }) + &if s.info.low_latency_active { format!(" · low-latency {:.1} ms", s.info.period_ms) } else { format!(" · {:.1} ms period", s.info.period_ms) }), s.error()),
+            Some(s) => (
+                s.device_lost(),
+                Some(
+                    format!(
+                        "{} | {}{}",
+                        s.info.device_name,
+                        s.info.stream_format,
+                        if s.info.engine_converts {
+                            " (engine converts)"
+                        } else {
+                            ""
+                        }
+                    ) + &if s.info.low_latency_active {
+                        format!(" · low-latency {:.1} ms", s.info.period_ms)
+                    } else {
+                        format!(" · {:.1} ms period", s.info.period_ms)
+                    },
+                ),
+                s.error(),
+            ),
             None => (false, None, None),
         };
         #[cfg(not(windows))]
-        let (device_lost, stream_desc, stream_err): (bool, Option<String>, Option<String>) = (false, None, None);
+        let (device_lost, stream_desc, stream_err): (bool, Option<String>, Option<String>) =
+            (false, None, None);
+        // Two kinds of starvation count here: the decoder not keeping the ring full, and the endpoint finding its buffer empty
+        // because the render callback missed a period.
+        #[cfg(windows)]
+        let endpoint_underruns = p.stream.as_ref().map_or(0, |s| s.underruns());
+        #[cfg(not(windows))]
+        let endpoint_underruns = 0u32;
         if device_lost && !p.lost_reported {
             p.lost_reported = true;
             self.events.device(DEVICE_LOST);
         }
-        let err = p.shared.error.lock().ok().and_then(|e| e.clone()).or(stream_err);
+        let err = p
+            .shared
+            .error
+            .lock()
+            .ok()
+            .and_then(|e| e.clone())
+            .or(stream_err);
         Some(Status {
             state,
             position_secs: p.shared.position_frames.load(Ordering::Relaxed) as f64 / rate,
             duration_secs: p.info.duration_secs,
-            buffered_ms: p.shared.buffered_samples.load(Ordering::Relaxed) as f64 / p.info.source.channels as f64 / rate * 1000.0,
-            underruns: p.shared.underruns.load(Ordering::Relaxed),
+            buffered_ms: p.shared.buffered_samples.load(Ordering::Relaxed) as f64
+                / p.info.source.channels as f64
+                / rate
+                * 1000.0,
+            underruns: p
+                .shared
+                .underruns
+                .load(Ordering::Relaxed)
+                .saturating_add(endpoint_underruns),
             finished: p.shared.finished.load(Ordering::Acquire),
             device_lost,
             peaks: p.meters.take_peaks(),
@@ -550,12 +746,15 @@ impl Engine {
     /// Drive the render core by hand (Manual sink only). `out` must be `frames * out_channels`.
     pub fn render_manual(&mut self, out: &mut [f32]) -> Result<(), String> {
         let p = self.pipeline.as_mut().ok_or("no track loaded")?;
-        let core = p.manual_core.as_mut().ok_or("render_manual needs a Manual sink")?;
+        let core = p
+            .manual_core
+            .as_mut()
+            .ok_or("render_manual needs a Manual sink")?;
         core.render(out);
         Ok(())
     }
 
     pub fn output_channels(&self) -> usize {
-        self.output.channel_count()
+        self.rendered.channel_count()
     }
 }

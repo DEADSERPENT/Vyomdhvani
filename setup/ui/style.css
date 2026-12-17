@@ -121,6 +121,7 @@ h2 { margin: 18px 0 0; font: 400 40px/1.05 var(--serif); letter-spacing: -.01em;
 .steps li.done .dot { background: var(--ok); border-color: var(--ok); }
 .steps li.done .dot::after { content: ""; width: 4px; height: 8px; border: solid #0c1a17; border-width: 0 1.6px 1.6px 0; transform: rotate(40deg) translate(-1px, -1px); }
 .current { margin-top: 20px; font: 500 11px var(--mono); color: var(--muted); height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meta { display: flex; justify-content: space-between; margin-top: 6px; font: 500 10.5px var(--mono); color: var(--dim); letter-spacing: .02em; }
 .log { margin-top: 12px; max-height: 0; overflow: auto; opacity: 0; transition: max-height .35s var(--ease), opacity .25s; background: #0b0a09; border: 1px solid var(--line); border-radius: 10px; font: 11px/1.7 var(--mono); color: var(--muted); padding: 0 14px; user-select: text; }
 .log.open { max-height: 110px; opacity: 1; padding: 10px 14px; }
 

@@ -11,3 +11,9 @@ vendor/steam-audio/symbols/
 
 # Local test audio (copyrighted, never committed)
 Test Audio/
+
+# copied from frontend/public/splash-art.js by tools/build-installer.ps1
+setup/ui/art.js
+
+# Local licence audit environment
+tools/.venv/

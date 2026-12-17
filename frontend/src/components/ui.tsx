@@ -15,7 +15,7 @@ export function Panel({
       {(fig || title || aside) && (
         <header className="hair-b module-head flex h-8 shrink-0 items-center justify-between gap-3 px-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span aria-hidden className="h-[9px] w-[3px] shrink-0 bg-signal" />
+            <span aria-hidden className="hw-led shrink-0" data-on="true" style={{ width: 7, height: 7 }} />
             {title && <h2 className="label-b m-0 truncate text-[11px] tracking-[0.18em] text-bone">{title}</h2>}
             {fig && <span className="label num hidden shrink-0 min-[1280px]:inline">{fig.replace(/^Fig\.\s*/, "")}</span>}
           </div>

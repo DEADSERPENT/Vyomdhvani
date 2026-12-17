@@ -56,14 +56,14 @@ export function Transport() {
   const hasNext = useStore((s) => s.queueIndex + 1 < s.queue.length);
 
   return (
-    <footer className="hair-t grid h-[72px] shrink-0 grid-cols-[auto_1fr_auto] items-center gap-6 bg-panel px-4 backdrop-blur-sm">
+    <footer className="console-bar grid h-[72px] shrink-0 grid-cols-[auto_1fr_auto] items-center gap-6 px-4">
       <div className="flex items-center gap-4">
         <motion.button
           type="button" aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space or K)" : "Play (Space or K)"} disabled={!loaded}
           onClick={() => void actions.togglePlay()}
           whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.93 }} transition={{ type: "spring", stiffness: 420, damping: 24 }}
           className={`flex h-[44px] w-[44px] cursor-pointer items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${
-            playing ? "border-signal bg-signal text-ink" : "border-bone-dim bg-transparent text-bone hover:border-bone"
+            playing ? "hw-play border-signal bg-signal text-ink" : "hw-play border-rule-strong bg-panel-2 text-bone"
           }`}
         >
           {playing ? <Pause size={20} strokeWidth={2.2} /> : <Play size={20} strokeWidth={2.2} className="translate-x-[1px]" />}

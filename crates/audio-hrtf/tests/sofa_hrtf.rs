@@ -46,24 +46,36 @@ fn ild_and_output(speaker: usize) -> (f64, Vec<f32>) {
         .collect();
     let mut out = vec![0.0; 48_000 * 2];
     vs.process(&input, &mut out);
-    let l = rms(out.chunks_exact(2).skip(2000).map(|f| f[0]));
-    let r = rms(out.chunks_exact(2).skip(2000).map(|f| f[1]));
+    let l = rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[0]));
+    let r = rms(out.as_chunks::<2>().0.iter().skip(2000).map(|f| f[1]));
     (20.0 * (r / l).log10(), out)
 }
 
 #[test]
 fn real_sofa_sets_drive_the_binaural_renderer_correctly() {
     if !availability().available {
-        assert!(!required("VYOM_REQUIRE_SDK"), "Steam Audio SDK required: {:?}", availability().error);
+        assert!(
+            !required("VYOM_REQUIRE_SDK"),
+            "Steam Audio SDK required: {:?}",
+            availability().error
+        );
         eprintln!("SKIPPED: Steam Audio SDK not available");
         return;
     }
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Test Audio/SOFA");
     let files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sofa")).collect())
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "sofa"))
+                .collect()
+        })
         .unwrap_or_default();
     if files.is_empty() {
-        assert!(!required("VYOM_REQUIRE_TEST_AUDIO"), "no SOFA files in {dir:?}");
+        assert!(
+            !required("VYOM_REQUIRE_TEST_AUDIO"),
+            "no SOFA files in {dir:?}"
+        );
         eprintln!("SKIPPED: no SOFA files in {dir:?}");
         return;
     }
@@ -74,18 +86,35 @@ fn real_sofa_sets_drive_the_binaural_renderer_correctly() {
     for f in &files {
         let name = f.file_name().unwrap().to_string_lossy().to_string();
         let info = select_sofa(std::fs::read(f).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(current_hrtf().sofa.as_ref().unwrap().measurements, info.measurements);
+        assert_eq!(
+            current_hrtf().sofa.as_ref().unwrap().measurements,
+            info.measurements
+        );
 
         // Front-left and front-right speakers must land on their own sides, and mirror each other.
         let (fl, _) = ild_and_output(0);
         let (fr, out_fr) = ild_and_output(1);
         let (bl, _) = ild_and_output(4);
         let (br, _) = ild_and_output(5);
-        eprintln!("{name}: FL {fl:+.1} dB  FR {fr:+.1} dB  BL {bl:+.1} dB  BR {br:+.1} dB (R minus L)");
-        assert!(fl < -3.0 && fr > 3.0, "{name}: front pair on the wrong sides: FL {fl:.1} FR {fr:.1}");
-        assert!(bl < -1.0 && br > 1.0, "{name}: rear pair on the wrong sides: BL {bl:.1} BR {br:.1}");
-        assert!(out_fr.iter().all(|x| x.is_finite()), "{name}: non-finite output");
-        assert!(out_fr != default_out, "{name}: output identical to the built-in HRTF; the file was not used");
+        eprintln!(
+            "{name}: FL {fl:+.1} dB  FR {fr:+.1} dB  BL {bl:+.1} dB  BR {br:+.1} dB (R minus L)"
+        );
+        assert!(
+            fl < -3.0 && fr > 3.0,
+            "{name}: front pair on the wrong sides: FL {fl:.1} FR {fr:.1}"
+        );
+        assert!(
+            bl < -1.0 && br > 1.0,
+            "{name}: rear pair on the wrong sides: BL {bl:.1} BR {br:.1}"
+        );
+        assert!(
+            out_fr.iter().all(|x| x.is_finite()),
+            "{name}: non-finite output"
+        );
+        assert!(
+            out_fr != default_out,
+            "{name}: output identical to the built-in HRTF; the file was not used"
+        );
     }
 
     // A bad file is refused and the previous selection stays.

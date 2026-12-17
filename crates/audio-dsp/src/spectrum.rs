@@ -26,7 +26,10 @@ pub struct SpectrumTap {
 
 impl SpectrumTap {
     pub fn new() -> Self {
-        Self { buf: (0..FFT_LEN).map(|_| AtomicU32::new(0)).collect(), pos: AtomicUsize::new(0) }
+        Self {
+            buf: (0..FFT_LEN).map(|_| AtomicU32::new(0)).collect(),
+            pos: AtomicUsize::new(0),
+        }
     }
 
     /// Render thread: add a block of interleaved audio as the mean of its channels.
@@ -62,7 +65,11 @@ impl SpectrumTap {
     /// UI thread: the most recent `FFT_LEN` samples, oldest first.
     pub fn snapshot(&self) -> Vec<f32> {
         let end = self.pos.load(Ordering::Acquire);
-        (0..FFT_LEN).map(|i| f32::from_bits(self.buf[(end.wrapping_add(i)) % FFT_LEN].load(Ordering::Relaxed))).collect()
+        (0..FFT_LEN)
+            .map(|i| {
+                f32::from_bits(self.buf[(end.wrapping_add(i)) % FFT_LEN].load(Ordering::Relaxed))
+            })
+            .collect()
     }
 }
 
@@ -114,7 +121,9 @@ pub fn fft(re: &mut [f64], im: &mut [f64]) {
 /// Centre frequencies of the returned bands (log-spaced, 20 Hz to the lower of 20 kHz and 0.45 of the rate).
 pub fn band_centres(sample_rate: u32) -> Vec<f32> {
     let hi = HIGH_HZ.min(sample_rate as f64 * 0.45);
-    (0..BANDS).map(|i| (LOW_HZ * (hi / LOW_HZ).powf(i as f64 / (BANDS - 1) as f64)) as f32).collect()
+    (0..BANDS)
+        .map(|i| (LOW_HZ * (hi / LOW_HZ).powf(i as f64 / (BANDS - 1) as f64)) as f32)
+        .collect()
 }
 
 /// Log-spaced band spectrum of `samples` (length `FFT_LEN`) in dBFS, 0 dB being a full-scale sine.
@@ -127,13 +136,19 @@ pub fn analyse(samples: &[f32], sample_rate: u32) -> Vec<f32> {
         .enumerate()
         .map(|(i, s)| {
             let w = 0.5 - 0.5 * (2.0 * PI * i as f64 / FFT_LEN as f64).cos();
-            if s.is_finite() { *s as f64 * w } else { 0.0 }
+            if s.is_finite() {
+                *s as f64 * w
+            } else {
+                0.0
+            }
         })
         .collect();
     let mut im = vec![0.0f64; FFT_LEN];
     fft(&mut re, &mut im);
     // Amplitude of a sine of peak A is A * N / 4 under a Hann window.
-    let bins: Vec<f64> = (0..=FFT_LEN / 2).map(|k| (re[k].hypot(im[k]) * 4.0 / FFT_LEN as f64).max(1e-9)).collect();
+    let bins: Vec<f64> = (0..=FFT_LEN / 2)
+        .map(|k| (re[k].hypot(im[k]) * 4.0 / FFT_LEN as f64).max(1e-9))
+        .collect();
     let db = |a: f64| (20.0 * a.log10()).max(FLOOR_DB as f64);
     let bin_hz = sample_rate as f64 / FFT_LEN as f64;
     let centres = band_centres(sample_rate);
@@ -162,11 +177,16 @@ mod tests {
     use super::*;
 
     fn sine(freq: f64, amp: f64, rate: u32) -> Vec<f32> {
-        (0..FFT_LEN).map(|i| (amp * (2.0 * PI * freq * i as f64 / rate as f64).sin()) as f32).collect()
+        (0..FFT_LEN)
+            .map(|i| (amp * (2.0 * PI * freq * i as f64 / rate as f64).sin()) as f32)
+            .collect()
     }
 
     fn peak_band(spec: &[f32]) -> (usize, f32) {
-        spec.iter().cloned().enumerate().fold((0, f32::MIN), |m, (i, v)| if v > m.1 { (i, v) } else { m })
+        spec.iter()
+            .cloned()
+            .enumerate()
+            .fold((0, f32::MIN), |m, (i, v)| if v > m.1 { (i, v) } else { m })
     }
 
     #[test]
@@ -182,24 +202,40 @@ mod tests {
                 dr += v * a.cos();
                 di += v * a.sin();
             }
-            assert!((re[k] - dr).abs() < 1e-9 && (im[k] - di).abs() < 1e-9, "bin {k}");
+            assert!(
+                (re[k] - dr).abs() < 1e-9 && (im[k] - di).abs() < 1e-9,
+                "bin {k}"
+            );
         }
     }
 
     #[test]
     fn a_full_scale_sine_reads_zero_db_at_its_frequency() {
-        for (f, amp, want) in [(1000.0, 1.0, 0.0f32), (1000.0, 0.5, -6.02), (4000.0, 0.1, -20.0), (150.0, 0.25, -12.04)] {
+        for (f, amp, want) in [
+            (1000.0, 1.0, 0.0f32),
+            (1000.0, 0.5, -6.02),
+            (4000.0, 0.1, -20.0),
+            (150.0, 0.25, -12.04),
+        ] {
             let spec = analyse(&sine(f, amp, 48000), 48000);
             let (i, v) = peak_band(&spec);
             let centre = band_centres(48000)[i] as f64;
-            assert!((centre / f).log2().abs() < 0.12, "{f} Hz peaks at {centre} Hz");
-            assert!((v - want).abs() < 1.0, "{f} Hz at {amp}: {v} dB, want {want}");
+            assert!(
+                (centre / f).log2().abs() < 0.12,
+                "{f} Hz peaks at {centre} Hz"
+            );
+            assert!(
+                (v - want).abs() < 1.0,
+                "{f} Hz at {amp}: {v} dB, want {want}"
+            );
         }
     }
 
     #[test]
     fn silence_and_garbage_are_safe() {
-        assert!(analyse(&vec![0.0; FFT_LEN], 48000).iter().all(|v| *v <= -100.0));
+        assert!(analyse(&vec![0.0; FFT_LEN], 48000)
+            .iter()
+            .all(|v| *v <= -100.0));
         let mut s = sine(1000.0, 0.5, 48000);
         s[10] = f32::NAN;
         s[11] = f32::INFINITY;

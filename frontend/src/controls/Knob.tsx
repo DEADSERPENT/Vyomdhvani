@@ -90,9 +90,12 @@ export function Knob({
           <path d={arc(C, C, 22, Math.min(zero, angle), Math.max(zero, angle))} fill="none" stroke={disabled ? "var(--color-mute)" : "var(--color-signal)"} strokeWidth={2.4} strokeLinecap="butt" className="knob-arc" />
           {defaultAngle !== null && !bipolar && <circle cx={polar(C, C, 22, defaultAngle)[0]} cy={polar(C, C, 22, defaultAngle)[1]} r={1.3} fill="var(--color-bone-dim)" opacity={0.7} />}
           {/* cap */}
-          <circle cx={C} cy={C} r={17} fill="var(--color-panel-2)" stroke="var(--color-field-edge)" strokeWidth={1} className="knob-cap" />
+          <circle cx={C} cy={C} r={18} fill="url(#hw-knob-rim)" className="knob-cap" />
+          <circle cx={C} cy={C} r={16.2} fill="url(#hw-knob)" stroke="#050504" strokeWidth={0.8} />
+          <circle cx={C} cy={C} r={12.5} fill="none" stroke="rgb(255 255 255 / 0.07)" strokeWidth={3} strokeDasharray="1 1.45" />
+          <path d={arc(C, C, 14.2, -80, -25)} fill="none" stroke="rgb(255 255 255 / 0.22)" strokeWidth={1} strokeLinecap="round" />
           <circle cx={C} cy={C} r={17} fill="none" stroke="var(--color-signal)" strokeWidth={1} opacity={dragging ? 0.9 : 0} className="knob-glow" />
-          <line x1={tx} y1={ty} x2={px} y2={py} stroke="var(--color-bone)" strokeWidth={2} strokeLinecap="square" />
+          <line x1={tx} y1={ty} x2={px} y2={py} stroke="var(--color-bone)" strokeWidth={2.2} strokeLinecap="round" />
         </svg>
         {endLabels && (
           <>

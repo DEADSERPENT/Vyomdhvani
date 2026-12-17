@@ -9,6 +9,9 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
 
+permissions:
+  contents: read
+
 jobs:
   rust:
     name: Rust (Windows)
@@ -30,23 +33,28 @@ jobs:
       - run: npm run build
         working-directory: frontend
 
+      # Formatting and lint are gates, not advice: the tree is formatted, clippy is clean, and both must stay that way.
+      # Style lints that do not suit DSP inner loops are allowed once, with reasons, in [workspace.lints.clippy].
       - name: Format
         run: cargo fmt --all -- --check
-        continue-on-error: true # enforced once the codebase has been formatted once
       - name: Clippy
-        run: cargo clippy --workspace --all-targets
-        continue-on-error: true
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build
         run: cargo build --workspace --locked
-      # Tests that need the licensed Steam Audio binary, the private test music or a real audio output
-      # skip themselves when those are absent (see VYOM_REQUIRE_SDK / VYOM_REQUIRE_TEST_AUDIO /
-      # VYOM_REQUIRE_AUDIO_DEVICE). Hosted runners have none of them.
+      # Tests that need the licensed Steam Audio binary, the private test music, ffmpeg or a real audio output skip themselves when
+      # those are absent (VYOM_REQUIRE_SDK / VYOM_REQUIRE_TEST_AUDIO / VYOM_REQUIRE_FFMPEG / VYOM_REQUIRE_AUDIO_DEVICE). Hosted
+      # runners have none of them, so this job runs the rest. The complete suite, with every one of those required, is the release
+      # gate: tools/release-gate.ps1, run on a machine that has them, before any installer is built.
       - name: Test
         run: cargo test --workspace --locked
 
   supply-chain:
     name: Dependencies and licenses
     runs-on: windows-latest
+    # rustsec/audit-check reports through a check run, which needs this write permission.
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -60,21 +68,24 @@ jobs:
       - name: Notices file is up to date
         run: git diff --exit-code docs/third-party-notices.md
         shell: bash
+      # heapless 0.8.0 arrives through flacenc (the FLAC encoder), which calls only Vec::new and Vec::from_slice. These nine advisories
+      # are about other heapless APIs that nothing here reaches; the same reasoning is recorded in deny.toml.
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          ignore: RUSTSEC-2026-0574,RUSTSEC-2026-0575,RUSTSEC-2026-0576,RUSTSEC-2026-0577,RUSTSEC-2026-0578,RUSTSEC-2026-0579,RUSTSEC-2026-0580,RUSTSEC-2026-0581,RUSTSEC-2026-0582
 
-  # cargo-deny's action is container-based, and container actions only run on Linux runners. The
-  # whole dependency graph (including the Windows-only crates) is still checked: deny.toml lists the
-  # targets to evaluate.
+  # cargo-deny is installed on the runner rather than run from its container action: the container carries its own Rust, which does not
+  # match the toolchain this repository pins. The whole dependency graph, including the Windows-only crates, is still checked: deny.toml
+  # lists the targets to evaluate.
   cargo-deny:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check
 
   frontend:
     name: Frontend

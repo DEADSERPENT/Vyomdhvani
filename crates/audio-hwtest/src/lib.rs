@@ -136,7 +136,11 @@ pub struct ExclusiveReport {
 }
 
 #[derive(Serialize, Clone, Debug)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Report {
     Latency(LatencyReport),
     Polarity(PolarityReport),
@@ -159,7 +163,11 @@ struct Run {
 
 fn source(o: &Opts) -> w::CaptureSource {
     match &o.input {
-        Some(i) => w::CaptureSource::Input(if i == "default" { None } else { Some(i.clone()) }),
+        Some(i) => w::CaptureSource::Input(if i == "default" {
+            None
+        } else {
+            Some(i.clone())
+        }),
         None => w::CaptureSource::Loopback(o.device.clone()),
     }
 }
@@ -173,13 +181,22 @@ fn capture_shape(o: &Opts) -> Result<(u32, usize), String> {
 }
 
 /// Plays `stim` (interleaved, `channels` wide) while capturing, stamping the write time of `marks`.
-fn play_and_capture(o: &Opts, channels: usize, stim: Vec<f32>, marks: Vec<usize>, tail_secs: f64) -> Result<Run, String> {
+fn play_and_capture(
+    o: &Opts,
+    channels: usize,
+    stim: Vec<f32>,
+    marks: Vec<usize>,
+    tail_secs: f64,
+) -> Result<Run, String> {
     let src = source(o);
     let loopback = matches!(src, w::CaptureSource::Loopback(_));
     let mut cap = w::open_capture(src).map_err(|e| e.to_string())?;
     let rate = cap.format.sample_rate;
     if cap.format.channels as usize != channels {
-        return Err(format!("capture has {} channels but the stimulus has {channels}", cap.format.channels));
+        return Err(format!(
+            "capture has {} channels but the stimulus has {channels}",
+            cap.format.channels
+        ));
     }
     let layout = ChannelLayout::from_channel_count(channels).ok_or("unsupported channel count")?;
     let total_frames = stim.len() / channels;
@@ -189,7 +206,14 @@ fn play_and_capture(o: &Opts, channels: usize, stim: Vec<f32>, marks: Vec<usize>
     let cb_pos = pos.clone();
     let mut p = 0usize;
     let mut stream = w::open_stream(
-        w::StreamOptions { device: o.device.clone(), layout, sample_rate: rate, allow_engine_convert: false, low_latency: false, exclusive: o.exclusive },
+        w::StreamOptions {
+            device: o.device.clone(),
+            layout,
+            sample_rate: rate,
+            allow_engine_convert: false,
+            low_latency: false,
+            exclusive: o.exclusive,
+        },
         Box::new(move |out: &mut [f32]| {
             let n = out.len() / channels;
             let now = w::qpc_now_100ns();
@@ -207,12 +231,15 @@ fn play_and_capture(o: &Opts, channels: usize, stim: Vec<f32>, marks: Vec<usize>
     )
     .map_err(|e| e.to_string())?;
     let info = stream.info.clone();
-    let deadline = Instant::now() + Duration::from_secs_f64(total_frames as f64 / rate as f64 + tail_secs);
+    let deadline =
+        Instant::now() + Duration::from_secs_f64(total_frames as f64 / rate as f64 + tail_secs);
     let mut clock_latency_ms = None;
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
         if stream.device_lost() || !stream.is_running() {
-            return Err(stream.error().unwrap_or_else(|| "output stream stopped".into()));
+            return Err(stream
+                .error()
+                .unwrap_or_else(|| "output stream stopped".into()));
         }
         if pos.load(Ordering::Relaxed) > total_frames / 2 {
             if let Some(c) = stream.clock() {
@@ -233,14 +260,28 @@ fn play_and_capture(o: &Opts, channels: usize, stim: Vec<f32>, marks: Vec<usize>
         capture_kind: if loopback { "loopback" } else { "input" },
         capture_format,
     };
-    Ok(Run { rate, channels, capture, submit, clock_latency_ms, path })
+    Ok(Run {
+        rate,
+        channels,
+        capture,
+        submit,
+        clock_latency_ms,
+        path,
+    })
 }
 
 fn channel_of(c: usize, ch: usize, v: &[f32]) -> Vec<f32> {
     v.chunks_exact(ch).map(|f| f[c]).collect()
 }
 
-fn impulse_train(rate: u32, channels: usize, which: &[usize], spacing_secs: f64, lead_secs: f64, amp: f32) -> (Vec<f32>, Vec<usize>) {
+fn impulse_train(
+    rate: u32,
+    channels: usize,
+    which: &[usize],
+    spacing_secs: f64,
+    lead_secs: f64,
+    amp: f32,
+) -> (Vec<f32>, Vec<usize>) {
     let sp = (spacing_secs * rate as f64) as usize;
     let lead = (lead_secs * rate as f64) as usize;
     let total = lead + sp * which.len() + sp;
@@ -257,7 +298,7 @@ fn impulse_train(rate: u32, channels: usize, which: &[usize], spacing_secs: f64,
 fn onsets(x: &[f32], thr: f32, gap: usize) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
     for (i, s) in x.iter().enumerate() {
-        if s.abs() > thr && out.last().map_or(true, |&l| i - l > gap) {
+        if s.abs() > thr && out.last().is_none_or(|&l| i - l > gap) {
             out.push(i);
         }
     }
@@ -265,7 +306,9 @@ fn onsets(x: &[f32], thr: f32, gap: usize) -> Vec<usize> {
 }
 
 fn pos_name(ch: usize, c: usize) -> String {
-    ChannelLayout::from_channel_count(ch).and_then(|l| l.positions().get(c).map(|p| p.short_name().to_string())).unwrap_or_else(|| format!("ch{}", c + 1))
+    ChannelLayout::from_channel_count(ch)
+        .and_then(|l| l.positions().get(c).map(|p| p.short_name().to_string()))
+        .unwrap_or_else(|| format!("ch{}", c + 1))
 }
 
 fn pol_name(p: m::Polarity) -> &'static str {
@@ -286,7 +329,10 @@ pub fn latency(o: &Opts, runs: usize) -> Result<Report, String> {
     let cap0 = channel_of(0, r.channels, &r.capture.samples);
     let found = onsets(&cap0, 0.05, (0.25 * r.rate as f64) as usize);
     if found.len() < runs {
-        return Err(format!("heard {} of {runs} impulses: is the output muted, or is the capture source wrong?", found.len()));
+        return Err(format!(
+            "heard {} of {runs} impulses: is the output muted, or is the capture source wrong?",
+            found.len()
+        ));
     }
     let mut ms: Vec<f64> = Vec::new();
     for (i, &f) in found.iter().take(runs).enumerate() {
@@ -317,8 +363,14 @@ pub fn polarity(o: &Opts) -> Result<Report, String> {
     let (stim, marks) = impulse_train(rate, ch, &which, 0.5, 0.6, 0.5);
     let r = play_and_capture(o, ch, stim, marks, 0.5)?;
     let layout = ChannelLayout::from_channel_count(ch).ok_or("unsupported channel count")?;
-    let chans: Vec<Vec<f32>> = (0..ch).map(|c| channel_of(c, ch, &r.capture.samples)).collect();
-    let first = chans.iter().filter_map(|c| m::onset(c, 0.05)).min().ok_or("nothing was captured: is the output muted?")?;
+    let chans: Vec<Vec<f32>> = (0..ch)
+        .map(|c| channel_of(c, ch, &r.capture.samples))
+        .collect();
+    let first = chans
+        .iter()
+        .filter_map(|c| m::onset(c, 0.05))
+        .min()
+        .ok_or("nothing was captured: is the output muted?")?;
     let sp = (0.5 * r.rate as f64) as usize;
     let mut rows = Vec::new();
     for (k, pos) in layout.positions().iter().enumerate() {
@@ -331,18 +383,32 @@ pub fn polarity(o: &Opts) -> Result<Report, String> {
                 (best_c, best_v, best_pol) = (c, v, pol);
             }
         }
-        let heard = (best_pol != m::Polarity::Silent).then(|| layout.positions()[best_c].short_name().to_string());
+        let heard = (best_pol != m::Polarity::Silent)
+            .then(|| layout.positions()[best_c].short_name().to_string());
         let ok = heard.as_deref() == Some(pos.short_name()) && best_pol == m::Polarity::Normal;
-        rows.push(PolarityRow { output: pos.short_name().to_string(), heard_on: heard, polarity: pol_name(best_pol), level: best_v, ok });
+        rows.push(PolarityRow {
+            output: pos.short_name().to_string(),
+            heard_on: heard,
+            polarity: pol_name(best_pol),
+            level: best_v,
+            ok,
+        });
     }
     let pass = rows.iter().all(|r| r.ok);
-    Ok(Report::Polarity(PolarityReport { path: r.path, rows, pass }))
+    Ok(Report::Polarity(PolarityReport {
+        path: r.path,
+        rows,
+        pass,
+    }))
 }
 
 pub fn sweep(o: &Opts, channel: usize, secs: f64) -> Result<Report, String> {
     let (rate, ch) = capture_shape(o)?;
     if channel >= ch {
-        return Err(format!("channel {} is out of range (the path has {ch})", channel + 1));
+        return Err(format!(
+            "channel {} is out of range (the path has {ch})",
+            channel + 1
+        ));
     }
     let f1 = (rate as f64 * 0.45).min(20000.0);
     let sweep = audio_diagnostics::log_sweep(rate, secs, 20.0, f1, 0.3, 1).samples;
@@ -372,7 +438,13 @@ pub fn sweep(o: &Opts, channel: usize, secs: f64) -> Result<Report, String> {
     Ok(Report::Sweep(SweepReport {
         path: r.path,
         channel: pos_name(ch, channel),
-        bands: bands.iter().map(|b| BandRow { centre_hz: b.centre_hz, db: b.db }).collect(),
+        bands: bands
+            .iter()
+            .map(|b| BandRow {
+                centre_hz: b.centre_hz,
+                db: b.db,
+            })
+            .collect(),
         usable_lo_hz: usable.map(|u| u.0),
         usable_hi_hz: usable.map(|u| u.1),
         ir_peak: pk_v,
@@ -403,7 +475,13 @@ pub fn program(o: &Opts, file: &Path, secs: f64) -> Result<Report, String> {
     let mut stim = vec![0.0f32; frames * ch];
     for f in 0..frames {
         for c in 0..ch {
-            stim[f * ch + c] = if c < src_ch { res[f * src_ch + c] } else if src_ch == 1 { res[f] } else { 0.0 };
+            stim[f * ch + c] = if c < src_ch {
+                res[f * src_ch + c]
+            } else if src_ch == 1 {
+                res[f]
+            } else {
+                0.0
+            };
         }
     }
     let lead = (0.5 * rate as f64) as usize;
@@ -415,28 +493,64 @@ pub fn program(o: &Opts, file: &Path, secs: f64) -> Result<Report, String> {
         let reference = channel_of(c, ch, &stim);
         let captured = channel_of(c, ch, &r.capture.samples);
         let (corr, _) = m::correlation_polarity(&reference, &captured);
-        let rms = |x: &[f32]| (x.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt();
+        let rms = |x: &[f32]| {
+            (x.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt()
+        };
         let (rr, rc) = (rms(&reference), rms(&captured));
         // The capture holds silence before and after the excerpt, so compare against the loudest stretch.
         let level_db = if rr > 0.0 && rc > 0.0 {
             let win = reference.len().min(captured.len());
-            let cap_rms = captured.windows(win.max(1)).step_by(win.max(1) / 4 + 1).map(rms).fold(0.0, f64::max);
+            let cap_rms = captured
+                .windows(win.max(1))
+                .step_by(win.max(1) / 4 + 1)
+                .map(rms)
+                .fold(0.0, f64::max);
             20.0 * (cap_rms / rr).log10()
         } else {
             f64::NEG_INFINITY
         };
-        let polarity = if corr.abs() < 0.2 { "silent" } else if corr > 0.0 { "normal" } else { "inverted" };
-        let verdict = if corr > 0.98 { "intact" } else if corr > 0.5 { "processed" } else { "failed" };
-        rows.push(ProgramRow { channel: pos_name(ch, c), correlation: corr, polarity, level_db: if level_db.is_finite() { level_db } else { -120.0 }, verdict, ok: verdict != "failed" });
+        let polarity = if corr.abs() < 0.2 {
+            "silent"
+        } else if corr > 0.0 {
+            "normal"
+        } else {
+            "inverted"
+        };
+        let verdict = if corr > 0.98 {
+            "intact"
+        } else if corr > 0.5 {
+            "processed"
+        } else {
+            "failed"
+        };
+        rows.push(ProgramRow {
+            channel: pos_name(ch, c),
+            correlation: corr,
+            polarity,
+            level_db: if level_db.is_finite() {
+                level_db
+            } else {
+                -120.0
+            },
+            verdict,
+            ok: verdict != "failed",
+        });
     }
     // Latency of the excerpt itself: where its best match starts in the capture.
     let cap0 = channel_of(0, ch, &r.capture.samples);
     let (_, lag) = m::correlation_polarity(&channel_of(0, ch, &stim), &cap0);
-    let latency_ms = r.capture.qpc_of_frame(lag).zip(r.submit.first().copied()).and_then(|(q, s)| (s != 0 && q > s).then(|| (q - s) as f64 / HNS * 1000.0));
+    let latency_ms = r
+        .capture
+        .qpc_of_frame(lag)
+        .zip(r.submit.first().copied())
+        .and_then(|(q, s)| (s != 0 && q > s).then(|| (q - s) as f64 / HNS * 1000.0));
     let pass = !rows.is_empty() && rows.iter().all(|x| x.ok) && r.capture.discontinuities == 0;
     Ok(Report::Program(ProgramReport {
         path: r.path,
-        file: file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        file: file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         seconds: frames as f64 / rate as f64,
         rows,
         latency_ms,
@@ -446,9 +560,21 @@ pub fn program(o: &Opts, file: &Path, secs: f64) -> Result<Report, String> {
 }
 
 /// Opens the endpoint in exclusive mode with silence and checks it runs in real time.
-pub fn exclusive(device: Option<String>, layout: ChannelLayout, rate: u32, low_latency: bool) -> Result<Report, String> {
+pub fn exclusive(
+    device: Option<String>,
+    layout: ChannelLayout,
+    rate: u32,
+    low_latency: bool,
+) -> Result<Report, String> {
     let mut stream = w::open_stream(
-        w::StreamOptions { device, layout, sample_rate: rate, allow_engine_convert: false, low_latency, exclusive: true },
+        w::StreamOptions {
+            device,
+            layout,
+            sample_rate: rate,
+            allow_engine_convert: false,
+            low_latency,
+            exclusive: true,
+        },
         Box::new(|out: &mut [f32]| out.fill(0.0)),
     )
     .map_err(|e| e.to_string())?;
@@ -502,14 +628,25 @@ impl ResumeWatch {
     pub fn start(device: Option<String>, rate: u32) -> Result<Self, String> {
         let open = move || {
             w::open_stream(
-                w::StreamOptions { device: device.clone(), layout: ChannelLayout::Stereo, sample_rate: rate, allow_engine_convert: true, low_latency: false, exclusive: false },
+                w::StreamOptions {
+                    device: device.clone(),
+                    layout: ChannelLayout::Stereo,
+                    sample_rate: rate,
+                    allow_engine_convert: true,
+                    low_latency: false,
+                    exclusive: false,
+                },
                 Box::new(|out: &mut [f32]| out.fill(0.0)),
             )
             .map_err(|e| e.to_string())
         };
         let mut stream = open()?;
         let stop = Arc::new(AtomicBool::new(false));
-        let status = Arc::new(Mutex::new(ResumeStatus { running: true, events: vec![format!("watching '{}'", stream.info.device_name)], ..Default::default() }));
+        let status = Arc::new(Mutex::new(ResumeStatus {
+            running: true,
+            events: vec![format!("watching '{}'", stream.info.device_name)],
+            ..Default::default()
+        }));
         let (st, sp) = (status.clone(), stop.clone());
         let join = std::thread::spawn(move || {
             let t0 = Instant::now();
@@ -522,7 +659,10 @@ impl ResumeWatch {
             while !sp.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(250));
                 let now = std::time::SystemTime::now();
-                let gap = now.duration_since(last_wall).unwrap_or_default().as_secs_f64();
+                let gap = now
+                    .duration_since(last_wall)
+                    .unwrap_or_default()
+                    .as_secs_f64();
                 last_wall = now;
                 let slept = gap > 3.0;
                 let frames = stream.frames_rendered();
@@ -530,7 +670,14 @@ impl ResumeWatch {
                 last_frames = frames;
                 log(&|s| s.elapsed_secs = t0.elapsed().as_secs_f64());
                 if slept || stalled || stream.device_lost() || !stream.is_running() {
-                    let why = if slept { format!("resume detected: clock jumped {gap:.1} s") } else { format!("stream fault: {}", stream.error().unwrap_or_else(|| "stalled".into())) };
+                    let why = if slept {
+                        format!("resume detected: clock jumped {gap:.1} s")
+                    } else {
+                        format!(
+                            "stream fault: {}",
+                            stream.error().unwrap_or_else(|| "stalled".into())
+                        )
+                    };
                     log(&|s| {
                         if slept {
                             s.resumes += 1
@@ -553,7 +700,9 @@ impl ResumeWatch {
                             stream = s;
                             std::thread::sleep(Duration::from_millis(500));
                             if stream.frames_rendered() == 0 || !stream.is_running() {
-                                log(&|s| s.error = Some("stream reopened but is not rendering".into()));
+                                log(&|s| {
+                                    s.error = Some("stream reopened but is not rendering".into())
+                                });
                                 break;
                             }
                             last_frames = stream.frames_rendered();
@@ -564,7 +713,11 @@ impl ResumeWatch {
                             });
                         }
                         None => {
-                            log(&|s| s.error = Some(format!("could not reopen the output within 20 s ({ms:.0} ms)")));
+                            log(&|s| {
+                                s.error = Some(format!(
+                                    "could not reopen the output within 20 s ({ms:.0} ms)"
+                                ))
+                            });
                             break;
                         }
                     }
@@ -572,7 +725,11 @@ impl ResumeWatch {
             }
             log(&|s| s.running = false);
         });
-        Ok(Self { stop, status, join: Some(join) })
+        Ok(Self {
+            stop,
+            status,
+            join: Some(join),
+        })
     }
 
     pub fn status(&self) -> ResumeStatus {

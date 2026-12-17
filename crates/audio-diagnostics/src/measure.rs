@@ -55,7 +55,11 @@ fn to_complex(x: &[f32], n: usize) -> Vec<C> {
 
 /// Index and signed value of the largest-magnitude sample.
 pub fn peak(x: &[f32]) -> Option<(usize, f32)> {
-    x.iter().copied().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).filter(|p| p.1 != 0.0)
+    x.iter()
+        .copied()
+        .enumerate()
+        .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+        .filter(|p| p.1 != 0.0)
 }
 
 /// First sample whose magnitude exceeds `threshold`.
@@ -75,7 +79,14 @@ pub enum Polarity {
 /// largest excursion. `min_level` is the smallest peak accepted as a real signal.
 pub fn impulse_polarity(captured: &[f32], min_level: f32) -> (Polarity, f32) {
     match peak(captured) {
-        Some((_, v)) if v.abs() >= min_level => (if v > 0.0 { Polarity::Normal } else { Polarity::Inverted }, v),
+        Some((_, v)) if v.abs() >= min_level => (
+            if v > 0.0 {
+                Polarity::Normal
+            } else {
+                Polarity::Inverted
+            },
+            v,
+        ),
         _ => (Polarity::Silent, 0.0),
     }
 }
@@ -88,7 +99,11 @@ pub fn correlation_polarity(reference: &[f32], captured: &[f32]) -> (f64, usize)
     let (mut a, mut b) = (to_complex(reference, n), to_complex(captured, n));
     fft(&mut a, false);
     fft(&mut b, false);
-    let mut x: Vec<C> = a.iter().zip(&b).map(|(r, c)| C(c.0 * r.0 + c.1 * r.1, c.1 * r.0 - c.0 * r.1)).collect();
+    let mut x: Vec<C> = a
+        .iter()
+        .zip(&b)
+        .map(|(r, c)| C(c.0 * r.0 + c.1 * r.1, c.1 * r.0 - c.0 * r.1))
+        .collect();
     fft(&mut x, true);
     let er: f64 = reference.iter().map(|&s| (s as f64).powi(2)).sum();
     let ec: f64 = captured.iter().map(|&s| (s as f64).powi(2)).sum();
@@ -107,7 +122,13 @@ pub fn correlation_polarity(reference: &[f32], captured: &[f32]) -> (f64, usize)
 /// with the time-reversed sweep carrying a -6 dB/octave amplitude correction. Returns the IR
 /// normalised so a unity-gain, zero-delay path would peak at 1.0, with the peak at the returned
 /// index (the path delay in samples).
-pub fn sweep_impulse_response(rate: u32, secs: f64, f0: f64, f1: f64, captured: &[f32]) -> (Vec<f32>, usize) {
+pub fn sweep_impulse_response(
+    rate: u32,
+    secs: f64,
+    f0: f64,
+    f1: f64,
+    captured: &[f32],
+) -> (Vec<f32>, usize) {
     let sweep = crate::log_sweep(rate, secs, f0, f1, 1.0, 1).samples;
     let k = (f1 / f0).ln();
     let n_s = sweep.len();
@@ -123,17 +144,36 @@ pub fn sweep_impulse_response(rate: u32, secs: f64, f0: f64, f1: f64, captured: 
     let (mut a, mut b) = (to_complex(captured, n), to_complex(&inv, n));
     fft(&mut a, false);
     fft(&mut b, false);
-    let mut p: Vec<C> = a.iter().zip(&b).map(|(x, y)| C(x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0)).collect();
+    let mut p: Vec<C> = a
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| C(x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0))
+        .collect();
     fft(&mut p, true);
     // Calibrate with the sweep deconvolved against itself.
     let mut s = to_complex(&sweep, n);
     fft(&mut s, false);
-    let mut q: Vec<C> = s.iter().zip(&b).map(|(x, y)| C(x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0)).collect();
+    let mut q: Vec<C> = s
+        .iter()
+        .zip(&b)
+        .map(|(x, y)| C(x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0))
+        .collect();
     fft(&mut q, true);
     let cal = q.iter().map(|v| v.0.abs()).fold(0.0, f64::max).max(1e-30);
     let ir: Vec<f32> = p.iter().map(|v| (v.0 / cal) as f32).collect();
     let center = n_s - 1;
-    let (pk, _) = ir.iter().copied().enumerate().skip(center.saturating_sub(rate as usize / 20)).fold((0, 0.0f32), |acc, (i, v)| if v.abs() > acc.1.abs() { (i, v) } else { acc });
+    let (pk, _) = ir
+        .iter()
+        .copied()
+        .enumerate()
+        .skip(center.saturating_sub(rate as usize / 20))
+        .fold((0, 0.0f32), |acc, (i, v)| {
+            if v.abs() > acc.1.abs() {
+                (i, v)
+            } else {
+                acc
+            }
+        });
     (ir, pk.saturating_sub(center))
 }
 
@@ -163,11 +203,22 @@ pub fn octave_response(ir: &[f32], rate: u32) -> Vec<BandLevel> {
             }
         }
         if cnt > 0 {
-            out.push(BandLevel { centre_hz: c, db: 10.0 * (sum / cnt as f64).max(1e-30).log10() });
+            out.push(BandLevel {
+                centre_hz: c,
+                db: 10.0 * (sum / cnt as f64).max(1e-30).log10(),
+            });
         }
         c *= 2.0;
     }
-    let reference = out.iter().min_by(|a, b| (a.centre_hz - 1000.0).abs().total_cmp(&(b.centre_hz - 1000.0).abs())).map(|b| b.db).unwrap_or(0.0);
+    let reference = out
+        .iter()
+        .min_by(|a, b| {
+            (a.centre_hz - 1000.0)
+                .abs()
+                .total_cmp(&(b.centre_hz - 1000.0).abs())
+        })
+        .map(|b| b.db)
+        .unwrap_or(0.0);
     for b in &mut out {
         b.db -= reference;
     }
