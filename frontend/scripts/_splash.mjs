@@ -1,0 +1,14 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import puppeteer from "puppeteer-core";
+const out = path.resolve(process.argv[2]);
+const stage = process.argv[3] ?? "38";
+const browser = await puppeteer.launch({ executablePath: "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: true, args: ["--no-sandbox", "--allow-file-access-from-files"] });
+const page = await browser.newPage();
+await page.setViewport({ width: 800, height: 440, deviceScaleFactor: 2 });
+const file = path.resolve("public/splash.html");
+await page.goto(pathToFileURL(file).href + "?p=" + stage, { waitUntil: "load" });
+await page.evaluate(() => document.fonts.ready);
+await new Promise((r) => setTimeout(r, 700));
+await page.screenshot({ path: out });
+await browser.close();

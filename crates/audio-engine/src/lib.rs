@@ -12,12 +12,20 @@ use audio_decode::{SourceInfo, StreamDecoder};
 use audio_dsp::Meters;
 use audio_graph::{prepare_chain_padded, Chain, Graph, GraphConfig, Mode, HRTF_BLOCK_LATENCY};
 use audio_resample::StreamResampler;
+pub use audio_timeline::Live;
 use audio_types::ChannelLayout;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+
+/// Where a loaded pipeline gets its audio: one file decoded as it plays, or a multitrack timeline rendered as it plays.
+#[derive(Clone)]
+enum Feed {
+    File(PathBuf),
+    Timeline(Arc<Live>),
+}
 
 pub use audio_graph::{
     current_hrtf, hrtf_availability, select_default_hrtf, select_sofa, BinauralOrbitParams,
@@ -26,6 +34,9 @@ pub use audio_graph::{
 
 const MAX_BLOCK: usize = 2048;
 const RING_MS: u32 = 500;
+/// A timeline is edited while it plays, so it is buffered shallowly: an edit is heard as soon as what was already rendered has played,
+/// and nothing has to be thrown away (which would leave a gap). Rendering a block of tracks is far cheaper than this margin.
+const TIMELINE_RING_MS: u32 = 200;
 const PREFILL_MS: u32 = 120;
 
 #[derive(Clone, Debug)]
@@ -95,6 +106,7 @@ pub struct Status {
 
 struct Pipeline {
     info: TrackInfo,
+    feed: Feed,
     shared: Arc<Shared>,
     worker: Option<JoinHandle<()>>,
     cmd_tx: Producer<Cmd>,
@@ -111,6 +123,14 @@ struct Pipeline {
 }
 
 impl Pipeline {
+    /// A timeline changes length as it is edited, so its duration is read live.
+    fn duration_secs(&self) -> Option<f64> {
+        match &self.feed {
+            Feed::Timeline(l) => Some(l.end() as f64 / l.rate() as f64),
+            Feed::File(_) => self.info.duration_secs,
+        }
+    }
+
     fn shutdown(&mut self) {
         self.shared.shutdown.store(true, Ordering::Release);
         self.shared.state.store(STOPPED, Ordering::Release);
@@ -206,15 +226,42 @@ impl Engine {
 
     /// Load a track (paused at the start) using the current mode and output.
     pub fn load(&mut self, path: &Path) -> Result<TrackInfo, String> {
-        self.build(path, 0.0)
+        self.build(&Feed::File(path.to_path_buf()), 0.0)
     }
 
-    fn build(&mut self, path: &Path, start_secs: f64) -> Result<TrackInfo, String> {
+    /// Load a multitrack timeline (paused at the start). The application keeps the `Live` and edits it while it plays; an edit is
+    /// heard within the timeline's short buffer (200 ms), with nothing flushed and so no gap.
+    pub fn load_timeline(&mut self, live: Arc<Live>) -> Result<TrackInfo, String> {
+        self.build(&Feed::Timeline(live), 0.0)
+    }
+
+    /// True when the loaded source is a timeline.
+    pub fn is_timeline(&self) -> bool {
+        self.pipeline.as_ref().is_some_and(|p| matches!(p.feed, Feed::Timeline(_)))
+    }
+
+    fn build(&mut self, feed: &Feed, start_secs: f64) -> Result<TrackInfo, String> {
         // Tear down the old pipeline first so the endpoint is free to reopen.
         self.pipeline = None;
 
-        let dec = StreamDecoder::open(path).map_err(|e| e.to_string())?;
-        let source = dec.info().clone();
+        let (dec, source) = match feed {
+            Feed::File(path) => {
+                let dec = StreamDecoder::open(path).map_err(|e| e.to_string())?;
+                let source = dec.info().clone();
+                (Some(dec), source)
+            }
+            Feed::Timeline(live) => {
+                let source = SourceInfo {
+                    codec: "Timeline".into(),
+                    sample_rate: live.rate(),
+                    channels: 2,
+                    layout: Some(ChannelLayout::Stereo),
+                    bits_per_sample: None,
+                    total_frames: Some(live.end()),
+                };
+                (None, source)
+            }
+        };
         let in_ch = source.channels;
 
         let target = needed_output(
@@ -266,7 +313,8 @@ impl Engine {
         let (stages, stage_peaks) = (graph.stages(), graph.stage_peaks());
 
         let rs = StreamResampler::new(source.sample_rate, out_rate, in_ch)?;
-        let ring_samples = (out_rate as usize * RING_MS as usize / 1000) * in_ch;
+        let ring_ms = if matches!(feed, Feed::Timeline(_)) { TIMELINE_RING_MS } else { RING_MS };
+        let ring_samples = (out_rate as usize * ring_ms as usize / 1000) * in_ch;
         let (prod, cons) = RingBuffer::<f32>::new(ring_samples);
         let (cmd_tx, cmd_rx) = RingBuffer::<Cmd>::new(32);
         let (garbage_tx, garbage_rx) = RingBuffer::<Chain>::new(8);
@@ -292,13 +340,23 @@ impl Engine {
         );
 
         let worker_shared = shared.clone();
-        let worker = std::thread::Builder::new()
-            .name("decoder".into())
-            .spawn(move || worker::run(dec, rs, prod, worker_shared, in_ch, out_rate))
-            .map_err(|e| e.to_string())?;
+        let worker = match (dec, feed) {
+            (Some(dec), _) => std::thread::Builder::new()
+                .name("decoder".into())
+                .spawn(move || worker::run(dec, rs, prod, worker_shared, in_ch, out_rate)),
+            (None, Feed::Timeline(live)) => {
+                let live = live.clone();
+                std::thread::Builder::new().name("timeline".into()).spawn(move || worker::run_timeline(live, rs, prod, worker_shared, out_rate))
+            }
+            (None, Feed::File(_)) => unreachable!("a file feed always has a decoder"),
+        }
+        .map_err(|e| e.to_string())?;
 
         let info = TrackInfo {
-            path: path.to_path_buf(),
+            path: match feed {
+                Feed::File(p) => p.clone(),
+                Feed::Timeline(_) => PathBuf::from("Timeline"),
+            },
             duration_secs: source.duration_secs(),
             source,
             output_rate: out_rate,
@@ -307,6 +365,7 @@ impl Engine {
 
         let mut pipeline = Pipeline {
             info: info.clone(),
+            feed: feed.clone(),
             shared,
             worker: Some(worker),
             cmd_tx,
@@ -394,7 +453,7 @@ impl Engine {
 
     pub fn seek(&mut self, secs: f64) -> Result<(), String> {
         let p = self.pl()?;
-        let max = p.info.duration_secs.unwrap_or(f64::MAX);
+        let max = p.duration_secs().unwrap_or(f64::MAX);
         p.shared.request_seek(secs.clamp(0.0, max));
         Ok(())
     }
@@ -427,7 +486,7 @@ impl Engine {
             change(self);
             return Ok(());
         };
-        let path = p.info.path.clone();
+        let feed = p.feed.clone();
         let pos =
             p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
         let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
@@ -439,7 +498,7 @@ impl Engine {
             self.sink.clone(),
         );
         change(self);
-        match self.build(&path, pos) {
+        match self.build(&feed, pos) {
             Ok(_) => {
                 if was_playing {
                     self.play()?;
@@ -454,7 +513,7 @@ impl Engine {
                     self.low_latency,
                     self.sink,
                 ) = previous;
-                if self.build(&path, pos).is_ok() && was_playing {
+                if self.build(&feed, pos).is_ok() && was_playing {
                     let _ = self.play();
                 }
                 Err(e)
@@ -620,14 +679,14 @@ impl Engine {
         let Some(p) = self.pipeline.as_ref() else {
             return Ok(());
         };
-        let path = p.info.path.clone();
+        let feed = p.feed.clone();
         let pos =
             p.shared.position_frames.load(Ordering::Relaxed) as f64 / p.info.output_rate as f64;
         let was_playing = p.shared.state.load(Ordering::Relaxed) == PLAYING;
         if matches!(self.sink, SinkKind::Device(_)) {
             self.sink = SinkKind::Device(device);
         }
-        self.build(&path, pos)?;
+        self.build(&feed, pos)?;
         if was_playing {
             self.play()?;
         }
@@ -718,7 +777,7 @@ impl Engine {
         Some(Status {
             state,
             position_secs: p.shared.position_frames.load(Ordering::Relaxed) as f64 / rate,
-            duration_secs: p.info.duration_secs,
+            duration_secs: p.duration_secs(),
             buffered_ms: p.shared.buffered_samples.load(Ordering::Relaxed) as f64
                 / p.info.source.channels as f64
                 / rate

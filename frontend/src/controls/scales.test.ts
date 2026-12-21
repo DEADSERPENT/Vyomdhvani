@@ -42,8 +42,8 @@ describe("drag", () => {
 });
 
 describe("fader law", () => {
-  it("0 dB sits at 82 % of travel with the 6 dB headroom above", () => {
-    expect(faderPos(0)).toBeCloseTo(0.82, 6);
+  it("0 dB sits at 86.7 % of travel with the 6 dB headroom above", () => {
+    expect(faderPos(0)).toBeCloseTo(0.867, 6);
     expect(faderPos(6)).toBe(1);
     expect(faderPos(-90)).toBe(0);
     expect(faderPos(-Infinity)).toBe(0);

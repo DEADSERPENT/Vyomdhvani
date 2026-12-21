@@ -1,0 +1,12 @@
+test deleting_a_track_with_everything_that_refers_to_it_is_one_step_and_undoes_completely ... ok
+test the_saved_state_is_tracked_through_undo_redo_and_new_edits ... ok
+test edits_undo_and_redo_exactly_and_the_history_lists_every_step ... ok
+test an_edit_that_would_break_the_session_is_refused_and_changes_nothing ... ok
+test the_history_keeps_at_most_its_limit_of_steps ... ok
+test every_command_survives_being_written_and_read_back ... ok
+test dragging_a_value_is_one_undo_step ... ok
+seed 1: applied {"Batch": 120, "InsertClip": 111, "InsertLane": 151, "InsertMedia": 130, "InsertTrack": 151, "MoveClip": 51, "RemoveClip": 92, "RemoveLane": 137, "RemoveMedia": 95, "RemoveTrack": 67, "SetClip": 115, "SetLanePoints": 146, "SetMarkers": 177, "SetMedia": 152, "SetMeta": 297, "SetPlayback": 159, "SetPlaylists": 155, "SetTempo": 144, "SetTrack": 130}
+seed 7: applied {"Batch": 121, "InsertClip": 156, "InsertLane": 144, "InsertMedia": 150, "InsertTrack": 165, "MoveClip": 52, "RemoveClip": 118, "RemoveLane": 136, "RemoveMedia": 100, "RemoveTrack": 75, "SetClip": 141, "SetLanePoints": 143, "SetMarkers": 148, "SetMedia": 141, "SetMeta": 254, "SetPlayback": 134, "SetPlaylists": 149, "SetTempo": 147, "SetTrack": 120}
+seed 2026: applied {"Batch": 113, "InsertClip": 143, "InsertLane": 146, "InsertMedia": 159, "InsertTrack": 154, "MoveClip": 50, "RemoveClip": 117, "RemoveLane": 122, "RemoveMedia": 127, "RemoveTrack": 72, "SetClip": 106, "SetLanePoints": 111, "SetMarkers": 147, "SetMedia": 177, "SetMeta": 300, "SetPlayback": 154, "SetPlaylists": 138, "SetTempo": 151, "SetTrack": 132}
+test thousands_of_random_edits_undos_and_redos_always_land_on_the_right_valid_state ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.73s

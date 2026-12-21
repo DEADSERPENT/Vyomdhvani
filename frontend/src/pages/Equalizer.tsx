@@ -43,49 +43,51 @@ export default function Equalizer() {
   const active = params.eq.filter((b) => b.enabled !== false && Math.abs(b.gainDb) > 1e-6).length;
 
   return (
-    <div className="flex h-full flex-col gap-2.5 overflow-y-auto p-3">
+    <div className="flex h-full flex-col gap-[8px] overflow-y-auto p-[8px]">
       <Panel
-        fig="Fig. 08" title="Magnitude response" bodyClass="p-0" className="min-h-[300px] flex-1"
+        fig="Fig. 08" title="Magnitude response" bodyClass="p-0" className="min-h-[90px] flex-1"
         aside={<>
           <SlotBar />
           <AutoGain />
           {params.eqSolo != null && <span className="chip chip-on">Solo band {params.eqSolo + 1}</span>}
           <span className={`chip ${active ? "chip-on" : ""}`}>{active ? `${active} active` : "flat · bit-exact"}</span>
-          <span className="label hidden xl:inline">drag nodes · scroll = Q · double-click = zero</span>
+          
         </>}
       >
         <EqCurve selected={selected} onSelect={setSelected} />
       </Panel>
 
-      <Panel title="Band" className="shrink-0" bodyClass="flex flex-wrap items-center gap-3 p-3" aside={<span className="label hidden xl:inline">select · lamp bypasses · double-click resets</span>}>
-        <EqBandSelector
-          bands={params.eq} selected={selected} onSelect={setSelected}
-          onToggle={(i, en) => actions.patchBand(i, { enabled: en })}
-          onReset={(i) => actions.patchBand(i, { ...DEFAULT_BANDS[i], enabled: true })}
-        />
-      </Panel>
+      <div className="grid shrink-0 grid-cols-[236px_minmax(0,1fr)_360px] items-start gap-[8px]">
+        <div className="flex min-w-0 flex-col gap-[8px]">
+          <Panel title="Band" className="shrink-0" bodyClass="flex flex-wrap items-center gap-3 p-3">
+            <EqBandSelector
+              bands={params.eq} selected={selected} onSelect={setSelected}
+              onToggle={(i, en) => actions.patchBand(i, { enabled: en })}
+              onReset={(i) => actions.patchBand(i, { ...DEFAULT_BANDS[i], enabled: true })}
+            />
+          </Panel>
 
-      <Panel fig="Fig. 10" title="Presets" className="shrink-0" bodyClass="flex flex-wrap items-center gap-2 p-3" aside={<span className="label hidden xl:inline">starting points · boosts add level, match loudness before comparing</span>}>
-        {EQ_PRESETS.map((p) => (
-          <button
-            key={p.name} type="button" title={p.hint} aria-pressed={current?.name === p.name}
-            className={`btn h-[26px] px-3 ${current?.name === p.name ? "btn-signal" : ""}`}
-            onClick={() => actions.applyEqPreset(p)}
-          >
-            {p.name}
-          </button>
-        ))}
-        <button type="button" className="btn btn-ghost h-[26px] px-3" onClick={() => actions.resetEq()}><RotateCcw size={11} /> Flat</button>
-      </Panel>
+          <Panel fig="Fig. 10" title="Presets" className="shrink-0" bodyClass="flex flex-wrap items-center gap-2 p-3">
+            {EQ_PRESETS.map((p) => (
+              <button
+                key={p.name} type="button" title={p.hint} aria-pressed={current?.name === p.name}
+                className={`btn h-[26px] px-3 ${current?.name === p.name ? "btn-signal" : ""}`}
+                onClick={() => actions.applyEqPreset(p)}
+              >
+                {p.name}
+              </button>
+            ))}
+            <button type="button" className="btn btn-ghost h-[26px] px-3" onClick={() => actions.resetEq()}><RotateCcw size={11} /> Flat</button>
+          </Panel>
 
-      <div className="grid shrink-0 grid-cols-[1fr_330px] gap-2.5">
+        </div>
         <Panel
           fig="Fig. 09" title="Bands" bodyClass="p-0"
           aside={<button type="button" className="btn h-[24px] px-3" onClick={actions.resetEq}><RotateCcw size={11} /> Reset</button>}
         >
           <table className="tbl">
             <thead>
-              <tr><th className="w-8">#</th><th className="w-[72px]">Solo · On</th><th>Type</th><th className="w-28 text-right">Freq Hz</th><th className="w-24 text-right">Gain dB</th><th className="w-24 text-right">Q</th></tr>
+              <tr><th className="w-8">#</th><th className="w-[72px]">Solo · On</th><th className="w-[128px]">Type</th><th className="w-28 text-right">Freq Hz</th><th className="w-24 text-right">Gain dB</th><th className="w-24 text-right">Q</th></tr>
             </thead>
             <tbody>
               {params.eq.map((b, i) => (
@@ -119,17 +121,17 @@ export default function Equalizer() {
           </table>
         </Panel>
 
-        <Panel fig="Fig. 10" title="Output stage" bodyClass="flex flex-col gap-3 p-4" aside={<BypassSwitch stage="Limiter" label="Limiter" size="sm" active={params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterEnabled: v })} hint="1.5 ms lookahead. Off is a true bypass with no added latency." />}>
+        <Panel fig="Fig. 10" title="Output stage" bodyClass="flex flex-col gap-2 p-3" aside={<BypassSwitch stage="Limiter" label="Limiter" size="sm" active={params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterEnabled: v })} hint="1.5 ms lookahead. Off is a true bypass with no added latency." />}>
           <LevelReadout />
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start justify-between gap-2">
             <ParamFader id="params.gainDb" value={params.gainDb} onChange={(v) => actions.patchParams({ gainDb: v })} />
             <div className="flex flex-col items-center gap-1">
               <span className="label-b !text-[10.5px] !tracking-[0.12em]">Output</span>
-              <PeakMeter className="h-[150px] w-[64px]" ariaLabel="Output peak meter in dBFS" />
+              <PeakMeter className="h-[110px] w-[64px]" ariaLabel="Output peak meter in dBFS" />
             </div>
             <div className="flex flex-col items-center gap-1">
               <span className="label-b !text-[10.5px] !tracking-[0.12em]">Limiter</span>
-              <GainReductionMeter orientation="vertical" rangeDb={12} className="h-[150px] w-[52px]" label="Limiter gain reduction" />
+              <GainReductionMeter orientation="vertical" rangeDb={12} className="h-[110px] w-[60px]" label="Limiter gain reduction" />
             </div>
             <ParamKnob id="params.limiterCeilingDb" value={params.limiterCeilingDb} disabled={!params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterCeilingDb: v })} />
           </div>

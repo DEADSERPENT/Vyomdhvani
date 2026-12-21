@@ -1,0 +1,32 @@
+// Browser-preview check of the Spatial split view: open it, check the plan and front panes, select a speaker. OUT for a screenshot.
+import puppeteer from "puppeteer-core";
+
+const BASE = process.env.BASE ?? "http://127.0.0.1:1421";
+const CHROME = process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox"] });
+const page = await browser.newPage();
+await page.setViewport({ width: Number(process.env.W ?? 1600), height: Number(process.env.H ?? 900), deviceScaleFactor: 1 });
+await page.goto(BASE, { waitUntil: "domcontentloaded", timeout: 60000 });
+await wait(2500);
+await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /^\s*open\s*$/i.test(b.textContent))?.click());
+await wait(1800);
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("04"))?.click());
+await wait(3000);
+const group = await page.$('[aria-label="Camera view"]');
+const buttons = await group.$$("button");
+let split = null;
+for (const b of buttons) if ((await b.evaluate((e) => e.textContent.trim())) === "split") split = b;
+await split.click();
+await wait(1500);
+const panes = await page.$('aside[aria-label="Plan and front views"]');
+console.log("panes shown:", !!panes);
+const speakers = await page.$$eval('aside[aria-label="Plan and front views"] g.cursor-pointer', (g) => g.length);
+console.log("speaker marks:", speakers);
+const first = await page.$('aside[aria-label="Plan and front views"] g.cursor-pointer');
+await first.click();
+await wait(300);
+console.log("selected:", await page.$eval('aside[aria-label="Plan and front views"]', (a) => a.textContent.match(/Selected(.*)$/)?.[1] ?? ""));
+await page.screenshot({ path: process.env.OUT ?? "split.png" });
+await browser.close();
+process.exit(panes && speakers >= 2 ? 0 : 1);

@@ -17,18 +17,18 @@ export const TOKENS = {
     ticks: 11,
     /** Width of the column the knob and its label sit in, beyond the dial. */
     columnExtra: 28,
-    minColumn: 84,
+    minColumn: 86,
     /** Pointer travel for a full sweep, px. */
     dragSpanPx: 180,
     /** Fine adjustment (Shift or Ctrl) is this many times slower. */
     fineRatio: 8,
   },
   fader: {
-    width: 56,
-    column: 64,
-    height: 150,
-    capHeight: 22,
-    capWidth: 28,
+    width: 72,
+    column: 80,
+    height: 180,
+    capHeight: 34,
+    capWidth: 34,
   },
   meter: {
     floorDb: -60,
@@ -41,13 +41,13 @@ export const TOKENS = {
     /** Segment colour by level: above `db` the colour applies. */
     zones: [
       { above: -3, color: "signal" },
-      { above: -12, color: "amber" },
-      { above: -30, color: "bone" },
+      { above: -9, color: "amber" },
+      { above: -20, color: "bone" },
       { above: -Infinity, color: "oxide" },
     ] as const,
   },
-  field: { height: 24 },
-  switch: { height: 26, heightSmall: 22 },
+  field: { height: 28 },
+  switch: { height: 20, heightSmall: 20 },
   motion: {
     /** Short state transitions: hover, focus, arc colour. */
     quickMs: 120,

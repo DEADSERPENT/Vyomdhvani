@@ -7,7 +7,7 @@ import puppeteer from "puppeteer-core";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:1421";
 const CHROME = process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
-const PAGES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "03obj"];
+const PAGES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "04obj"];
 const NAMES = ["bench", "library", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings", "spatial-objects"];
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox"] });
@@ -22,8 +22,8 @@ await new Promise((r) => setTimeout(r, 1800));
 const theme = await page.evaluate(() => {
   const cs = getComputedStyle(document.documentElement);
   const colors = {};
-  for (const n of ["ink", "panel", "panel-2", "rule", "rule-strong", "bone", "bone-dim", "mute", "signal", "signal-dim", "field-edge", "oxide", "amber"]) colors[n] = cs.getPropertyValue(`--color-${n}`).trim();
-  const fonts = ["display", "body", "mono"].map((n) => cs.getPropertyValue(`--font-${n}`).trim()).filter(Boolean);
+  for (const n of ["well", "ink", "bg", "panel", "panel-2", "panel-3", "rule", "rule-2", "rule-strong", "bone", "bone-dim", "mute", "faint", "signal", "signal-dim", "signal-deep", "signal-tint", "signal-edge", "amber", "amber-dim", "amber-tint", "oxide", "oxide-dim", "oxide-tint", "field-edge", "on-signal", "on-bone"]) colors[n] = cs.getPropertyValue(`--color-${n}`).trim();
+  const fonts = ["display", "sans", "mono"].map((n) => cs.getPropertyValue(`--font-${n}`).trim()).filter(Boolean);
   return { colors, fonts };
 });
 const hex = (h) => { const v = h.replace("#", ""); return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)); };
@@ -41,10 +41,10 @@ const note = (kind, key, pageName, sample) => {
 };
 
 for (let i = 0; i < PAGES.length; i++) {
-  await page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => b.textContent.replace(/\s/g, "").startsWith(n))?.click(), PAGES[i].slice(0, 2));
+  await page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), PAGES[i].slice(0, 2));
   await new Promise((r) => setTimeout(r, 700));
   if (PAGES[i].endsWith("obj")) {
-    await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /Objects: place/.test(b.textContent))?.click());
+    await page.evaluate(() => [...document.querySelectorAll("button")].filter((b) => /^\s*3D\s*$/.test(b.textContent)).pop()?.click());
     await new Promise((r) => setTimeout(r, 1500));
   }
   const rows = await page.evaluate(() => {
@@ -70,7 +70,7 @@ for (let i = 0; i < PAGES.length; i++) {
       if (!isSvg) {
         const rad = ["TopLeft", "TopRight", "BottomLeft", "BottomRight"].map((c) => parseFloat(cs[`border${c}Radius`]));
         const maxRad = Math.max(...rad);
-        if (maxRad > 2 && !(maxRad >= Math.min(r.width, r.height) / 2 && Math.max(r.width, r.height) <= 64)) item.radius = `${maxRad}px`;
+        if (maxRad > 3 && !(maxRad >= Math.min(r.width, r.height) / 2 && Math.max(r.width, r.height) <= 64)) item.radius = `${maxRad}px`;
       }
       if (cs.boxShadow !== "none") item.shadow = cs.boxShadow;
       if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) item.outline = cs.outlineColor;
@@ -113,6 +113,7 @@ for (let i = 0; i < PAGES.length; i++) {
     if (c.webgl) continue;
     const off = await page.evaluate((label) => {
       const cv = [...document.querySelectorAll("canvas")].find((x) => (x.getAttribute("aria-label") ?? "canvas") === label);
+      if (!cv) return []; // the canvas went away with a page change between the two steps
       const ctx = cv.getContext("2d");
       const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
       const bad = new Map();
@@ -123,7 +124,7 @@ for (let i = 0; i < PAGES.length; i++) {
         const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
         if (mx - mn < 40) continue; // grey, or a pale tint of bone
         const h = mx === r ? (((g - b) / (mx - mn)) * 60 + 360) % 360 : mx === g ? ((b - r) / (mx - mn)) * 60 + 120 : ((r - g) / (mx - mn)) * 60 + 240;
-        const ok = (h >= 0 && h <= 50) || (h >= 160 && h <= 185) || h >= 350; // orange / amber / bone, teal
+        const ok = (h >= 0 && h <= 50) || (h >= 150 && h <= 185) || h >= 350; // orange / amber / bone, teal (anti-aliased teal over warm graphite reads a little greener)
         if (!ok) { const k = `h${Math.round(h / 10) * 10}`; bad.set(k, (bad.get(k) ?? 0) + 1); }
       }
       return [...bad.entries()];

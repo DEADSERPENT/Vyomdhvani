@@ -22,8 +22,8 @@ const chrome = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Applic
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const PAGES = [
-  ["01", "Bench"], ["02", "Library"], ["03", "Spatial"], ["04", "EQ"], ["05", "DSP"],
-  ["06", "Mastering"], ["07", "Devices"], ["08", "Export"], ["09", "Guide"], ["10", "Settings"], ["03o", "Spatial (objects)"],
+  ["01", "Bench"], ["02", "Library"], ["03", "Studio"], ["04", "Spatial"], ["05", "EQ"], ["06", "DSP"],
+  ["07", "Mastering"], ["08", "Devices"], ["09", "Export"], ["10", "Guide"], ["11", "Settings"], ["04o", "Spatial (objects)"],
 ];
 
 const realApp = process.env.REAL_APP;
@@ -44,7 +44,7 @@ if (!realApp) {
   await click(() => [...document.querySelectorAll("button")].find((b) => /^open$/i.test(b.textContent.trim()))?.click());
   await sleep(2500);
 }
-const go = (no) => click((n) => [...document.querySelectorAll("nav button")].find((b) => b.textContent.replace(/\s/g, "").startsWith(n))?.click(), no);
+const go = (no) => click((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), no);
 await go("02");
 await sleep(500);
 if (!realApp) {
@@ -56,9 +56,9 @@ const report = [];
 const all = [];
 for (const [no, name] of PAGES) {
   await go(no.slice(0, 2));
-  await sleep(no === "03" ? 6000 : 1800);
+  await sleep(no === "04" ? 6000 : 1800);
   if (no === "03o") {
-    await click(() => [...document.querySelectorAll("button")].find((x) => /Objects: place/.test(x.textContent))?.click());
+    await click(() => [...document.querySelectorAll("button")].filter((x) => /^\s*3D\s*$/.test(x.textContent)).pop()?.click());
     await sleep(2500);
   }
   if (no === "03") {
@@ -87,7 +87,10 @@ for (const [no, name] of PAGES) {
       const cs = getComputedStyle(e);
       const outlined = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0;
       const shadow = cs.boxShadow && cs.boxShadow !== "none";
-      if (!outlined && !shadow && !e.matches("input[type=range]")) bad.push({ what: "no visible focus indicator", el: e.outerHTML.slice(0, 110) });
+      // a knob or fader draws its amber focus ring as a child of the slider (it hugs the dial or the cap): that ring must be lit
+      const ring = e.querySelector(".knob-focus, .fader-focus");
+      const drawnRing = ring ? parseFloat(getComputedStyle(ring).opacity) === 1 : false;
+      if (!outlined && !shadow && !drawnRing && !e.matches("input[type=range]")) bad.push({ what: "no visible focus indicator", el: e.outerHTML.slice(0, 110) });
     }
     return { controls: els.length, problems: bad.slice(0, 8), problemCount: bad.length };
   });

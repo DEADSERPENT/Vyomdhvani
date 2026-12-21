@@ -1,12 +1,10 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, AlertTriangle, AudioLines, BookOpen, FolderOpen, Gauge, Headphones, Info, Library as LibraryIcon, Orbit, Redo2, Settings2, SlidersVertical, Undo2, Upload, X, type LucideIcon } from "lucide-react";
+import { Info, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./services/audioBridge";
-import { Transport } from "./components/Transport";
-import { channelNames, fmtRate, fmtTime } from "./lib/format";
-import { describeSignalPath } from "./lib/signalPath";
-import { actions, useStore, type PageId } from "./lib/store";
+import { ControlBar, PAGES, ViewBar } from "./components/Frame";
+import { actions, store, useStore } from "./lib/store";
 import Bench from "./pages/Bench";
 import Devices from "./pages/Devices";
 import Dsp from "./pages/Dsp";
@@ -16,156 +14,15 @@ import Guide from "./pages/Guide";
 import Library from "./pages/Library";
 import Mastering from "./pages/Mastering";
 import Settings from "./pages/Settings";
+import Studio from "./pages/Studio";
 import { loadHead } from "./lib/headCache";
 
 const SpatialLab = lazy(() => import("./pages/SpatialLab"));
 
 const VERSION = "0.1.0";
 
-const PAGES: { id: PageId; no: string; label: string; icon: LucideIcon }[] = [
-  { id: "bench", no: "01", label: "Bench", icon: Activity },
-  { id: "library", no: "02", label: "Library", icon: LibraryIcon },
-  { id: "spatial", no: "03", label: "Spatial", icon: Orbit },
-  { id: "eq", no: "04", label: "EQ", icon: SlidersVertical },
-  { id: "dsp", no: "05", label: "DSP", icon: AudioLines },
-  { id: "mastering", no: "06", label: "Mastering", icon: Gauge },
-  { id: "devices", no: "07", label: "Devices", icon: Headphones },
-  { id: "export", no: "08", label: "Export", icon: Upload },
-  { id: "guide", no: "09", label: "Guide", icon: BookOpen },
-  { id: "settings", no: "10", label: "Settings", icon: Settings2 },
-];
-
-function Glyph({ size = 30 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      <circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" strokeWidth="1.2" />
-      <circle cx="16" cy="16" r="1.6" fill="currentColor" />
-      <motion.circle cx="16" cy="5" r="3" fill="#ff5a36" style={{ originX: "16px", originY: "16px" }} animate={{ rotate: 360 }} transition={{ duration: 14, repeat: Infinity, ease: "linear" }} />
-    </svg>
-  );
-}
-
-function Rail({ onAbout }: { onAbout: () => void }) {
-  const page = useStore((s) => s.page);
-  return (
-    <nav className="rail-chassis flex w-[128px] shrink-0 flex-col items-center justify-between py-3" aria-label="Sections">
-      <div className="flex flex-col items-center gap-5">
-        <button type="button" onClick={onAbout} aria-label="About Vyomdhvani" className="cursor-pointer border-0 bg-transparent p-0 text-bone transition-colors hover:text-signal">
-          <Glyph />
-        </button>
-        <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
-          {PAGES.map((p) => {
-            const on = p.id === page;
-            return (
-              <li key={p.id}>
-                <button
-                  type="button" onClick={() => actions.setPage(p.id)} aria-current={on ? "page" : undefined} title={`${p.label}`}
-                  className="rail-key" data-on={on}
-                >
-                  <span className="hw-led" data-on={on} style={{ width: 6, height: 6 }} />
-                  <p.icon size={16} strokeWidth={1.6} aria-hidden />
-                  <span className="rail-legend"><span className="num">{p.no}</span>{p.label}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-      <div className="flex flex-col items-center gap-3">
-        <span className="label hidden normal-case [writing-mode:vertical-rl] rotate-180 tracking-[0.2em] [@media(min-height:1000px)]:block">Deadserpent Studios</span>
-        <span className="label num">v{VERSION}</span>
-      </div>
-    </nav>
-  );
-}
-
-/** Where the audio comes from, what happens to it, where it goes and what is rendered. All from the engine. */
-function SignalStrip() {
-  const track = useStore((s) => s.track);
-  const status = useStore((s) => s.status);
-  const mode = useStore((s) => s.mode);
-  const devices = useStore((s) => s.devices);
-  const deviceId = useStore((s) => s.deviceId);
-  const lowLatency = useStore((s) => s.lowLatency);
-  const p = describeSignalPath({ track, status, mode, devices, deviceId });
-  const cell = (k: string, v: string, title?: string) => (
-    <div className="min-w-0 border-l border-rule pl-3" title={title ?? v}>
-      <div className="label">{k}</div>
-      <div className="num num-wrap line-clamp-2 text-[12.5px] leading-[1.25] text-bone [@media(max-height:700px)]:line-clamp-1">{v}</div>
-    </div>
-  );
-  const live = p.engine === "playing";
-  return (
-    <div className="lcd flex flex-col items-end gap-1 px-3 py-1.5" aria-label="Signal path">
-      <div className="grid grid-cols-[auto_minmax(0,190px)_minmax(0,250px)] items-start gap-x-4 min-[1180px]:grid-cols-[auto_minmax(0,190px)_minmax(0,250px)_minmax(0,120px)] min-[1500px]:grid-cols-[auto_minmax(0,120px)_minmax(0,190px)_minmax(0,250px)_minmax(0,150px)]">
-        <div className="pr-1" title={`Engine ${p.engine}`}>
-          <div className="label">Engine</div>
-          <div className={`flex items-center gap-2 text-[13px] ${p.engine === "stalled" ? "text-signal" : live ? "text-signal" : "text-bone-dim"}`}>
-            <span className={`inline-block h-[7px] w-[7px] rounded-full ${live ? "pulse bg-signal" : p.engine === "stalled" ? "bg-signal" : "bg-mute"}`} />
-            <span className="uppercase tracking-[0.1em]">{p.engine}</span>
-          </div>
-        </div>
-        <div className="hidden min-[1500px]:block">{cell("Input", p.input)}</div>
-        {cell("Processing", p.processing)}
-        <div className="min-w-0 border-l border-rule pl-3" title={`${p.device} · WASAPI shared mode${lowLatency ? ", low-latency period" : ""}`}>
-          <div className="label flex flex-wrap items-center gap-x-1.5">
-            <span>Output device</span>
-            {p.deviceDefault && <span className="chip [@media(max-height:700px)]:hidden">Default</span>}
-            <span className="chip chip-on">{lowLatency ? "Shared · low latency" : "Shared"}</span>
-          </div>
-          <div className="num num-wrap line-clamp-2 text-[12.5px] leading-[1.25] text-bone [@media(max-height:700px)]:line-clamp-1">{p.deviceName}</div>
-        </div>
-        <div className="hidden min-[1180px]:block">{cell("Rendered", p.output)}</div>
-      </div>
-      {p.warning && (
-        <p className="m-0 flex items-center gap-1.5 text-[12px] text-amber" role="status"><AlertTriangle size={12} />{p.warning}</p>
-      )}
-    </div>
-  );
-}
-
-function UndoRedo() {
-  const undo = useStore((s) => s.undoDepth);
-  const redo = useStore((s) => s.redoDepth);
-  return (
-    <div className="flex shrink-0 items-center" role="group" aria-label="Edit history">
-      <button type="button" className="btn btn-ghost h-[34px] w-[34px] p-0" disabled={!undo} onClick={() => actions.undo()} aria-label="Undo" title={undo ? `Undo (Ctrl+Z), ${undo} step${undo === 1 ? "" : "s"}` : "Nothing to undo"}><Undo2 size={14} /></button>
-      <button type="button" className="btn btn-ghost h-[34px] w-[34px] p-0" disabled={!redo} onClick={() => actions.redo()} aria-label="Redo" title={redo ? `Redo (Ctrl+Y), ${redo} step${redo === 1 ? "" : "s"}` : "Nothing to redo"}><Redo2 size={14} /></button>
-    </div>
-  );
-}
-
-function Header() {
-  const track = useStore((s) => s.track);
-  const page = useStore((s) => s.page);
-  const title = PAGES.find((p) => p.id === page)!;
-
-  return (
-    <header className="chassis-top flex h-[78px] shrink-0 items-center justify-between gap-4 px-5 max-[1279px]:px-4 [@media(max-height:700px)]:h-[68px]">
-      <div className="min-w-0">
-        <div className="label mb-0.5 flex items-center gap-2 text-[10.5px]">
-          <span className="fig">{title.no}</span><span>{title.label === "EQ" ? "Equaliser" : title.label === "Spatial" ? "Spatial lab" : title.label === "Mastering" ? "Mastering lab" : title.label}</span>
-        </div>
-        {track ? (
-          <>
-            <h1 className="display-i m-0 truncate text-[26px] text-bone max-[1279px]:text-[24px] [@media(max-height:700px)]:text-[22px]" title={track.path}>{track.name.replace(/\.[^.]+$/, "")}</h1>
-            <p className="label num m-0 mt-0.5 normal-case tracking-[0.04em]">
-              {track.codec} · {fmtRate(track.sampleRate)} · {channelNames(track.layout ?? "stereo").length === track.channels ? track.layout : `${track.channels} ch`}
-              {track.bits ? ` · ${track.bits}-bit` : ""}{track.durationSecs ? ` · ${fmtTime(track.durationSecs, false)}` : ""}
-            </p>
-          </>
-        ) : (
-          <h1 className="display-i m-0 text-[26px] text-mute max-[1279px]:text-[24px]">No track loaded</h1>
-        )}
-      </div>
-      <div className="flex min-w-0 shrink items-center gap-5 max-[1279px]:gap-3">
-        <SignalStrip />
-        <UndoRedo />
-        <button type="button" className="btn btn-signal shrink-0" onClick={() => void actions.openTrack()}><FolderOpen size={13} /> Open</button>
-      </div>
-    </header>
-  );
-}
+/** The keys a focused slider keeps for itself. */
+const SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 
 function About({ onClose }: { onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -189,22 +46,23 @@ function About({ onClose }: { onClose: () => void }) {
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} role="dialog" aria-modal aria-label="About Vyomdhvani" onKeyDown={trap}
     >
       <motion.div
-        ref={box} className="panel w-[560px] p-8" initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 8, opacity: 0 }}
+        ref={box} className="plate w-[560px] p-8" initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 8, opacity: 0 }}
         transition={{ type: "spring", stiffness: 420, damping: 34 }} onClick={(e) => e.stopPropagation()}
       >
-        <button type="button" aria-label="Close" onClick={onClose} className="btn btn-ghost absolute top-3 right-3 h-7 w-7 p-0"><X size={14} /></button>
-        <div className="mb-4 text-bone"><Glyph size={40} /></div>
-        <h2 className="display m-0 text-[60px] text-bone">Vyom<em className="display-i text-signal">dhvani</em></h2>
-        <p className="label mt-1 mb-5">Professional spatial audio workstation</p>
-        <p className="m-0 mb-6 text-[13.5px] leading-[1.7] text-bone-dim">
-          A professional audio production environment for precision binaural rendering, spatial audio processing, and multichannel speaker-array workflows.
+        <button type="button" aria-label="Close" onClick={onClose} className="btn btn-ghost absolute top-3 right-3 !h-7 !w-7 p-0"><X size={14} /></button>
+        <img src="/brand/symbol-640.webp" srcSet="/brand/symbol-640.webp 1x, /brand/symbol-1280.webp 2x" width={220} alt="" draggable={false} className="mb-2 -ml-2 block" />
+        <h2 className="display m-0 text-[64px] text-bone">Vyom<em className="display-it text-signal">dhvani</em></h2>
+        <p className="m-0 mt-2 text-[22px] leading-none text-bone display-it">Sound Beyond Boundaries.</p>
+        <p className="label mt-3 mb-5">Spatial audio workstation</p>
+        <p className="m-0 mb-6 text-[14px] leading-[1.6] text-bone-dim">
+          A spatial audio workstation for sound designers and engineers: precision binaural rendering, spatial processing, mastering and multichannel speaker-array work, all in one measured signal path.
         </p>
         <dl className="m-0 mb-1 flex flex-col gap-3">
-          <div><dt className="label">Developed by</dt><dd className="m-0 mt-0.5 text-[15px] text-bone">Deadserpent Studios</dd></div>
-          <div><dt className="label">Version</dt><dd className="num m-0 mt-0.5 text-[15px] text-bone">{VERSION}</dd></div>
+          <div><dt className="label">Developed by</dt><dd className="m-0 mt-0.5 text-[14px] text-bone">Deadserpent Studios</dd></div>
+          <div><dt className="label">Version</dt><dd className="num m-0 mt-0.5 text-[13px] text-bone">{VERSION}</dd></div>
         </dl>
         <div className="mt-6 flex items-center justify-between gap-4 border-t border-rule pt-3">
-          <p className="label m-0 normal-case tracking-[0.02em]">© 2026 Deadserpent Studios. All rights reserved.</p>
+          <p className="cap m-0 !text-[11px]">© 2026 Deadserpent Studios. All rights reserved.</p>
           <span className="flex shrink-0 items-center gap-2">
             <button type="button" className="btn" onClick={() => { onClose(); actions.setPage("settings"); }}>System information</button>
             <button type="button" className="btn" onClick={() => { onClose(); actions.openGuide("licences"); }}>Licences</button>
@@ -212,6 +70,68 @@ function About({ onClose }: { onClose: () => void }) {
         </div>
       </motion.div>
     </motion.div>
+  );
+}
+
+/** Offered at start-up when the last run did not close cleanly and left an autosave behind. */
+function RecoveryPrompt() {
+  const r = useStore((s) => s.recovery);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!r) return;
+    const before = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>("button.btn-signal")?.focus(); // the safe choice is the default
+    return () => before?.focus?.();
+  }, [r]);
+  if (!r) return null;
+  const when = new Date(r.savedAt * 1000).toLocaleString();
+  const tracks = r.session.queue.length;
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="recovery-title" aria-describedby="recovery-body">
+      <div ref={box} className="plate w-[480px] p-6">
+        <div className="fig mb-2">Recovery</div>
+        <h2 id="recovery-title" className="display m-0 text-[30px] text-bone">Restore your unsaved work?</h2>
+        <p id="recovery-body" className="mt-2 mb-5 text-[14px] leading-[1.55] text-bone-dim">
+          Vyomdhvani did not close normally last time. The work was autosaved on {when}
+          {r.session.name ? ` as “${r.session.name}”` : ""}, with {tracks} track{tracks === 1 ? "" : "s"} in the queue and its processing settings.
+        </p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={() => void actions.discardRecovery()}>Discard</button>
+          <button type="button" className="btn btn-signal" onClick={() => void actions.restoreRecovery()}>Restore</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Offered at start-up when the studio's last run ended with unsaved work: restore it or let it go. */
+function StudioRecoveryPrompt() {
+  const r = useStore((s) => s.studioRecovery);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!r) return;
+    const before = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>("button.btn-signal")?.focus(); // the safe choice is the default
+    return () => before?.focus?.();
+  }, [r]);
+  if (!r) return null;
+  const when = new Date(r.savedAt * 1000).toLocaleString();
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="studio-recovery-title" aria-describedby="studio-recovery-body">
+      <div ref={box} className="plate w-[480px] p-6">
+        <div className="fig mb-2">Studio recovery</div>
+        <h2 id="studio-recovery-title" className="display m-0 text-[30px] text-bone">Restore your studio session?</h2>
+        <p id="studio-recovery-body" className="mt-2 mb-5 text-[14px] leading-[1.55] text-bone-dim">
+          The studio did not close normally. “{r.name}” was kept on {when}, with {r.tracks} track{r.tracks === 1 ? "" : "s"} and {r.clips} clip{r.clips === 1 ? "" : "s"}.
+          {r.path ? " The saved session file stays as it is until you save." : ""}
+          {r.missing ? ` ${r.missing} audio file${r.missing === 1 ? " is" : "s are"} no longer where the session says.` : ""}
+        </p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={() => void actions.resolveStudioRecovery(false)}>Discard</button>
+          <button type="button" className="btn btn-signal" onClick={() => void actions.resolveStudioRecovery(true)}>Restore</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -224,7 +144,7 @@ function Overlays() {
       {busy && (
         <div className="pointer-events-none fixed inset-x-0 top-0 z-40">
           <div className="relative h-[2px] overflow-hidden bg-rule"><div className="busy-bar absolute inset-0" /></div>
-          <span className="label absolute top-3 right-6 bg-ink px-2 py-1 text-signal">{busy}…</span>
+          <span className="label absolute top-3 right-6 bg-bg px-2 py-1 text-signal">{busy}…</span>
         </div>
       )}
       <AnimatePresence>
@@ -232,7 +152,7 @@ function Overlays() {
           <motion.div
             key={notice.text} role={notice.tone === "error" ? "alert" : "status"}
             initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-            className={`panel fixed top-[52px] right-6 z-40 max-w-[460px] px-4 py-3 text-[12.5px] leading-[1.6] ${notice.tone === "error" ? "!border-signal text-bone" : ""}`}
+            className={`plate fixed top-[72px] right-6 z-40 max-w-[460px] px-4 py-3 text-[13px] leading-[1.5] ${notice.tone === "error" ? "!border-signal text-bone" : ""}`}
           >
             {notice.tone === "error" && <span className="fig mr-2">Error</span>}{notice.text}
           </motion.div>
@@ -270,11 +190,16 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t?.closest?.("input, select, textarea") && e.key !== "Escape") return;
+      const field = t?.closest?.("input, select, textarea") as HTMLInputElement | null;
+      // typing in a field keeps its keys. A slider only uses the keys that move it, so Space, undo and the rest still work after one is dragged
+      const slider = field?.tagName === "INPUT" && field.type === "range";
+      if (field && e.key !== "Escape" && !(slider && !SLIDER_KEYS.has(e.key))) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const k = e.key.toLowerCase();
-        if (!e.shiftKey && k === "s") { e.preventDefault(); void actions.saveSession(); }
-        else if (!e.shiftKey && k === "o") { e.preventDefault(); void actions.openSession(); }
+        const studio = store.get().page === "studio";
+        if (!e.shiftKey && k === "s") { e.preventDefault(); void (studio ? actions.studioSave() : actions.saveSession()); }
+        else if (e.shiftKey && k === "s" && studio) { e.preventDefault(); void actions.studioSave(true); }
+        else if (!e.shiftKey && k === "o") { e.preventDefault(); void (studio ? actions.studioOpen() : actions.openSession()); }
         else if (k === "z" && !e.shiftKey) { e.preventDefault(); actions.undoAny(); }
         else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); actions.redoAny(); }
         return;
@@ -285,17 +210,17 @@ export default function App() {
       else if (e.key === "ArrowLeft" || e.key.toLowerCase() === "j") actions.nudge(-5);
       else if (e.key === "Escape") setAbout(false);
       else if (/^[1-9]$/.test(e.key)) actions.setPage(PAGES[Number(e.key) - 1].id);
-      else if (e.key === "0") actions.setPage(PAGES[9].id);
+      else if (e.key === "0") actions.setPage(PAGES[PAGES.length - 1].id);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   return (
-    <div className="flex h-full">
-      <Rail onAbout={() => setAbout(true)} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Header />
+    <div className="flex h-full flex-col overflow-hidden">
+      <ViewBar onAbout={() => setAbout(true)} />
+      <ControlBar />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <main className="relative min-h-0 flex-1 overflow-hidden">
           <AnimatePresence mode="wait">
             <motion.div
@@ -306,6 +231,7 @@ export default function App() {
               <Suspense fallback={<div className="label grid h-full place-items-center">Loading…</div>}>
                 {page === "bench" && <Bench />}
                 {page === "library" && <Library />}
+                {page === "studio" && <Studio />}
                 {page === "spatial" && <SpatialLab />}
                 {page === "eq" && <Equalizer />}
                 {page === "dsp" && <Dsp />}
@@ -318,11 +244,12 @@ export default function App() {
             </motion.div>
           </AnimatePresence>
         </main>
-        <Transport />
       </div>
       <button type="button" aria-label="About" onClick={() => setAbout(true)} className="sr-only"><Info /></button>
       <AnimatePresence>{about && <About onClose={() => setAbout(false)} />}</AnimatePresence>
       <Overlays />
+      <RecoveryPrompt />
+      <StudioRecoveryPrompt />
     </div>
   );
 }

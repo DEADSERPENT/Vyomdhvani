@@ -1,6 +1,7 @@
 # VYOMDHVANI
 
-**Professional Spatial Audio Workstation**
+**Spatial Audio Workstation**  
+*Sound Beyond Boundaries.*
 
 Developed by **Deadserpent Studios**
 

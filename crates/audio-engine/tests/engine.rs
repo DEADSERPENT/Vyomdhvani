@@ -382,6 +382,7 @@ fn live_and_offline_graph_outputs_match() {
             max_diff = max_diff.max((a[c] - b[c]).abs());
         }
     }
+    println!("RG-05 max live-vs-offline difference: {max_diff:e} (tolerance 1e-6, 6 channels, frames 600..40000)");
     assert!(max_diff < 1e-6, "live vs offline differ by {max_diff}");
     let _ = std::fs::remove_file(path);
 }

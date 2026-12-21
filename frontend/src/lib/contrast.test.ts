@@ -29,13 +29,13 @@ describe("theme contrast (WCAG 2.2)", () => {
     expect(contrast(C.ink, C.signal)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("form field borders, the only boundary of an input, reach 3:1 on both surfaces", async () => {
+  it("the field edge token reaches 3:1 on both surfaces and is what a field shows on hover; at rest a field is set into the panel as a smoked-glass well", async () => {
     const mod = "node:fs";
     const fs = (await import(/* @vite-ignore */ mod)) as { readFileSync: (p: string, e: string) => string };
     const css = fs.readFileSync("src/styles/index.css", "utf8");
     const edge = /--color-field-edge:\s*(#[0-9a-fA-F]{6})/.exec(css)?.[1];
     expect(edge).toBeTruthy();
-    expect(css).toMatch(/\.field\s*{[^}]*border:\s*1px solid var\(--color-field-edge\)/);
+    expect(css).toMatch(/\.field:hover\s*{[^}]*border-color:\s*var\(--color-field-edge\)/);
     for (const surface of ["ink", "panel"] as const) expect(contrast(edge!, C[surface])).toBeGreaterThanOrEqual(3);
   });
 });

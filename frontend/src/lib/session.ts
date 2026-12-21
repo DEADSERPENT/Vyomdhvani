@@ -28,6 +28,53 @@ export interface SessionLoad {
   missing: string[];
 }
 
+/** Work left by a run that did not close cleanly: the last autosave, offered for restoring. */
+export interface RecoveryInfo {
+  session: SessionDoc;
+  /** Queue entries that are no longer on disk. */
+  missing: string[];
+  /** Unix seconds when the autosave was written. */
+  savedAt: number;
+}
+
+/** One version of a session kept by the backup system. */
+export interface BackupItem {
+  project: string;
+  name: string;
+  version: number;
+  /** Unix seconds. */
+  created: number;
+  bytes: number;
+  path: string;
+}
+
+export interface TemplateItem {
+  name: string;
+  /** Unix seconds. */
+  modified: number;
+  tracks: number;
+}
+
+/** A queue entry that was not where the session said, and the file found for it. */
+export interface RelinkMatch {
+  index: number;
+  from: string;
+  to: string;
+}
+
+/** What collecting a session into a folder did. */
+export interface Consolidated {
+  /** The session file written in the folder. */
+  sessionPath: string;
+  /** The session with every file now pointing at its copy. */
+  session: SessionDoc;
+  copied: number;
+  alreadyThere: number;
+  bytes: number;
+  /** Files that could not be found and so were not copied. */
+  missing: string[];
+}
+
 /** Loudness-matched A/B: what the engine measured, and the gain that levels the original with the processed signal. */
 export interface AbMatch {
   processedLufs: number;

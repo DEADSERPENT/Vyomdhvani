@@ -1,0 +1,7 @@
+block 480 frames = 10000 us
+ tracks   median us      p99 us    worst us  budget (release): median <= 10 % (20 % at 64 tracks), p99 < 50 % of the block
+      8       140.2       315.0       682.7
+     16       254.8       612.7      2118.7
+     32       512.4      1071.8      1458.5
+     64      1061.4      1971.0      2946.0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.28s

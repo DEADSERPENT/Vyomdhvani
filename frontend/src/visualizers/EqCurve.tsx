@@ -66,7 +66,7 @@ export function EqCurve({ selected, onSelect }: { selected: number; onSelect: (i
   const ref = useCanvas(
     (ctx, w, h) => {
       size.current = { w, h };
-      ctx.font = "11px 'Martian Mono Variable', monospace";
+      ctx.font = "9px 'Martian Mono Variable', monospace";
       ctx.textBaseline = "middle";
       // grid
       for (let db = -DB_RANGE; db <= DB_RANGE; db += 6) {

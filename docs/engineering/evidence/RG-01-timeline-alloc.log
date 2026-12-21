@@ -1,0 +1,4 @@
+test the_counter_sees_an_allocation_made_on_purpose ... ok
+RG-01: 4000 callbacks of 480 frames on a stress timeline of 8 tracks: 0 allocations inside the callback
+test gate_rg01_no_allocation_on_the_render_path_under_stress ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.90s

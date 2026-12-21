@@ -3,6 +3,7 @@
 // devices; it does not produce audio.
 
 import { cloneFx } from "../lib/fxDefaults";
+import { studioMock } from "./studioMock";
 import type { Analysis, Band, ChannelTestEvent, Mode, Params, Sofa, Status, Track, Venue } from "./types";
 
 type Cb = (p: unknown) => void;
@@ -149,6 +150,10 @@ const MOCK_VENUES: Venue[] = VENUE_ROWS.map(([name, description, rt60, decay, pr
 const outputFor = (m: Mode) => (m.kind === "upmix" ? m.layout : m.kind === "objects" ? (m.target === "headphones" ? "stereo" : m.target) : "stereo");
 
 let mockSofa: Sofa | null = null;
+let mockAutosaves = 0;
+const mockBackups: { project: string; name: string; version: number; created: number; bytes: number; path: string }[] = [];
+const mockBackupText = new Map<string, string>();
+const mockTemplates = new Map<string, Record<string, unknown>>();
 let mockSessionFile: string | null = null;
 let mockLayoutFile = "";
 
@@ -185,6 +190,12 @@ const MOCK_DEVICE_IDS = [
 
 export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   await sleep(30);
+  if (cmd.startsWith("studio_")) {
+    const r = studioMock(cmd, a);
+    // the studio's timeline is what the engine plays once it is prepared
+    if (cmd === "studio_prepare") { sim.track = r as Track; sim.pos = 0; sim.state = "paused"; }
+    return r;
+  }
   switch (cmd) {
     case "list_devices":
       return [
@@ -329,6 +340,77 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
     case "session_load": {
       if (!mockSessionFile) throw new Error("cannot read the session file: not found");
       return { session: JSON.parse(mockSessionFile), missing: [] };
+    }
+    // Autosave and recovery. In the browser preview, work to recover can be staged in localStorage under
+    // "vyomdhvani.mock.recovery" (a JSON RecoveryInfo) to exercise the restore prompt.
+    case "recovery_pending": {
+      try { return JSON.parse(localStorage.getItem("vyomdhvani.mock.recovery") ?? "null"); } catch { return null; }
+    }
+    case "recovery_resolve": {
+      localStorage.removeItem("vyomdhvani.mock.recovery");
+      return null;
+    }
+    case "autosave_write": {
+      const doc = JSON.parse(String(a.text)) as { format?: string };
+      if (doc.format !== "vyomdhvani-session") throw new Error("this is not a Vyomdhvani session file");
+      mockAutosaves += 1;
+      return null;
+    }
+    // Media: in the browser preview a file counts as missing when its name contains "missing", and a search finds it in any folder.
+    case "queue_missing": return (a.paths as string[]).filter((p) => /missing/i.test(p));
+    case "media_relink_search": {
+      const folder = String((a.folders as string[])[0] ?? "");
+      return (a.queue as string[]).flatMap((p, index) => (/missing/i.test(p) ? [{ index, from: p, to: `${folder}\\${p.split(/[\\/]/).pop()!.replace(/missing/i, "found")}` }] : []));
+    }
+    case "session_consolidate": {
+      const doc = JSON.parse(String(a.text)) as { queue: string[] };
+      const dest = String(a.dest);
+      const missing = doc.queue.filter((p) => /missing/i.test(p));
+      const kept = doc.queue.filter((p) => !/missing/i.test(p));
+      const session = { ...doc, queue: doc.queue.map((p) => (/missing/i.test(p) ? p : `${dest}\\Media\\${p.split(/[\\/]/).pop()}`)) };
+      return { sessionPath: `${dest}\\${String(a.name)}.vydsession`, session, copied: kept.length, alreadyThere: 0, bytes: kept.length * 4_000_000, missing };
+    }
+    // Backups and templates, kept in memory for the browser preview.
+    case "backup_list": return [...mockBackups].reverse();
+    case "backup_now": {
+      const doc = JSON.parse(String(a.text)) as { name?: string; format?: string };
+      if (doc.format !== "vyomdhvani-session") throw new Error("this is not a Vyomdhvani session file");
+      // where playback happens to be is not a change worth a version
+      const sameWork = (x: string, y: string) => JSON.stringify({ ...JSON.parse(x), positionSecs: 0 }) === JSON.stringify({ ...JSON.parse(y), positionSecs: 0 });
+      if (mockBackups.length && sameWork(mockBackupText.get(mockBackups[mockBackups.length - 1].path) ?? "{}", String(a.text))) return null;
+      const item = { project: "workspace", name: doc.name ?? "", version: mockBackups.length + 1, created: Math.floor(Date.now() / 1000), bytes: String(a.text).length, path: `backup-${mockBackups.length + 1}` };
+      mockBackups.push(item);
+      mockBackupText.set(item.path, String(a.text));
+      return item;
+    }
+    case "backup_restore": {
+      const text = mockBackupText.get(String(a.path));
+      if (!text) throw new Error("that backup is not there");
+      return { session: JSON.parse(text), missing: [] };
+    }
+    case "backup_delete": {
+      const i = mockBackups.findIndex((b) => b.path === a.path);
+      if (i < 0) throw new Error("that backup is not there");
+      mockBackups.splice(i, 1);
+      return null;
+    }
+    case "template_list": return [...mockTemplates.keys()].sort().map((name) => ({ name, modified: Math.floor(Date.now() / 1000), tracks: 0 }));
+    case "template_save": {
+      const name = String(a.name);
+      if (!/^[\p{L}\p{N} ._-]{1,64}$/u.test(name) || name !== name.trim() || name.startsWith(".")) throw new Error("a template name can use letters, digits, spaces, '.', '_' and '-', up to 64 characters");
+      if (mockTemplates.has(name) && !a.overwrite) throw new Error(`a template called ${name} already exists`);
+      const doc = JSON.parse(String(a.text));
+      mockTemplates.set(name, { ...doc, name, queue: [], queueIndex: -1, positionSecs: 0 });
+      return { name, modified: Math.floor(Date.now() / 1000), tracks: 0 };
+    }
+    case "template_new_project": {
+      const t = mockTemplates.get(String(a.name));
+      if (!t) throw new Error("that template is not there");
+      return { session: { ...t, name: String(a.name) }, missing: [] };
+    }
+    case "template_delete": {
+      if (!mockTemplates.delete(String(a.name))) throw new Error("cannot delete the template: not found");
+      return null;
     }
     case "import_stems": {
       const paths = a.paths as string[];

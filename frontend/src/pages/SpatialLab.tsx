@@ -1,10 +1,10 @@
+import { InspectorPage, InspectorToggle, useInspector } from "../components/Inspector";
 import { ObjectsEditor } from "../components/ObjectsEditor";
-import { lazy, Suspense, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { Headphones, Save, Trash2 } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Headphones, Save, Trash2 } from "lucide-react";
 import { LayoutEditor } from "../components/LayoutEditor";
 import { SpatialReadouts } from "../components/SpatialReadouts";
-import { HelpLink, Panel, Segmented, Spec, Switch } from "../components/ui";
+import { Panel, Segmented, Spec, Switch } from "../components/ui";
 import { ParamGroup, ParamKnob } from "../controls";
 import type { ModeKind } from "../services/types";
 import { actions, useStore } from "../lib/store";
@@ -12,14 +12,6 @@ import { actions, useStore } from "../lib/store";
 // Three.js is only needed on this page: keep it out of the main bundle.
 const SpeakerScene3D = lazy(() => import("../visualizers/SpeakerScene3D"));
 
-const NOTES: Record<ModeKind, { title: string; body: string; topic: string }> = {
-  bypass: { title: "Original signal", body: "No spatial processing. The reference for comparison.", topic: "overview" },
-  orbit: { title: "Orbit", body: "Equal-power pan of the mid signal along an arc. Speakers or headphones.", topic: "orbit" },
-  upmix: { title: "Speaker upmix", body: "Stereo distributed to 5.1 or 7.1. It cannot recover discrete surround.", topic: "upmix" },
-  binauralOrbit: { title: "HRTF orbit", body: "Mid signal circles the listener through an HRTF. Headphones only.", topic: "hrtf" },
-  virtualSurround: { title: "Virtual surround", body: "Every speaker feed rendered through the HRTF. Headphones only.", topic: "hrtf" },
-  objects: { title: "Objects", body: "Place every channel in 3D, rendered to headphones or 5.1 / 7.1.", topic: "objects" },
-};
 
 function ModeControls() {
   const mode = useStore((s) => s.mode);
@@ -87,7 +79,7 @@ function ModeControls() {
   return <p className="label m-0 leading-6">No parameters in bypass.</p>;
 }
 
-const KIND_LABEL: Record<ModeKind, string> = { bypass: "original", orbit: "8D orbit", upmix: "5.1 / 7.1 upmix", binauralOrbit: "HRTF orbit", virtualSurround: "virtual 5.1 / 7.1", objects: "objects" };
+const KIND_LABEL: Record<ModeKind, string> = { bypass: "original", orbit: "stereo orbit", upmix: "5.1 / 7.1 upmix", binauralOrbit: "HRTF orbit", virtualSurround: "virtual 5.1 / 7.1", objects: "3D" };
 
 function Presets() {
   const presets = useStore((s) => s.presets);
@@ -201,34 +193,28 @@ export default function SpatialLab() {
   const objTarget = useStore((s) => (s.mode.kind === "objects" ? (s.mode.target === "headphones" ? "headphones" : s.mode.target) : ""));
   const vlayout = useStore((s) => (s.mode.kind === "virtualSurround" ? s.mode.layout : "5.1"));
   const hrtf = useStore((s) => s.hrtf);
-  const note = NOTES[kind];
   const hrtfOk = hrtf?.available === true;
   const hrtfHint = hrtfOk ? undefined : `Steam Audio SDK not loaded${hrtf?.error ? `: ${hrtf.error}` : ""}`;
 
-  return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)_360px] gap-2.5 p-3">
-      <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
-      <Panel
-        fig="Fig. 05" title="Listening field" className="min-h-0 flex-1" bodyClass="relative p-0"
-        aside={<><span className="chip">{kind === "virtualSurround" ? `virtual ${vlayout}` : kind === "objects" ? `objects · ${objTarget}` : layout} out</span><span className="label hidden xl:inline">drag to rotate · scroll to zoom</span></>}
-      >
-        <Suspense fallback={<div className="label grid h-full place-items-center">Loading scene…</div>}>
-          <SpeakerScene3D />
-        </Suspense>
-        <p className="label pointer-events-none absolute bottom-3 left-4 m-0">Live levels · click a speaker</p>
-      </Panel>
-      <SpatialReadouts />
-      </div>
-
-      <div className="flex min-h-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto">
-        <Panel fig="Fig. 06" title="Mode" className="shrink-0" bodyClass="flex flex-col gap-3.5 p-3.5">
+  const ctl = useInspector();
+  const [tab, setTab] = useState<"params" | "array" | "presets">("params");
+  // the Mode section folds away in Objects mode, where the placement controls need the room
+  const [modeOpen, setModeOpen] = useState(true);
+  useEffect(() => { setModeOpen(kind !== "objects"); }, [kind]);
+  const shown = kind === "objects" && tab === "array" ? "params" : tab;
+  const aside = (
+    <>
+        <Panel
+          fig="Fig. 06" title="Mode" className="shrink-0" bodyClass={modeOpen ? "flex flex-col gap-2.5 p-3" : "hidden"}
+          aside={<button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" aria-expanded={modeOpen} aria-label={modeOpen ? "Fold the mode section" : "Open the mode section"} onClick={() => setModeOpen(!modeOpen)}>{modeOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>}
+        >
           <div className="flex flex-col gap-2">
             <span className="label">Speakers &amp; stereo</span>
             <Segmented
               id="mode-a" value={kind} onChange={(k) => actions.setModeKind(k)}
               options={[
                 { value: "bypass", label: "Original" },
-                { value: "orbit", label: "8D orbit" },
+                { value: "objects", label: "3D", hint: "Place every source in 3D, by direction and height" },
                 { value: "upmix", label: "5.1 / 7.1 upmix" },
               ]}
             />
@@ -245,32 +231,41 @@ export default function SpatialLab() {
             {!hrtfOk && hrtf && <p className="m-0 text-[11.5px] leading-[1.6] text-amber">HRTF modes unavailable — {hrtf.error ?? "Steam Audio SDK not loaded"}</p>}
             {hrtfOk && <HrtfSource />}
           </div>
-          <div className="flex flex-col gap-2">
-            <span className="label">Per-source placement</span>
-            <button type="button" aria-pressed={kind === "objects"} className={`btn w-full justify-center ${kind === "objects" ? "btn-signal" : ""}`} onClick={() => actions.setModeKind("objects")}>Objects: place each channel</button>
-          </div>
-          <AnimatePresence mode="wait">
-            <motion.div key={kind} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-              <h3 className="display-i m-0 mb-1 text-[17px] text-bone">{note.title}</h3>
-              <p className="m-0 text-[12.5px] leading-[1.6] text-bone-dim">{note.body} <HelpLink topic={note.topic} /></p>
-            </motion.div>
-          </AnimatePresence>
         </Panel>
 
-        {kind !== "objects" && (
-          <Panel fig="Fig. 09" title="Speaker array" className="shrink-0" bodyClass="p-3.5">
-            <LayoutEditor />
-          </Panel>
-        )}
-
-        <Panel fig="Fig. 07" title={kind === "objects" ? "Sources" : "Parameters"} className="shrink-0" bodyClass="p-3.5">
-          <ModeControls />
+        <Panel
+          className="shrink-0" bodyClass="p-2"
+          aside={(
+            <Segmented
+              id="spatial-tab" value={shown} onChange={setTab}
+              options={[
+                { value: "params" as const, label: kind === "objects" ? "Sources" : "Parameters" },
+                ...(kind !== "objects" ? [{ value: "array" as const, label: "Array" }] : []),
+                { value: "presets" as const, label: "Presets" },
+              ]}
+            />
+          )}
+        >
+          {shown === "params" && <ModeControls />}
+          {shown === "array" && <LayoutEditor />}
+          {shown === "presets" && <Presets />}
         </Panel>
+    </>
+  );
 
-        <Panel fig="Fig. 08" title="Presets" className="shrink-0" bodyClass="p-3.5">
-          <Presets />
-        </Panel>
+  return (
+    <InspectorPage ctl={ctl} aside={aside}>
+      <div className="flex min-h-0 min-w-0 flex-col gap-[10px]">
+      <Panel
+        fig="Fig. 05" title="Listening field" className="min-h-0 flex-1" bodyClass="relative p-0"
+        aside={<><InspectorToggle ctl={ctl} /><span className="chip">{kind === "virtualSurround" ? `virtual ${vlayout}` : kind === "objects" ? `objects · ${objTarget}` : layout} out</span></>}
+      >
+        <Suspense fallback={<div className="label grid h-full place-items-center">Loading scene…</div>}>
+          <SpeakerScene3D />
+        </Suspense>
+      </Panel>
+      <SpatialReadouts />
       </div>
-    </div>
+    </InspectorPage>
   );
 }

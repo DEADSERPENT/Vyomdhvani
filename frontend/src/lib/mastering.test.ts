@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatDiagnostics, scrubPaths } from "./diagnostics";
-import { DEFAULT_TARGET, findings, gainToTarget, overall, TARGETS } from "./mastering";
+import { DEFAULT_TARGET, findings, fixFor, gainToTarget, overall, TARGETS } from "./mastering";
 import type { Analysis } from "../services/types";
 
 const target = (id = DEFAULT_TARGET) => TARGETS.find((t) => t.id === id)!;
@@ -86,5 +86,39 @@ describe("diagnostics text", () => {
     expect(text).toContain("Engine: playing, underruns 0, buffer 490 ms, latency 215 frames, Speakers | <path>");
     expect(text).not.toMatch(/Bob|Private|song\.mp3/);
     expect(formatDiagnostics({ appVersion: "0.1.0", os: "W", arch: "x", cpuThreads: 1, devices: [], engine: null, logLines: [] })).toMatch(/Output devices: none[\s\S]*no track loaded/);
+  });
+});
+
+describe("one-press fixes", () => {
+  const params = { gainDb: 0, limiterEnabled: true, limiterCeilingDb: -1 };
+  const fix = (a: Analysis, id: string, t = target(), p = params) => fixFor(get(findings(a, t), id), a, t, p);
+
+  it("sets the gain that brings the source to the target, and notes when it is already set", () => {
+    const loud = base({ loudness: { ...base().loudness, integratedLufs: -11.8 } });
+    const f = fix(loud, "loudness")!;
+    expect(f.label).toBe("Set gain to −2.2 dB");
+    expect(f.patch.gainDb).toBe(-2.2);
+    expect(f.applied).toBe(false);
+    expect(fix(loud, "loudness", target(), { ...params, gainDb: -2.2 })!.applied).toBe(true);
+    // a programme on target has nothing to fix, and one too quiet to measure has no gain to give
+    expect(fix(base(), "loudness")).toBeNull();
+  });
+
+  it("keeps the gain inside what the control can do", () => {
+    const f = fix(base({ loudness: { ...base().loudness, integratedLufs: -60 } }), "loudness")!;
+    expect(f.patch.gainDb).toBe(24);
+  });
+
+  it("puts the limiter ceiling at the target's when the true peak is over it", () => {
+    const hot = base({ loudness: { ...base().loudness, truePeakDbtp: -0.2 } });
+    const f = fix(hot, "truepeak", target("atsc"), { ...params, limiterEnabled: false })!;
+    expect(f.patch).toEqual({ limiterEnabled: true, limiterCeilingDb: -2 });
+    expect(f.applied).toBe(false);
+    expect(fix(hot, "truepeak", target("atsc"), { ...params, limiterCeilingDb: -2 })!.applied).toBe(true);
+  });
+
+  it("offers nothing for findings that are not about level", () => {
+    const clipped = base({ checks: { ...base().checks, clippedSamples: 50 } });
+    expect(fix(clipped, "clipping")).toBeNull();
   });
 });

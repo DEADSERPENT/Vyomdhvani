@@ -76,7 +76,7 @@ manifest = f'''<?xml version="1.0" encoding="utf-8"?>
   <Resources><Resource Language="en-us"/></Resources>
   <Applications>
     <Application Id="Vyomdhvani" Executable="Vyomdhvani.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Vyomdhvani" Description="Spatial audio workstation for sound designers and engineers."
+      <uap:VisualElements DisplayName="Vyomdhvani" Description="Spatial audio workstation for sound designers and engineers. Sound Beyond Boundaries."
                           BackgroundColor="#11100F" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="Assets\\Wide310x150Logo.png" Square71x71Logo="Assets\\Square71x71Logo.png" Square310x310Logo="Assets\\Square310x310Logo.png"/>
         <uap:SplashScreen Image="Assets\\SplashScreen.png" BackgroundColor="#11100F"/>

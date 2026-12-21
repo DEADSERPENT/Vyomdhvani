@@ -22,6 +22,8 @@ members = [
   "crates/audio-io",
   "crates/audio-core",
   "crates/audio-encode",
+  "crates/session-model",
+  "crates/audio-timeline",
   "tools/audio-lab",
   "app/src-tauri",
   "setup/src-tauri",
@@ -71,5 +73,7 @@ ambisonics = { path = "crates/ambisonics" }
 audio-io = { path = "crates/audio-io" }
 audio-core = { path = "crates/audio-core" }
 audio-encode = { path = "crates/audio-encode" }
+session-model = { path = "crates/session-model" }
+audio-timeline = { path = "crates/audio-timeline" }
 windows = "0.101.0"
 windows-core = "0.101.0"

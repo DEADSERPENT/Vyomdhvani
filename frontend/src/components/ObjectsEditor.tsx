@@ -52,7 +52,7 @@ export function ObjectsEditor() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="label-b">Render to</span>
         <Segmented<ObjectsTarget>
@@ -72,7 +72,7 @@ export function ObjectsEditor() {
       )}
 
       <svg
-        ref={svg} viewBox={`${-VIEW} ${-VIEW} ${2 * VIEW} ${2 * VIEW}`} className="mx-auto aspect-square w-full max-w-[300px] touch-none select-none"
+        ref={svg} viewBox={`${-VIEW} ${-VIEW} ${2 * VIEW} ${2 * VIEW}`} className="mx-auto aspect-square w-full max-w-[118px] touch-none select-none"
         role="group" aria-label="Source placement, top view. Front is at the top. Each dot is a source."
         onPointerMove={(e) => drag.current !== null && move(drag.current, e.clientX, e.clientY)}
         onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)} onPointerLeave={() => (drag.current = null)}
@@ -100,50 +100,41 @@ export function ObjectsEditor() {
               onFocus={() => setSelected(i)} onKeyDown={(e) => onKey(i, e)}
               onPointerDown={(e) => { e.preventDefault(); setSelected(i); drag.current = i; (e.currentTarget.ownerSVGElement as SVGSVGElement).setPointerCapture(e.pointerId); }}
             >
-              <circle r={0.14} className="fill-transparent stroke-transparent" />
+              <circle r={0.24} className="fill-transparent stroke-transparent" />
               <circle r={on ? 0.1 : 0.075} className={`${o.mute ? "fill-ink stroke-mute" : on ? "fill-signal stroke-signal" : "fill-oxide stroke-oxide"}`} strokeWidth={0.02} fillOpacity={o.mute ? 1 : 0.9} />
               <text y={0.03} textAnchor="middle" fontSize={0.085} className={on && !o.mute ? "fill-ink" : "fill-ink"} pointerEvents="none" aria-hidden="true">{i + 1}</text>
             </g>
           );
         })}
       </svg>
-      <p className="label m-0 -mt-2 text-center leading-5">Drag a dot, or focus it and use the arrow keys (Shift for fine steps, M to mute)</p>
 
-      <div className="hair-t flex flex-col gap-3 pt-3" aria-label={`Selected source: ${names[sel]}`}>
+      <div className="hair-t flex flex-col gap-1 pt-1" aria-label={`Selected source: ${names[sel]}`}>
         <div className="flex items-center justify-between gap-2">
-          <span className="display-i text-[17px] text-bone">{names[sel]}</span>
+          <span className="display-i text-[16px] text-bone">{names[sel]}</span>
           <span className="label normal-case tracking-[0.04em]">{describePosition(cur)}</span>
+          <Switch label="Mute" on={cur.mute} onChange={(v) => actions.setObject(sel, { mute: v })} />
         </div>
-        {!cur.lfe && (
-          <>
-            <ParamGroup>
-              <ParamKnob id="object.azimuth" value={cur.azimuth} onChange={(v) => actions.setObject(sel, { azimuth: Math.round(v) })} />
-              <ParamKnob id="object.elevation" value={cur.elevation} onChange={(v) => actions.setObject(sel, { elevation: Math.round(v) })} />
-            </ParamGroup>
-          </>
-        )}
         <ParamGroup>
+          {!cur.lfe && <ParamKnob id="object.azimuth" value={cur.azimuth} onChange={(v) => actions.setObject(sel, { azimuth: Math.round(v) })} />}
+          {!cur.lfe && <ParamKnob id="object.elevation" value={cur.elevation} onChange={(v) => actions.setObject(sel, { elevation: Math.round(v) })} />}
           <ParamKnob id="object.gainDb" value={cur.gainDb} onChange={(v) => actions.setObject(sel, { gainDb: v })} />
         </ParamGroup>
-        <Switch label="Mute" on={cur.mute} onChange={(v) => actions.setObject(sel, { mute: v })} />
       </div>
 
-      <ul className="hair-t m-0 flex list-none flex-col p-0 pt-2" aria-label="Sources">
+      <ul className="hair-t m-0 flex list-none flex-wrap gap-1 p-0 pt-1 [@media(max-height:820px)]:hidden" aria-label="Sources">
         {objects.map((o, i) => (
           <li key={i}>
             <button
-              type="button" aria-pressed={i === sel} onClick={() => setSelected(i)}
-              className={`grid w-full cursor-pointer grid-cols-[22px_1fr_auto] items-baseline gap-2 border-0 px-1 py-[5px] text-left font-[inherit] transition-colors hover:bg-bone/5 ${i === sel ? "bg-signal/10" : "bg-transparent"}`}
+              type="button" aria-pressed={i === sel} onClick={() => setSelected(i)} title={`${names[i]}${o.lfe ? "" : `: ${fmtDeg(o.azimuth)} · ${fmtDeg(o.elevation)}`}`}
+              className={`num h-[22px] min-w-[28px] cursor-pointer border px-1.5 text-[10px] transition-colors ${i === sel ? "border-signal bg-signal/10 text-bone" : "border-rule text-bone-dim hover:bg-bone/5"} ${o.mute ? "line-through opacity-60" : ""}`}
             >
-              <span className="fig">{String(i + 1).padStart(2, "0")}</span>
-              <span className={`text-[12.5px] ${o.mute ? "text-mute line-through" : "text-bone"}`}>{names[i]}</span>
-              <span className="num label normal-case tracking-[0.02em]">{o.lfe ? "LFE" : `${fmtDeg(o.azimuth)} · ${fmtDeg(o.elevation)}`}</span>
+              {String(i + 1).padStart(2, "0")}
             </button>
           </li>
         ))}
       </ul>
 
-      <div className="hair-t flex flex-col gap-3 pt-3">
+      <div className="hair-t flex flex-col gap-2 pt-2">
         <ParamGroup>
           <ParamKnob id="object.listenerYaw" value={mode.listenerYaw} onChange={(v) => actions.setListenerYaw(Math.round(v))} />
         </ParamGroup>

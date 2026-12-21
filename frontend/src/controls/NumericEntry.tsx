@@ -50,7 +50,10 @@ export function NumericField({
   });
 
   return (
-    <span className={`numeric-field inline-flex items-baseline gap-1 ${className}`} data-invalid={invalid || undefined} data-editing={draft !== null || undefined}>
+    <span
+      className={`numeric-field field inline-flex w-auto items-center gap-1 !px-2 ${invalid ? "!border-signal" : ""} ${className}`}
+      style={{ height: "var(--ctl-field-height)" }} data-invalid={invalid || undefined} data-editing={draft !== null || undefined}
+    >
       <input
         ref={ref} disabled={disabled} inputMode="decimal" spellCheck={false} aria-label={label} aria-invalid={invalid || undefined}
         title={`${label}. Range ${show(min)} to ${show(max)}. Enter confirms, Escape cancels, arrows and wheel step.`}
@@ -69,10 +72,9 @@ export function NumericField({
           else if (e.key === "ArrowUp") { e.preventDefault(); setDraft(null); step1(1, e); }
           else if (e.key === "ArrowDown") { e.preventDefault(); setDraft(null); step1(-1, e); }
         }}
-        style={{ height: "var(--ctl-field-height)" }}
-        className={`field num !px-1.5 ${align === "right" ? "text-right" : "text-left"} ${invalid ? "!border-signal" : ""}`}
+        className={`num min-w-0 flex-1 border-0 bg-transparent p-0 text-[11px] text-bone outline-none disabled:text-faint ${align === "right" ? "text-right" : "text-left"}`}
       />
-      {unit && <span className="label !tracking-[0.06em] normal-case" aria-hidden>{unit}</span>}
+      {unit && <span className="num text-[9px] text-faint" aria-hidden>{unit}</span>}
     </span>
   );
 }
@@ -82,10 +84,10 @@ export function NumericField({
  * control) swaps it for an input in place.
  */
 export function ReadoutEntry({
-  label, text, editing, onStart, onCommit, onCancel, shown, min, max, width = 72,
+  label, text, editing, onStart, onCommit, onCancel, shown, min, max, width = 72, children, disabled,
 }: {
   label: string; text: string; editing: boolean; onStart: () => void; onCommit: (v: number) => void; onCancel: () => void;
-  shown: string; min: number; max: number; width?: number;
+  shown: string; min: number; max: number; width?: number; children?: React.ReactNode; disabled?: boolean;
 }) {
   const [draft, setDraft] = useState(shown);
   const [invalid, setInvalid] = useState(false);
@@ -104,10 +106,10 @@ export function ReadoutEntry({
   if (!editing) {
     return (
       <button
-        type="button" onClick={onStart} aria-label={`${label}, ${text}. Type an exact value`} title="Click to type an exact value"
-        className="knob-readout num cursor-text border-0 bg-transparent p-0 font-[inherit] text-[12px] text-bone hover:text-signal"
+        type="button" onClick={onStart} disabled={disabled} aria-label={`${label}, ${text}. Type an exact value`} title="Click to type an exact value"
+        className="knob-readout num -my-0.5 inline-flex min-h-[24px] min-w-[24px] cursor-text items-center justify-center border-0 bg-transparent px-0.5 font-[inherit] text-[11px] text-bone hover:text-signal disabled:cursor-not-allowed"
       >
-        {text}
+        {children ?? text}
       </button>
     );
   }
@@ -128,7 +130,7 @@ export function ReadoutEntry({
         else if (e.key === "Escape") { done.current = true; onCancel(); }
       }}
       style={{ width }}
-      className={`num border bg-ink px-1 text-center text-[12px] text-bone outline-none ${invalid ? "border-signal" : "border-signal/70"}`}
+      className={`num rounded-[2px] border bg-well px-1 text-center text-[11px] text-bone outline-none ${invalid ? "border-signal" : "border-signal"}`}
     />
   );
 }

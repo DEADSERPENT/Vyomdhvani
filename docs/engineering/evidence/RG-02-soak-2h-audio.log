@@ -1,0 +1,40 @@
+   Compiling audio-core v0.1.0 (E:\PROJECTS\Vyomdhvani\crates\audio-core)
+    Finished `release` profile [optimized] target(s) in 2.43s
+     Running tests\soak.rs (target\release\build\audio-core/e45dc92e8c368772\out\soak-e45dc92e8c368772.exe)
+
+running 1 test
+soak: render thread scheduling class granted: true
+soak: now testing Barbaad Saiyaara.m4a (44100 Hz)
+soak: now testing Into You-Altare alt Eclipse.m4a (44100 Hz)
+soak: late block 5863: 5.9 ms
+soak: late block 5965: 6.2 ms
+soak: late block 6087: 6.3 ms
+soak: late block 6102: 6.0 ms
+soak: late block 6104: 6.1 ms (a graph was adopted in it)
+soak: late block 6111: 6.0 ms
+soak: now testing Justice_Flower_In_A_Hurricane_ft_Tame_Impala,_SZA,_King_Gizza.mp3 (44100 Hz)
+soak: now testing Krish Kapoor-Mithoon John Stewart Eduri Arijit Singh.m4a (44100 Hz)
+soak: late block 4415: 14.0 ms
+soak: now testing Maate Vinadhuga - SenSongsMp3.Co.mp3 (48000 Hz)
+test soak_two_hours_of_audio_with_continuous_graph_and_automation_changes has been running for over 60 seconds
+soak: now testing Tove_Lo_Blood_In_Your_Eyes_From_Grand_Theft_Auto_VI_The_Albu.mp3 (44100 Hz)
+soak: now testing travis scott the plan from the motion picture tenet.mp3 (48000 Hz)
+soak: late block 13672: 16.0 ms
+soak: late block 11952: 14.2 ms
+Vyomdhvani engine diagnostics (Deadserpent Studios)
+uptime            437793 ms
+render blocks     1272597  mean 332.4 us  p50 524.3 us  p99 1048.6 us  max 15990.5 us
+underruns         0 (0 frames short)
+deadline misses   9
+graphs compiled   169994  failed 0  superseded 506  mean 774 us  max 63386 us
+graph swaps       169709  rejected 0  slowest adoption 301.5 us  retire backlog 0
+exports           started 0  finished 0  failed 0
+device events     0
+events            sent 340218  received 340218  dropped critical 0  dropped noncritical 0
+soak: 7200 s of audio over 5 round(s) of 7 song(s), 1272597 blocks, 437.8 s wall (16x real time), 170533 graph edits, 169709 swaps, loudest sample step 0.717
+soak: 9 late block(s), 1 of them with a graph adopted in the same block; worst block 16.0 ms
+soak: slowest graph adoption 301.5 us against a block period of 5333 us
+test soak_two_hours_of_audio_with_continuous_graph_and_automation_changes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 437.81s
+

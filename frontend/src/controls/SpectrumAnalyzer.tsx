@@ -65,7 +65,7 @@ export function SpectrumAnalyzer({ className = "" }: { className?: string }) {
       const lo = Math.log10(f0), hi = Math.log10(f1);
       const x = (f: number) => L + ((Math.log10(Math.max(f0, Math.min(f1, f))) - lo) / (hi - lo)) * pw;
       const y = (db: number) => T + (1 - (Math.max(FLOOR, Math.min(0, db)) - FLOOR) / -FLOOR) * ph;
-      ctx.font = "10px 'Martian Mono Variable', monospace";
+      ctx.font = "8.5px 'Martian Mono Variable', monospace";
       ctx.textBaseline = "middle";
       ctx.textAlign = "right";
       for (const db of [0, -20, -40, -60, -80]) {

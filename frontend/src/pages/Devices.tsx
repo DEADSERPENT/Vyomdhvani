@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { AlertTriangle, Check, RefreshCw, Square, Volume1, X } from "lucide-react";
 import { useEffect } from "react";
-import { Empty, HelpLink, Panel, Spec, Switch } from "../components/ui";
+import { Empty, Panel, Spec, Switch } from "../components/ui";
 import { HardwareTests } from "../components/HardwareTests";
 import { actions, useStore } from "../lib/store";
 
@@ -22,9 +22,6 @@ function AutoSwitch() {
   return (
     <div className="hair-b flex flex-col gap-2 px-4 py-3">
       <Switch label="Switch to newly connected outputs" on={on} onChange={(v) => void actions.setAutoSwitch(v)} disabled={pinned} hint="When you connect Bluetooth, USB or HDMI audio, move playback to it automatically" />
-      <p className="m-0 text-[12.5px] leading-[1.6] text-bone-dim">
-        {pinned ? "Pinned to one output." : "Following the Windows output."} <HelpLink topic="devices" />
-      </p>
     </div>
   );
 }
@@ -66,7 +63,7 @@ function ProbePanel() {
   if (!probe) return <Empty>Select an endpoint to probe it</Empty>;
   const cell = (layout: string, type: string) => probe.formats.find((f) => f.layout === layout && f.sampleType === type);
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-2">
       <div className="grid grid-cols-1 gap-x-8 min-[1400px]:grid-cols-2">
         <dl className="m-0">
           <Spec k="Endpoint" v={probe.name} />
@@ -81,7 +78,7 @@ function ProbePanel() {
           />
         </dl>
       </div>
-      <table className="tbl">
+      <table className="tbl tbl-c">
         <thead>
           <tr>
             <th>Layout</th>
@@ -96,8 +93,8 @@ function ProbePanel() {
                 const c = cell(l, t);
                 return (
                   <td key={t} title={c?.closest ?? undefined} className={c?.support === "yes" ? "text-oxide" : c?.support === "closest" ? "text-amber" : "text-mute"}>
-                    {c?.support === "yes" ? "shared" : c?.support === "closest" ? "closest only" : "rejected"}
-                    {c?.exclusive ? <span className="text-oxide"> + exclusive</span> : null}
+                    {c?.support === "yes" ? "shared" : c?.support === "closest" ? "closest" : "rejected"}
+                    {c?.exclusive ? <span className="text-oxide"> + excl.</span> : null}
                   </td>
                 );
               })}
@@ -107,7 +104,7 @@ function ProbePanel() {
       </table>
       <p className="m-0 flex items-center gap-2 text-[12.5px] leading-[1.6] text-bone-dim">
         <AlertTriangle size={13} className="shrink-0 text-amber" aria-hidden />
-        Accepted means the engine takes the format, not that the speakers exist. <HelpLink topic="devices" />
+        Accepted: the engine takes the format.
       </p>
     </div>
   );
@@ -120,16 +117,16 @@ function LatencyControl() {
   const stream = useStore((s) => s.status?.stream ?? null);
   const underruns = useStore((s) => s.status?.underruns ?? 0);
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <Switch label="Low-latency shared mode" on={on} onChange={(v) => void actions.setLowLatency(v)} hint="Uses the smallest engine period the driver offers (IAudioClient3)" />
       <p className="m-0 text-[12px] leading-[1.6] text-bone-dim">
         {supported === null && "Probe an endpoint to check."}
         {supported === true && `Driver offers periods down to ${probe!.enginePeriod!.minFrames} frames (default ${probe!.enginePeriod!.defaultFrames}).`}
-        {supported === false && "Fixed engine period; this setting has no effect."}
+        {supported === false && "Fixed engine period."}
       </p>
       {stream && <p className="label m-0 normal-case tracking-[0.04em]">Active: {stream}</p>}
       <p className="m-0 text-[12.5px] leading-[1.6] text-bone-dim">
-        Reported by the driver, not measured. Underruns: <span className="num text-bone">{underruns}</span>. <HelpLink topic="devices" />
+        Underruns: <span className="num text-bone">{underruns}</span>.
       </p>
     </div>
   );
@@ -159,7 +156,6 @@ function ChannelTest() {
           <button key={l} type="button" aria-pressed={check.layout === l} disabled={busy} onClick={() => actions.setChannelCheckLayout(l)}
             className={`btn h-[28px] px-3 ${check.layout === l ? "btn-signal" : ""}`}>{l}</button>
         ))}
-        <span className="label ml-1 normal-case tracking-[0.03em]">Click a speaker to play its tone.</span>
       </div>
 
       <div className="mx-auto grid w-full max-w-[330px] grid-cols-3 gap-2" role="group" aria-label={`Speakers of ${check.layout}`}>
@@ -185,7 +181,7 @@ function ChannelTest() {
         })}
       </div>
 
-      <div className="min-h-[64px]" aria-live="polite">
+      <div className="min-h-[24px]" aria-live="polite">
         {check.asking ? (
           <div className="panel flex flex-wrap items-center justify-between gap-3 px-3 py-2" role="group" aria-label="Confirm what you heard">
             <span className="text-[13px] text-bone">Did you hear sound from <b className="text-signal">{FULL_NAME[check.asking] ?? check.asking}</b>?</span>
@@ -202,7 +198,7 @@ function ChannelTest() {
             {heard} of {names.length} confirmed by you.{silent.length ? ` Not heard: ${silent.map((n) => FULL_NAME[n] ?? n).join(", ")}. Check the wiring, the speaker setup in Windows and the volume.` : heard === names.length ? " Every channel reached a speaker." : ""}
           </p>
         ) : (
-          <span className="label normal-case tracking-[0.03em]">Idle. The test opens its own stream; playback is separate.</span>
+          <span className="label normal-case tracking-[0.03em]">Idle</span>
         )}
       </div>
 
@@ -211,9 +207,6 @@ function ChannelTest() {
         <button type="button" className="btn btn-signal" disabled={!busy} onClick={() => void actions.stopChannelTest()}><Square size={12} /> Stop</button>
         <button type="button" className="btn btn-ghost" disabled={busy || (heard + silent.length === 0)} onClick={() => actions.resetChannelCheck()}>Clear marks</button>
       </div>
-      <p className="m-0 text-[12.5px] leading-[1.6] text-bone-dim">
-        One channel at a time, −30 dBFS. The app plays the tone; whether a speaker sounded is your confirmation. Start with the volume low. <HelpLink topic="channeltest" />
-      </p>
     </div>
   );
 }
@@ -269,7 +262,7 @@ export default function Devices() {
   }, [deviceId]);
 
   return (
-    <div className="grid h-full grid-cols-[400px_1fr] gap-4 p-5">
+    <div className="grid h-full grid-cols-[320px_minmax(0,1.25fr)_minmax(0,1fr)] gap-[8px] p-[8px]">
       <Panel
         fig="Fig. 11" title="Render endpoints" bodyClass="overflow-auto p-0" 
         aside={<button type="button" className="btn h-[24px] px-3" onClick={() => void actions.refreshDevices()}><RefreshCw size={11} /> Rescan</button>}
@@ -277,7 +270,7 @@ export default function Devices() {
         <AutoSwitch />
         <DeviceList />
       </Panel>
-      <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-x-hidden overflow-y-auto">
+      <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
         <DeviceProblem />
         {lost && (
           <div className="panel flex items-center justify-between gap-4 border-signal px-4 py-3" role="alert">
@@ -285,12 +278,12 @@ export default function Devices() {
             <button type="button" className="btn btn-signal" onClick={() => void actions.recoverDevice()}>Reopen output</button>
           </div>
         )}
-        <div className="grid shrink-0 grid-cols-1 gap-4 2xl:grid-cols-2">
-          <Panel fig="Fig. 12" title="Capability probe" className="shrink-0" bodyClass="p-4"><ProbePanel /></Panel>
-          <Panel fig="Fig. 13" title="Channel test" className="shrink-0" bodyClass="p-4"><ChannelTest /></Panel>
-        </div>
-        <Panel fig="Fig. 12b" title="Latency" className="shrink-0" bodyClass="p-4"><LatencyControl /></Panel>
-        <Panel fig="Fig. 14" title="Hardware measurements" className="shrink-0" bodyClass="p-4"><HardwareTests /></Panel>
+        <Panel fig="Fig. 12" title="Capability probe" className="shrink-0" bodyClass="p-3"><ProbePanel /></Panel>
+        <Panel fig="Fig. 12b" title="Latency" className="shrink-0" bodyClass="p-3"><LatencyControl /></Panel>
+      </div>
+      <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
+        <Panel fig="Fig. 13" title="Channel test" className="shrink-0" bodyClass="p-2.5"><ChannelTest /></Panel>
+        <Panel fig="Fig. 14" title="Hardware measurements" className="shrink-0" bodyClass="p-2.5"><HardwareTests /></Panel>
       </div>
     </div>
   );

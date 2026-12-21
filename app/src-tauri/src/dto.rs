@@ -1132,3 +1132,60 @@ pub struct EngineHealthDto {
     pub device_events: u64,
     pub threads: Vec<ThreadDto>,
 }
+
+/// Work left by a run that did not close cleanly: the last autosave, ready for the interface to restore.
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryDto {
+    pub session: crate::session::SessionFile,
+    /// Queue entries that are no longer on disk.
+    pub missing: Vec<String>,
+    /// Unix seconds when the autosave was written.
+    pub saved_at: u64,
+}
+
+/// One version of a session kept by the backup system.
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+    pub project: String,
+    pub name: String,
+    pub version: u64,
+    /// Unix seconds.
+    pub created: u64,
+    pub bytes: u64,
+    pub path: String,
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateDto {
+    pub name: String,
+    /// Unix seconds.
+    pub modified: u64,
+    pub tracks: usize,
+}
+
+/// A queue entry that was not where the session said, and the file found for it.
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RelinkDto {
+    pub index: usize,
+    pub from: String,
+    pub to: String,
+}
+
+/// What collecting a session into a folder did.
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsolidateDto {
+    /// The session file written in the folder.
+    pub session_path: String,
+    /// The session with every file now pointing at its copy.
+    pub session: crate::session::SessionFile,
+    pub copied: usize,
+    pub already_there: usize,
+    pub bytes: u64,
+    /// Files that could not be found and so were not copied.
+    pub missing: Vec<String>,
+}

@@ -19,7 +19,7 @@ export function WaveformCanvas({ data, duration, className = "" }: { data: Float
       const mid = h / 2;
       const rulerH = 18;
       // ruler
-      ctx.font = "11px 'Martian Mono Variable', monospace";
+      ctx.font = "9px 'Martian Mono Variable', monospace";
       ctx.textBaseline = "top";
       ctx.fillStyle = C.mute;
       ctx.strokeStyle = C.rule;

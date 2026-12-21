@@ -31,8 +31,10 @@ describe("design tokens", () => {
     expect(zoneFor(0)).toBe("signal");
     expect(zoneFor(-2.9)).toBe("signal");
     expect(zoneFor(-3)).toBe("amber");
-    expect(zoneFor(-12)).toBe("bone");
-    expect(zoneFor(-30)).toBe("oxide");
+    expect(zoneFor(-9)).toBe("bone");
+    expect(zoneFor(-8.9)).toBe("amber");
+    expect(zoneFor(-20)).toBe("oxide");
+    expect(zoneFor(-19.9)).toBe("bone");
     expect(zoneFor(-200)).toBe("oxide");
     const above = TOKENS.meter.zones.map((z) => z.above);
     expect([...above].sort((a, b) => b - a)).toEqual(above);

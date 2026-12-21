@@ -1,14 +1,20 @@
 // Mirrors the CSS tokens in styles/index.css for canvas and WebGL drawing.
 export const C = {
-  ink: "#11100e",
+  ink: "#0d0c0a",
+  bg: "#11100e",
+  well: "#0a0908",
   panel: "#171613",
   rule: "#2c2924",
+  rule2: "#38342d",
   ruleStrong: "#4b463d",
+  faint: "#5f5a50",
   bone: "#e9e4d8",
   boneDim: "#a8a293",
   mute: "#8c8576",
   signal: "#ff5a36",
   signalDim: "#a63a24",
   oxide: "#6fcdbf",
+  oxideDim: "#2c5f58",
   amber: "#f0b84a",
+  amberDim: "#7a5c22",
 } as const;

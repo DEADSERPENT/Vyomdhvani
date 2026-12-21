@@ -12,6 +12,7 @@ mod presets;
 mod session;
 mod state;
 mod stems;
+mod studio;
 mod venues;
 
 use audio_output_wasapi::DeviceEvent;
@@ -129,6 +130,14 @@ fn boot_state() -> Boot {
     boot_now()
 }
 
+/// Set by the splash once it has drawn 100% and held it for a moment, so the main window never opens over a bar that is still filling.
+static SPLASH_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn splash_done() {
+    SPLASH_DONE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 /// The splash stays up just long enough not to flash when the interface is ready almost at once. It is not a delay: the main
 /// window is shown the moment it is ready once this has passed.
@@ -147,16 +156,26 @@ fn show_main(app: AppHandle) {
     );
     std::thread::spawn(move || {
         std::thread::sleep(wait);
+        // the splash finishes its bar and says so; if it cannot (it failed to load), do not hold the interface back for long
+        let limit = std::time::Instant::now() + Duration::from_millis(3000);
+        while !SPLASH_DONE.load(std::sync::atomic::Ordering::SeqCst) && std::time::Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         reveal(&app);
     });
 }
 
 fn reveal(app: &AppHandle) {
+    // one swap: the splash is hidden the instant the main window is shown, then closed for good
+    let splash = app.get_webview_window("splash");
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
+        if let Some(s) = &splash {
+            let _ = s.hide();
+        }
         let _ = w.set_focus();
     }
-    if let Some(s) = app.get_webview_window("splash") {
+    if let Some(s) = splash {
         let _ = s.close();
     }
 }
@@ -195,6 +214,26 @@ fn main() {
                 }
             ));
             commands::restore_hrtf(app.handle());
+            commands::start_recovery(app.handle());
+            if let Ok(dir) = app.path().app_data_dir().map(|d| d.join("recovery-studio")) {
+                if let Ok(mut s) = app.state::<state::AppState>().studio.lock() {
+                    s.start_recovery(dir);
+                }
+                // the studio keeps its own autosave: a few seconds after a change, never touching the saved session
+                let handle = app.handle().clone();
+                std::thread::Builder::new()
+                    .name("studio-autosave".into())
+                    .spawn(move || {
+                        let t0 = std::time::Instant::now();
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_millis(1000));
+                            if let Ok(mut s) = handle.state::<state::AppState>().studio.lock() {
+                                s.autosave_tick(t0.elapsed().as_millis() as u64);
+                            }
+                        }
+                    })
+                    .ok();
+            }
             // Status telemetry at ~30 Hz: control state and meters only, never audio samples.
             let handle = app.handle().clone();
             std::thread::Builder::new()
@@ -261,6 +300,36 @@ fn main() {
             commands::eq_auto_gain,
             commands::session_save,
             commands::session_load,
+            commands::queue_missing,
+            studio::studio_state,
+            studio::studio_import,
+            studio::studio_do,
+            studio::studio_undo,
+            studio::studio_set_loop,
+            studio::studio_archive,
+            studio::studio_redo,
+            studio::studio_waveform,
+            splash_done,
+            studio::studio_levels,
+            studio::studio_recovery_pending,
+            studio::studio_recovery_resolve,
+            studio::studio_prepare,
+            studio::studio_new,
+            studio::studio_save,
+            studio::studio_open,
+            commands::media_relink_search,
+            commands::session_consolidate,
+            commands::backup_list,
+            commands::backup_now,
+            commands::backup_restore,
+            commands::backup_delete,
+            commands::template_list,
+            commands::template_save,
+            commands::template_new_project,
+            commands::template_delete,
+            commands::recovery_pending,
+            commands::recovery_resolve,
+            commands::autosave_write,
             commands::export_stems,
             commands::import_stems,
             commands::take_launch_file,
@@ -288,6 +357,15 @@ fn main() {
             commands::start_channel_test,
             commands::stop_channel_test,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Vyomdhvani");
+        .build(tauri::generate_context!())
+        .expect("error while building Vyomdhvani")
+        .run(|handle, event| {
+            // a normal exit leaves nothing to recover; a crash or a kill never reaches here, so the next start finds the autosave
+            if let tauri::RunEvent::Exit = event {
+                commands::end_recovery(handle);
+                if let Ok(mut s) = handle.state::<state::AppState>().studio.lock() {
+                    s.end_recovery();
+                }
+            }
+        });
 }

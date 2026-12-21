@@ -1,12 +1,12 @@
 import { motion } from "motion/react";
 import { CheckCircle2, FilePlus2, FileAudio, FolderOpen, Layers, Save, Square, X, XCircle } from "lucide-react";
 import { useState } from "react";
-import { Empty, HelpLink, Panel, Segmented, Spec, Switch } from "../components/ui";
+import { Empty, Panel, Segmented, Spec, Switch } from "../components/ui";
 import { fmtDb, fmtTime } from "../lib/format";
 import { describeExportQuality } from "../lib/exportQuality";
 import { exportLayout, processingStages } from "../lib/processing";
-import { actions, activeCustomLayout, useStore } from "../lib/store";
-import type { ExportFormat } from "../services/types";
+import { actions, activeCustomLayout, DEFAULT_MODES, RENDER_PRESETS, useStore, type ExportRender } from "../lib/store";
+import type { ExportFormat, Mode } from "../services/types";
 
 const RATES: { value: string; label: string }[] = [
   { value: "src", label: "Keep source rate" },
@@ -28,14 +28,6 @@ export function estimateMb(format: ExportFormat, rate: number, layout: string, s
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
-const FORMAT_NOTE: Record<ExportFormat, string> = {
-  pcm16: "WAV 16-bit, TPDF dither.",
-  pcm24: "WAV 24-bit, TPDF dither.",
-  pcm32: "WAV 32-bit integer, no dither.",
-  float32: "WAV 32-bit float, no requantisation.",
-  flac16: "FLAC 16-bit, lossless, TPDF dither.",
-  flac24: "FLAC 24-bit, lossless.",
-};
 
 function Queue() {
   const inputs = useStore((s) => s.exportInputs);
@@ -67,6 +59,49 @@ function Queue() {
           ))}
         </ul>
       )}
+    </Panel>
+  );
+}
+
+const FORMAT_NAME: Record<ExportFormat, string> = { pcm16: "WAV · 16-bit", pcm24: "WAV · 24-bit", pcm32: "WAV · 32-bit int", float32: "WAV · 32-bit float", flac16: "FLAC · 16-bit", flac24: "FLAC · 24-bit" };
+const rateText = (r: string) => (r === "src" ? "source rate" : `${Number(r) / 1000} kHz`);
+
+/** The renders of the batch: each one writes the same files a different way. A tick turns it on; a click picks it for the Format panel. */
+function Renders() {
+  const renders = useStore((s) => s.exportRenders);
+  const sel = useStore((s) => s.exportRender);
+  const running = useStore((s) => s.exportJob.state === "running");
+  const on = renders.filter((r) => r.enabled).length;
+  return (
+    <Panel
+      title="Renders in this batch" className="shrink-0" bodyClass="p-0"
+      aside={(
+        <>
+          <span className="label num mr-1">{on} of {renders.length} on</span>
+          <select
+            className="field btn-sm !h-[24px] !w-[112px] !px-2 !text-[12.5px]" value="" aria-label="Add a render" disabled={running || renders.length >= 8}
+            onChange={(e) => { if (e.target.value) actions.addRender(e.target.value); e.target.value = ""; }}
+          >
+            <option value="">Add a render</option>
+            {Object.entries(RENDER_PRESETS).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}
+          </select>
+        </>
+      )}
+    >
+      <ul className="m-0 list-none p-0" aria-label="Renders">
+        {renders.map((r: ExportRender) => (
+          <li key={r.id} className={`group flex items-center gap-2.5 border-b border-rule px-3 py-[6px] last:border-b-0 ${sel === r.id ? "bg-signal/8" : ""}`} style={sel === r.id ? { boxShadow: "inset 2px 0 0 var(--color-signal)" } : undefined}>
+            <button type="button" role="checkbox" aria-checked={r.enabled} aria-label={`Include ${r.name}`} className="check !h-[22px] !w-[22px]" data-on={r.enabled} disabled={running} onClick={() => actions.updateRender(r.id, { enabled: !r.enabled })}>{r.enabled ? "✓" : ""}</button>
+            <button type="button" className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit]" aria-pressed={sel === r.id} onClick={() => actions.selectRender(r.id)}>
+              <span className="block truncate text-[13px] text-bone">{r.name}</span>
+              <span className="label block truncate normal-case tracking-normal">{FORMAT_NAME[r.format]} · {rateText(r.rate)}{r.kind === "current" ? "" : ` · ${r.kind === "5.1" ? 6 : 8} channels`}</span>
+            </button>
+            {renders.length > 1 && (
+              <button type="button" className="btn btn-ghost h-6 w-6 shrink-0 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Remove ${r.name}`} disabled={running} onClick={() => actions.removeRender(r.id)}><X size={12} /></button>
+            )}
+          </li>
+        ))}
+      </ul>
     </Panel>
   );
 }
@@ -149,9 +184,7 @@ function Stems({ rate, overwrite }: { rate: string; overwrite: boolean }) {
   return (
     <Panel
       title="Stems" className="shrink-0" bodyClass="flex flex-col gap-3 p-4"
-      aside={<span className="label hidden xl:inline">One mono WAV per output channel</span>}
     >
-      <p className="label m-0 normal-case tracking-[0.03em]">For a DAW project. Stems share one length and start at sample 0, with a manifest. Import joins a set back into one file.</p>
       <Segmented<StemBits>
         id="stem-bits" value={bits} onChange={setBits}
         options={[{ value: "pcm16", label: "16-bit" }, { value: "pcm24", label: "24-bit" }, { value: "pcm32", label: "32-bit int" }, { value: "float32", label: "32-bit float" }]}
@@ -181,8 +214,7 @@ function Stems({ rate, overwrite }: { rate: string; overwrite: boolean }) {
 
 function Session() {
   return (
-    <Panel title="Session" className="shrink-0" bodyClass="flex flex-col gap-3 p-4" aside={<span className="label hidden xl:inline">Ctrl+S · Ctrl+O</span>}>
-      <p className="label m-0 normal-case tracking-[0.03em]">Queue, spatial mode, EQ, effects, limiter, speakers and HRTF. Settings and paths only, never audio.</p>
+    <Panel title="Session" className="shrink-0" bodyClass="flex flex-col gap-3 p-4">
       <div className="flex items-center gap-3">
         <button type="button" className="btn h-9 px-5" onClick={() => void actions.saveSession()}><Save size={13} /> Save session…</button>
         <button type="button" className="btn h-9 px-5" onClick={() => void actions.openSession()}><FolderOpen size={13} /> Open session…</button>
@@ -196,15 +228,22 @@ export default function Export() {
   const params = useStore((s) => s.params);
   const inputs = useStore((s) => s.exportInputs);
   const running = useStore((s) => s.exportJob.state === "running");
-  const [format, setFormat] = useState<ExportFormat>("float32");
-  const [rate, setRate] = useState("src");
+  const renders = useStore((s) => s.exportRenders);
+  const selected = useStore((s) => s.exportRender);
+  const cur = renders.find((r) => r.id === selected) ?? renders[0];
+  const format = cur.format;
+  const rate = cur.rate;
+  const setFormat = (f: ExportFormat) => actions.updateRender(cur.id, { format: f });
+  const setRate = (r: string) => actions.updateRender(cur.id, { rate: r });
   const [overwrite, setOverwrite] = useState(false);
+  const rendersOn = renders.filter((r) => r.enabled).length;
 
   const track = useStore((s) => s.track);
   const custom = useStore((st) => activeCustomLayout(st));
-  const stages = processingStages(params, mode, custom);
-  const outLayout = exportLayout(mode, track?.channels ?? 2, custom);
-  const rateLabel = RATES.find((r) => r.value === rate)?.label ?? rate;
+  // the render being edited decides the mode it is made with
+  const effMode: Mode = cur.kind === "current" ? mode : ({ ...DEFAULT_MODES.upmix, layout: cur.kind } as Mode);
+  const stages = processingStages(params, effMode, custom);
+  const outLayout = exportLayout(effMode, track?.channels ?? 2, custom);
   const ext = format.startsWith("flac") ? "FLAC" : "WAV";
   const quality = describeExportQuality({
     format, rateHz: rate === "src" ? null : Number(rate), track,
@@ -214,11 +253,12 @@ export default function Export() {
   const estMb = track?.durationSecs && inputs.length === 1 ? estimateMb(format, rate === "src" ? track.sampleRate : Number(rate), outLayout, track.durationSecs) : null;
 
   return (
-    <div className="grid h-full grid-cols-[1fr_1fr] gap-2.5 p-3">
-      <div className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-x-hidden overflow-y-auto">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-[8px] p-[8px]">
+      <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
         <Queue />
+        <Renders />
 
-        <Panel fig="Fig. 15" title="Processing graph" className="shrink-0" bodyClass="p-4">
+        <Panel fig="Fig. 15" title="Processing graph" className="shrink-0" bodyClass="p-3">
           <ol className="m-0 list-none p-0">
             {stages.filter((st) => st.active).map((st) => (
               <li key={st.id} className="hair-b grid grid-cols-[28px_170px_1fr] items-baseline gap-2 py-[5px]">
@@ -236,10 +276,20 @@ export default function Export() {
             <Spec k="Output layout" v={outLayout} tone="oxide" />
             <Spec k="Destination" v="Chosen at render" />
           </dl>
-          <p className="label m-0 mt-3 leading-5">Same graph as live playback. <HelpLink topic="dsp" /></p>
         </Panel>
 
-        <Panel fig="Fig. 16" title="Format" className="shrink-0" bodyClass="flex flex-col gap-4 p-4">
+      </div>
+      <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
+        <Panel
+          fig="Fig. 16" title={`Format, ${cur.name}`} className="shrink-0" bodyClass="flex flex-col gap-3 p-3"
+          aside={running ? (
+            <button type="button" className="btn btn-sm" onClick={() => void actions.cancelExport()}><Square size={12} /> Cancel</button>
+          ) : (
+            <button type="button" className="btn btn-signal btn-sm" disabled={!inputs.length || rendersOn === 0} onClick={() => void actions.runRenders(overwrite)}>
+              <FileAudio size={13} /> {inputs.length * rendersOn > 1 ? `Render ${inputs.length * rendersOn} files` : "Render"}
+            </button>
+          )}
+        >
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3">
               <span className="label-b">WAV</span>
@@ -264,51 +314,41 @@ export default function Export() {
                 { value: "flac24", label: "24-bit" },
               ]}
             />
-            <p className="label m-0 leading-5">{FORMAT_NOTE[format]} <HelpLink topic="export" /></p>
           </div>
+          <div className="grid grid-cols-2 items-end gap-3">
           <div>
-            <label className="label-b mb-2 block" htmlFor="rate">Sample rate</label>
-            <select id="rate" className="field w-[220px]" value={rate} onChange={(e) => setRate(e.target.value)}>
+            <label className="label-b mb-1 block" htmlFor="rate">Sample rate</label>
+            <select id="rate" className="field w-full" value={rate} onChange={(e) => setRate(e.target.value)}>
               {RATES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
             </select>
           </div>
-          <div className="w-[260px]"><Switch label="Overwrite existing files" on={overwrite} onChange={setOverwrite} hint="Off refuses to replace a file; the source is never overwritten either way" /></div>
-          <div className="border border-rule p-3" aria-label="Export quality">
-            <span className="label-b mb-1 block">Quality</span>
-            <p className={`m-0 mb-1 text-[13px] ${quality.verdict === "exact" ? "text-oxide" : quality.verdict === "reduced" ? "text-amber" : "text-bone"}`}>{quality.headline}</p>
-            <ul className="m-0 list-none p-0">
-              {quality.lines.map((l) => <li key={l} className="label py-[2px] leading-[1.55] normal-case tracking-[0.02em]">{l}</li>)}
-            </ul>
+          <div className="pb-1"><Switch label="Overwrite existing files" on={overwrite} onChange={setOverwrite} hint="Off refuses to replace a file; the source is never overwritten either way" /></div>
+          </div>
+          <div className="flex flex-col gap-2">
+          <div className="rounded-[4px] border border-rule p-2.5" aria-label="Export quality">
+            <p className={`m-0 mb-1 text-[13px] font-semibold ${quality.verdict === "exact" ? "text-oxide" : quality.verdict === "reduced" ? "text-amber" : "text-bone"}`}>{quality.headline}</p>
+            <p className="label m-0 leading-[1.5]">{quality.lines.join(" ")}</p>
           </div>
           <div>
             <span className="label-b mb-1 block">Export summary</span>
             <dl className="m-0">
               <Spec k="Source" v={inputs.length === 0 ? "none queued" : inputs.length === 1 ? baseName(inputs[0]) : `${inputs.length} files`} />
-              <Spec k="Output" v={`${ext} · ${format.replace(/^(pcm|flac)/, "")}${format === "float32" ? "-bit float" : format === "pcm32" ? "-bit integer" : "-bit"}`} />
-              <Spec k="Sample rate" v={rateLabel} />
-              <Spec k="Channels" v={outLayout} />
-              <Spec k="Processing" v={`${stages.filter((x) => x.active).length} of ${stages.length} stages active`} />
+              <Spec k="Output" v={`${ext} · ${format === "float32" ? "32-bit float" : format === "pcm32" ? "32-bit integer" : `${format.replace(/^(pcm|flac)/, "")}-bit`} · ${outLayout}`} />
+              <Spec k="Processing" v={`${stages.filter((x) => x.active).length} of ${stages.length} stages`} />
               <Spec k="Limiter ceiling" v={params.limiterEnabled ? `${params.limiterCeilingDb.toFixed(1)} dBTP` : "off"} tone={params.limiterEnabled ? undefined : "amber"} />
               {estMb !== null && <Spec k="Size" v={`${format.startsWith("flac") ? "up to " : ""}about ${estMb.toFixed(0)} MB`} />}
             </dl>
           </div>
-          <div className="flex items-center gap-4">
-            {running ? (
-              <button type="button" className="btn h-10 px-6" onClick={() => void actions.cancelExport()}><Square size={13} /> Cancel</button>
-            ) : (
-              <button type="button" className="btn btn-signal h-10 px-6" disabled={!inputs.length} onClick={() => void actions.runExport({ format, rate: rate === "src" ? null : Number(rate), overwrite })}>
-                <FileAudio size={14} /> {inputs.length > 1 ? `Render ${inputs.length} files…` : "Render…"}
-              </button>
-            )}
-            {running && <span className="label pulse">rendering + validating</span>}
           </div>
         </Panel>
 
+      </div>
+      <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
         <Stems rate={rate} overwrite={overwrite} />
         <Session />
-      </div>
 
-      <Panel fig="Fig. 17" title="Progress & validation" bodyClass="overflow-y-auto p-4"><Report /></Panel>
+      <Panel fig="Fig. 17" title="Progress & validation" className="min-h-[150px] flex-1" bodyClass="overflow-y-auto p-3"><Report /></Panel>
+      </div>
     </div>
   );
 }

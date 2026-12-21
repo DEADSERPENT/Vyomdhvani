@@ -1,0 +1,2 @@
+test commands::tests::gate_rg09_a_session_from_the_previous_release_migrates_and_renders_the_same ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 94 filtered out; finished in 19.04s

@@ -8,7 +8,7 @@ import { OrbitControls } from "@react-three/drei";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { channelNames } from "../lib/format";
-import { customSpeakerInfo } from "../lib/sceneGeometry";
+import { customSpeakerInfo, speakerInfo } from "../lib/sceneGeometry";
 import { actions } from "../lib/store";
 import { activeCustomLayout, useStore } from "../lib/store";
 import { Listener } from "./scene/Listener";
@@ -17,11 +17,13 @@ import { Speaker } from "./scene/Speaker";
 import { startDeclutter } from "./scene/declutter";
 import { OverlayContext } from "./scene/overlay";
 import { Stage } from "./scene/Stage";
+import { SplitPanes } from "./SplitPanes";
 
-type View = "perspective" | "top" | "front" | "side" | "head";
+type View = "perspective" | "top" | "front" | "side" | "head" | "split";
 
 const VIEWS: Record<View, [number, number, number]> = {
   perspective: [0, 6.4, 6.6],
+  split: [0, 6.4, 6.6],
   top: [0, 10.5, 0.01],
   front: [0, 1.9, 8],
   side: [8, 2.3, 0],
@@ -30,7 +32,7 @@ const VIEWS: Record<View, [number, number, number]> = {
 const TARGET = new THREE.Vector3(0, 0.2, -0.3);
 /** Where the camera looks for each view; the head close-up looks at the head, the rest at the room. */
 const LOOK: Record<View, THREE.Vector3> = {
-  perspective: TARGET, top: TARGET, front: TARGET, side: TARGET, head: new THREE.Vector3(0, 1.5, 0),
+  perspective: TARGET, split: TARGET, top: TARGET, front: TARGET, side: TARGET, head: new THREE.Vector3(0, 1.5, 0),
 };
 
 /** Glide the camera to a preset view; any drag by the user cancels the glide. */
@@ -87,13 +89,13 @@ function Hud({ view, onView, waves, onWaves, labels, onLabels, spin, onSpin }: {
   labels: boolean; onLabels: (v: boolean) => void; spin: boolean; onSpin: (v: boolean) => void;
 }) {
   const toggle = (on: boolean, set: (v: boolean) => void, text: string) => (
-    <button type="button" aria-pressed={on} onClick={() => set(!on)} className={`btn h-[26px] px-3 ${on ? "!border-signal !text-signal" : ""}`}>{text}</button>
+    <button type="button" aria-pressed={on} onClick={() => set(!on)} className="btn h-[26px] px-3">{text}</button>
   );
   return (
     <div className="pointer-events-none absolute inset-x-4 top-3 flex items-start justify-between gap-3">
       <div className="pointer-events-auto flex gap-1" role="group" aria-label="Camera view">
-        {(["perspective", "top", "front", "side", "head"] as View[]).map((v) => (
-          <button key={v} type="button" aria-pressed={view === v} onClick={() => onView(v)} className={`btn h-[26px] px-3 ${view === v ? "!border-bone !text-bone" : ""}`}>{v === "perspective" ? "3D" : v}</button>
+        {(["perspective", "top", "front", "side", "head", "split"] as View[]).map((v) => (
+          <button key={v} type="button" aria-pressed={view === v} onClick={() => onView(v)} className="btn h-[26px] px-3">{v === "perspective" ? "3D" : v}</button>
         ))}
       </div>
       <div className="pointer-events-auto flex gap-1" role="group" aria-label="Scene options">
@@ -150,8 +152,11 @@ export default function SpeakerScene3D() {
     if (selected && !names.includes(selected)) setSelected(null);
   }, [names, selected]);
 
+  const split = view === "split";
+  const flat = customInfos ?? names.map((n) => speakerInfo(n, layout));
   return (
     <div ref={wrap} className="relative h-full w-full">
+      <div className="absolute inset-y-0 left-0" style={{ right: split ? 232 : 0 }}>
       <Canvas
         dpr={[1, 2]} gl={{ antialias: true, alpha: false }}
         camera={{ position: VIEWS.perspective, fov: 40, near: 0.1, far: 80 }}
@@ -176,7 +181,7 @@ export default function SpeakerScene3D() {
           : names.map((n, i) => (
               <Speaker
                 key={`${layout}-${n}`} name={n} index={i} layout={layout} virtual={virtual}
-                selected={selected === n} showWaves={waves} showLabels={labels}
+                selected={!split && selected === n} showWaves={waves} showLabels={labels}
                 onSelect={(name) => setSelected((cur) => (cur === name ? null : name))} onClose={() => setSelected(null)}
               />
             ))}
@@ -196,6 +201,8 @@ export default function SpeakerScene3D() {
         view={view} onView={(v) => { setView(v); setNonce((n) => n + 1); }} waves={waves} onWaves={setWaves}
         labels={labels} onLabels={setLabels} spin={spin} onSpin={setSpin}
       />
+      </div>
+      {split && <SplitPanes speakers={flat} selected={custom ? (custom.speakers.find((x) => x.id === customSelected)?.name ?? null) : selected} onSelect={(n) => { if (custom) actions.layoutSelect(n ? custom.speakers.find((x) => x.name === n)?.id ?? null : null); else setSelected(n); }} />}
     </div>
   );
 }

@@ -20,11 +20,11 @@ export interface SignalPath {
 
 const MODE_LABEL: Record<Mode["kind"], string> = {
   bypass: "Original",
-  orbit: "Orbit (stereo pan)",
+  orbit: "Stereo orbit",
   upmix: "Speaker upmix",
   binauralOrbit: "HRTF orbit",
   virtualSurround: "Virtual surround",
-  objects: "Objects",
+  objects: "3D",
 };
 
 const chText = (n: number) => (n === 1 ? "mono" : n === 2 ? "stereo" : n === 6 ? "5.1" : n === 8 ? "7.1" : `${n} ch`);

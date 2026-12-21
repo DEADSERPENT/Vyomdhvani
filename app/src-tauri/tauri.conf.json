@@ -32,9 +32,11 @@
         "title": "Vyomdhvani",
         "width": 1440,
         "height": 900,
-        "minWidth": 1024,
-        "minHeight": 600,
+        "minWidth": 1280,
+        "minHeight": 680,
         "backgroundColor": "#11100e",
+        "decorations": false,
+        "shadow": true,
         "dragDropEnabled": true,
         "visible": false
       }
@@ -61,8 +63,8 @@
     "publisher": "Deadserpent Studios",
     "copyright": "Copyright (c) 2026 Deadserpent Studios. All rights reserved.",
     "category": "Music",
-    "shortDescription": "Professional spatial audio workstation for sound designers and engineers",
-    "longDescription": "Vyomdhvani is a professional spatial audio workstation by Deadserpent Studios, built for precision audio processing, spatial sound design, binaural rendering, multichannel workflows and high-quality audio export.",
+    "shortDescription": "Spatial audio workstation for sound designers and engineers. Sound Beyond Boundaries.",
+    "longDescription": "Vyomdhvani is a spatial audio workstation by Deadserpent Studios, built for sound designers and engineers: precision audio processing, spatial sound design, binaural rendering, multichannel workflows and high-quality audio export. Sound Beyond Boundaries.",
     "resources": {
       "../../vendor/steam-audio/THIRDPARTY.md": "licenses/Steam-Audio-THIRDPARTY.md",
       "../../NOTICE.md": "NOTICE.md",

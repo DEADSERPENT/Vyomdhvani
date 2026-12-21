@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 interface Tick {
   v: number;
@@ -22,7 +22,20 @@ export function TransferPlot({
   caption?: string;
 }) {
   const id = useId();
-  const W = 232, H = 124, L = 30, R = 8, T = 6, B = 18;
+  // drawn at the real pixel size so scale numerals stay 8.5 px mono instead of growing with the panel
+  const box = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(232);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setW(Math.max(120, Math.round(el.getBoundingClientRect().width))));
+    ro.observe(el);
+    setW(Math.max(120, Math.round(el.getBoundingClientRect().width)));
+    return () => ro.disconnect();
+  }, []);
+  // a short window gets a shorter plot, so the controls under it stay on screen
+  const cap = typeof window !== "undefined" && window.innerHeight < 820 ? 150 : 220;
+  const H = Math.round(Math.min(cap, Math.max(110, W * 0.54))), L = 34, R = 8, T = 6, B = 18;
   const px = (x: number) => L + (logX ? Math.log(x / x0) / Math.log(x1 / x0) : (x - x0) / (x1 - x0)) * (W - L - R);
   const py = (y: number) => T + (1 - (Math.min(y1, Math.max(y0, y)) - y0) / (y1 - y0)) * (H - T - B);
   const N = 96;
@@ -33,30 +46,32 @@ export function TransferPlot({
   }).join(" ");
   return (
     <figure className="m-0">
-      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={ariaLabel} aria-describedby={caption ? `${id}-cap` : undefined}>
+      <div ref={box} className="w-full">
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block" role="img" aria-label={ariaLabel} aria-describedby={caption ? `${id}-cap` : undefined}>
         <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="none" stroke="var(--color-rule, #2c2924)" />
         {yTicks.map((t) => (
           <g key={`y${t.v}`}>
             <line x1={L} x2={W - R} y1={py(t.v)} y2={py(t.v)} stroke="var(--color-rule, #2c2924)" strokeDasharray={t.v === 0 ? undefined : "2 3"} />
-            <text x={L - 4} y={py(t.v) + 3} textAnchor="end" fontSize="8" fill="var(--color-mute, #8c8576)" fontFamily="var(--font-mono)">{t.label}</text>
+            <text x={L - 4} y={py(t.v) + 3} textAnchor="end" fontSize="8.5" fill="var(--color-mute, #8c8576)" fontFamily="var(--font-mono)">{t.label}</text>
           </g>
         ))}
         {xTicks.map((t) => (
           <g key={`x${t.v}`}>
             <line y1={T} y2={H - B} x1={px(t.v)} x2={px(t.v)} stroke="var(--color-rule, #2c2924)" strokeDasharray="2 3" />
-            <text x={px(t.v)} y={H - 6} textAnchor="middle" fontSize="8" fill="var(--color-mute, #8c8576)" fontFamily="var(--font-mono)">{t.label}</text>
+            <text x={px(t.v)} y={H - 6} textAnchor="middle" fontSize="8.5" fill="var(--color-mute, #8c8576)" fontFamily="var(--font-mono)">{t.label}</text>
           </g>
         ))}
         {unity && <line x1={px(x0)} y1={py(y0)} x2={px(x1)} y2={py(y1)} stroke="var(--color-mute, #8c8576)" strokeOpacity="0.55" strokeDasharray="3 3" />}
         {marks.map((m) => (
           <g key={m.label}>
             <line x1={px(m.x)} x2={px(m.x)} y1={T} y2={H - B} stroke="var(--color-signal, #ff5a36)" strokeOpacity="0.6" />
-            <text x={px(m.x) + 3} y={T + 9} fontSize="8" fill="var(--color-signal, #ff5a36)" fontFamily="var(--font-mono)">{m.label}</text>
+            <text x={px(m.x) + 3} y={T + 9} fontSize="8.5" fill="var(--color-signal, #ff5a36)" fontFamily="var(--font-mono)">{m.label}</text>
           </g>
         ))}
-        <path d={pts} fill="none" stroke="var(--color-oxide, #6fcdbf)" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d={pts} fill="none" stroke="var(--color-oxide, #6fcdbf)" strokeWidth="1.5" strokeLinejoin="round" />
       </svg>
-      {caption && <figcaption id={`${id}-cap`} className="label mt-1 normal-case tracking-[0.03em]">{caption}</figcaption>}
+      </div>
+      {caption && <figcaption id={`${id}-cap`} className="sr-only">{caption}</figcaption>}
     </figure>
   );
 }

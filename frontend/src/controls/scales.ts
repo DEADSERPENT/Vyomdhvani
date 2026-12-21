@@ -66,17 +66,18 @@ export function nudge(v: number, dir: 1 | -1, range: Range, step: number, mode: 
 /** Fader travel is a piecewise-linear dB law, like a console: more travel near 0 dB, little at the bottom. */
 const FADER_STOPS: [db: number, pos: number][] = [
   [-Infinity, 0],
-  [-60, 0.04],
-  [-40, 0.2],
-  [-20, 0.42],
-  [-10, 0.62],
-  [0, 0.82],
+  [-60, 0.08],
+  [-48, 0.154],
+  [-24, 0.377],
+  [-12, 0.576],
+  [-6, 0.714],
+  [0, 0.867],
   [6, 1],
 ];
 
 export const FADER_MIN_DB = -90;
 export const FADER_MAX_DB = 6;
-export const FADER_TICKS = [6, 0, -10, -20, -40, -60];
+export const FADER_TICKS = [6, 0, -6, -12, -24, -48];
 
 export function faderPos(db: number): number {
   if (!Number.isFinite(db) || db <= FADER_MIN_DB) return 0;
@@ -115,7 +116,7 @@ export interface FaderScale {
  */
 export function faderScale(min: number, max: number): FaderScale {
   if (min <= -60 && max <= FADER_MAX_DB) {
-    return { pos: (d) => faderPos(d) / faderPos(max), db: (p) => Math.min(max, faderDb(p * faderPos(max))), ticks: FADER_TICKS.filter((t) => t >= min && t <= max), minor: [-5, -15, -30, -50].filter((t) => t >= min && t <= max) };
+    return { pos: (d) => faderPos(d) / faderPos(max), db: (p) => Math.min(max, faderDb(p * faderPos(max))), ticks: FADER_TICKS.filter((t) => t >= min && t <= max), minor: [] };
   }
   const span = max - min;
   const major = span > 36 ? 12 : 6;

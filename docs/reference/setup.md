@@ -11,7 +11,7 @@ Modify and Uninstall.
 
 | Piece | Where |
 |---|---|
-| Interface (screens, artwork, splash) | `setup/ui/` (`app.js`, `art.js`, `style.css`, `splash.html`) |
+| Interface (screens, artwork, splash) | `setup/ui/` (`app.js`, `style.css`, `splash.html`, `brand/`) |
 | Operations (extract, verify, shortcuts, file types, registry, removal) | `setup/src-tauri/src/ops.rs` |
 | Window and commands, silent mode | `setup/src-tauri/src/main.rs` |
 | Payload packer | `setup/pack_payload.py` (file list comes from `app/src-tauri/tauri.conf.json`) |
@@ -23,15 +23,11 @@ Modify and Uninstall.
 Install (welcome, optional Customize drawer, progress, done) · Maintenance (Update, Repair, Modify, Verify, Uninstall) · Modify ·
 Uninstall (keep or delete saved data, with a confirmation for complete removal) · progress and result screens · "Vyomdhvani is open"
 prompt that closes the app on request. A splash card opens first (800 x 440, 1600 x 880 at 2x): the product name dominant, a one-line description, a small version label, the
-real start-up status and a progress bar that follows the real stages, and a single small copyright line; the full-height illustration
-(480 x 438, drawn to that exact size so it is never scaled or cropped) is on the right. Setup and the workstation each have their own
-illustration. Stages are announced by the backend as they begin (`boot_state` and the `boot` event), so the splash never shows a stage
+real start-up status and a progress bar that follows the real stages, and a single small copyright line; the logo symbol
+is on the right. Stages are announced by the backend as they begin (`boot_state` and the `boot` event), so the splash never shows a stage
 that is not happening. Reduced-motion preferences are honoured.
 
-Each moment has its own vector artwork: *orbit* (listening room), *ribbons* (signal that fills with progress), *resonance* (rings and
-a turning scale on completion), *console* (dials and meters), *dissolve* (the orbit drifting apart on removal), *aurora*
-(Setup splash: a sun over ridges drawn as waveforms that carry its ripples) and *wavefront* (workstation splash: nested spheres,
-speakers placed by azimuth and elevation, measurement ticks). All are generated in `art.js`.
+Every screen and the splash carry the logo from the final logo kit (`Design book/vyomdhvani logo kit`); `setup/ui/brand/` and `frontend/public/brand/` hold the web copies, made from the kit's files by resizing only.
 
 ## What it does to the machine
 

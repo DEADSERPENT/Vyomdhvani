@@ -27,7 +27,7 @@ export function EngineHealth() {
           <summary className="label cursor-pointer select-none">Threads ({h.threads.length})</summary>
           <ul className="m-0 mt-2 flex list-none flex-col gap-2 p-0">
             {h.threads.map((t) => (
-              <li key={t.name} className="grid grid-cols-[116px_1fr] gap-2 text-[12px] leading-[1.5]">
+              <li key={t.name} className="grid grid-cols-[116px_1fr] items-start gap-2 text-[12px] leading-[1.5]">
                 <span className={`num ${t.realTime ? "text-signal" : "text-bone"}`}>{t.name}{t.realTime ? " ●" : ""}</span>
                 <span className="text-bone-dim">{t.role}</span>
               </li>

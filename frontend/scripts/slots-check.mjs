@@ -12,7 +12,7 @@ const page = (await browser.pages()).find((p) => p.url().includes("tauri.localho
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`); };
 
-const nav = (n) => page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => b.textContent.replace(/\s/g, "").startsWith(n))?.click(), n);
+const nav = (n) => page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), n);
 const bar = () => page.evaluate(() => {
   const g = document.querySelector("[aria-label='Settings A/B slots']");
   if (!g) return null;
@@ -29,7 +29,7 @@ const gainText = () => page.evaluate(() => { const f = document.querySelector(".
 export { page, browser, wait, nav, bar, click, clickSlot, shot, check, results, gainText, OUT };
 
 if (process.argv.includes("--probe")) {
-  await nav("04");
+  await nav("05");
   await wait(800);
   console.log(JSON.stringify(await bar(), null, 1));
   console.log(await gainText());

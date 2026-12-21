@@ -1,0 +1,16 @@
+[package]
+name = "audio-timeline"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+session-model.workspace = true
+audio-types.workspace = true
+audio-decode.workspace = true
+audio-resample.workspace = true
+
+[lints]
+workspace = true

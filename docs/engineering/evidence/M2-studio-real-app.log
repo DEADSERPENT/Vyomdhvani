@@ -1,0 +1,32 @@
+M2 Production Studio: real application run, 21 Dec 2026
+dist/Vyomdhvani.exe (Windows 11, WebView2), the eight tracks in Test Audio (m4a and mp3, 44.1 and 48 kHz, 56 s to 6 min), real mouse and keyboard in the real window.
+Not done by hand: the operating system's file dialog (its result goes to the same host command) and listening (output level is measured instead).
+
+PASS  all 8 real files import (m4a and mp3, 44.1 and 48 kHz) onto their own tracks  (13474 ms, 6.0 min longest)
+PASS  every file kept its true length at the session rate  (357s 249s 225s 56s 276s 343s 161s 186s)
+PASS  the screen shows every track and clip  ({"pps":4,"clips":"8","tracks":"8"})
+PASS  a ruler and one lane per track are drawn  (9 canvases)
+PASS  Space plays the whole arrangement through the live engine  (2.82 s)
+PASS  eight tracks mix to a real, bounded output  (-1.0 dBFS peak)
+PASS  a minute of eight-track playback with an edit every 5 s: no underruns  (underruns 0, buffer 190-200 ms)
+PASS  the playhead keeps real time (within 0.6 s over a minute, twelve edits included)  (61.9 s of music in 61.9 s)
+PASS  memory with eight full tracks loaded stays reasonable  (0.75 GB working set)
+PASS  clicking M on all eight tracks mutes them (the app agrees) and the output goes silent  (-1.0 -> -120.0 dBFS)
+PASS  Ctrl+Z eight times unmutes them and the sound is back  (-1.0 dBFS)
+PASS  solo is applied by the app
+PASS  Ctrl+Z walks the mutes and the solo back
+PASS  dragging the clip moves it and snaps it to the grid  (0.00 s -> 30.00 s)
+PASS  dragging the left edge trims the start and the audio stays in place  (offset 15.00 s)
+PASS  dragging the fade handle sets a fade-in  (22.50 s)
+PASS  S splits the clip at the playhead into two that touch
+PASS  X crossfades the two halves (they overlap and fade)  (0.25 s)
+PASS  with the first track soloed, its clip is what is heard  (-1.0 dBFS)
+PASS  dragging the real gain slider while it plays lowers what is heard by about 24 dB  (-1.0 -> -20.1 dBFS, clip gain -24)
+PASS  Ctrl+Z while playing brings the level back  (-1.0 dBFS)
+PASS  no underruns through all of that  (0)
+PASS  Space pauses even with the slider just used (it does not hold the key)
+PASS  the solo is gone again
+PASS  save, new, reopen: all eight tracks, every edit and level come back exactly  (7952 bytes)
+PASS  the reopened session plays  (-1.0 dBFS)
+PASS  after the studio, a plain file loads and plays on the bench  (2.5 s)
+PASS  no errors were thrown in the interface

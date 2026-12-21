@@ -1,0 +1,329 @@
+// The production studio (M2): the shapes the application sends, and the pure helpers the timeline is drawn and edited with.
+// Times are frames at the session rate. Nothing here talks to the engine.
+
+export interface StudioClip {
+  id: string;
+  media: string;
+  start: number;
+  offset: number;
+  length: number;
+  gainDb: number;
+  fadeIn: number;
+  fadeOut: number;
+  mute: boolean;
+}
+
+export interface StudioTrack {
+  id: string;
+  name: string;
+  kind: "audio" | "bus" | "master";
+  channels: number;
+  gainDb: number;
+  pan: number;
+  mute: boolean;
+  solo: boolean;
+  colour: string | null;
+  /** The bus this track goes to; null is the master. */
+  output: string | null;
+  /** The bus whose folder this track is in; the audio still goes where its output says. */
+  folder?: string | null;
+  sends: StudioSend[];
+  clips: StudioClip[];
+}
+
+export interface StudioSend {
+  target: string;
+  gainDb: number;
+  preFader: boolean;
+}
+
+export type LaneParam = "gain" | "pan" | "mute";
+
+export interface LanePoint {
+  frame: number;
+  value: number;
+  curve: "linear" | "step" | "smooth";
+}
+
+export interface StudioLane {
+  target: { track: string; param: string };
+  points: LanePoint[];
+}
+
+export interface StudioPlaylist {
+  id: string;
+  track: string;
+  name: string;
+  clips: StudioClip[];
+  active: boolean;
+}
+
+export interface StudioMarker {
+  id: string;
+  name: string;
+  frame: number;
+}
+
+export interface StudioMedia {
+  id: string;
+  path: string;
+  sampleRate: number;
+  channels: number;
+  frames: number;
+}
+
+export interface TempoPoint {
+  frame: number;
+  bpm: number;
+  numerator: number;
+  denominator: number;
+}
+
+export interface StudioDoc {
+  name: string;
+  sampleRate: number;
+  tracks: StudioTrack[];
+  media: StudioMedia[];
+  tempo: TempoPoint[];
+  markers: StudioMarker[];
+  playlists: StudioPlaylist[];
+  notes: string;
+  automation: StudioLane[];
+  /** The loop range in session frames, when one is set. */
+  loopRange: [number, number] | null;
+  end: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  dirty: boolean;
+  history: { label: string; done: boolean }[];
+  path: string | null;
+  missing: { media: string; reason: string }[];
+}
+
+/** One edit, as the application takes it. */
+export type StudioOp =
+  | { op: "split"; clip: string; at: number }
+  | { op: "trim"; clip: string; start: number; end: number }
+  | { op: "move"; clip: string; start: number; track?: string | null }
+  | { op: "duplicate"; clip: string; at: number; track?: string | null }
+  | { op: "delete"; clip: string }
+  | { op: "gain"; clip: string; db: number }
+  | { op: "fades"; clip: string; fadeIn: number; fadeOut: number }
+  | { op: "mute"; clip: string; mute: boolean }
+  | { op: "crossfade"; first: string; second: string; length: number }
+  | { op: "addTrack"; name?: string | null }
+  | { op: "setTrack"; id: string; name?: string; gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }
+  | { op: "removeTrack"; id: string }
+  | { op: "tempo"; bpm: number; numerator: number; denominator: number }
+  | { op: "addBus"; name?: string | null }
+  | { op: "removeBus"; id: string }
+  | { op: "setRoute"; id: string; output: string | null }
+  | { op: "setSend"; id: string; target: string; gainDb?: number; preFader?: boolean }
+  | { op: "removeSend"; id: string; target: string }
+  | { op: "lane"; track: string; param: LaneParam; points: LanePoint[] }
+  | { op: "addMarker"; name?: string | null; frame: number }
+  | { op: "moveMarker"; id: string; frame: number }
+  | { op: "renameMarker"; id: string; name: string }
+  | { op: "removeMarker"; id: string }
+  | { op: "colour"; id: string; colour: string | null }
+  | { op: "folder"; id: string; folder: string | null }
+  | { op: "notes"; text: string }
+  | { op: "playlistNew"; track: string; name?: string | null }
+  | { op: "playlistSwitch"; track: string; id: string }
+  | { op: "playlistDelete"; track: string; id: string };
+
+// ------------------------------------------------------------------------------------------------ lookup
+
+/** Work the studio kept from a run that did not close cleanly, offered back at start-up. */
+export interface StudioRecoveryInfo {
+  name: string;
+  tracks: number;
+  clips: number;
+  /** Unix seconds when it was kept. */
+  savedAt: number;
+  path: string | null;
+  /** Audio files the session refers to that are no longer where it says. */
+  missing: number;
+}
+
+export const audioTracks = (d: StudioDoc) => d.tracks.filter((t) => t.kind === "audio");
+
+export function findClip(d: StudioDoc, id: string | null): { clip: StudioClip; track: StudioTrack } | null {
+  if (!id) return null;
+  for (const track of d.tracks) {
+    const clip = track.clips.find((c) => c.id === id);
+    if (clip) return { clip, track };
+  }
+  return null;
+}
+
+/** The clip on `track` after `clip` in time, which a crossfade joins it to. */
+export function nextClip(track: StudioTrack, clip: StudioClip): StudioClip | null {
+  return [...track.clips].sort((a, b) => a.start - b.start).find((c) => c.start > clip.start) ?? null;
+}
+
+// ------------------------------------------------------------------------------------------------ the grid
+
+export type GridKind = "bar" | "beat" | "half" | "quarter" | "second" | "off";
+
+export const GRIDS: { id: GridKind; label: string }[] = [
+  { id: "bar", label: "Bar" },
+  { id: "beat", label: "Beat" },
+  { id: "half", label: "Half beat" },
+  { id: "quarter", label: "Quarter beat" },
+  { id: "second", label: "Second" },
+  { id: "off", label: "Off" },
+];
+
+/** Frames in one beat (a note of the time signature's denominator) at the first tempo. */
+export function beatFrames(d: StudioDoc): number {
+  const t = d.tempo[0] ?? { bpm: 120, denominator: 4, numerator: 4, frame: 0 };
+  return (d.sampleRate * 60 / t.bpm) * (4 / Math.max(1, t.denominator));
+}
+
+export const beatsPerBar = (d: StudioDoc) => Math.max(1, d.tempo[0]?.numerator ?? 4);
+export const barFrames = (d: StudioDoc) => beatFrames(d) * beatsPerBar(d);
+
+/** The size of a grid step in frames, or 0 when the grid is off. */
+export function gridStep(d: StudioDoc, grid: GridKind): number {
+  switch (grid) {
+    case "bar": return barFrames(d);
+    case "beat": return beatFrames(d);
+    case "half": return beatFrames(d) / 2;
+    case "quarter": return beatFrames(d) / 4;
+    case "second": return d.sampleRate;
+    default: return 0;
+  }
+}
+
+/** The nearest grid line to a frame. */
+export function snapFrame(d: StudioDoc, frame: number, grid: GridKind): number {
+  const step = gridStep(d, grid);
+  if (step <= 0) return Math.max(0, Math.round(frame));
+  return Math.max(0, Math.round(Math.round(frame / step) * step));
+}
+
+/** `bar.beat.thousandths-of-a-beat`, from 1, as the position readouts show it. */
+export function fmtBars(d: StudioDoc, frame: number): string {
+  const beats = Math.max(0, frame) / beatFrames(d);
+  const whole = Math.floor(beats + 1e-9);
+  const bar = Math.floor(whole / beatsPerBar(d)) + 1;
+  const beat = (whole % beatsPerBar(d)) + 1;
+  const milli = Math.min(999, Math.floor((beats - whole) * 1000 + 1e-6));
+  return `${bar}.${beat}.${String(milli).padStart(3, "0")}`;
+}
+
+/** `m:ss.mmm`, or `h:mm:ss.mmm` past an hour. */
+export function fmtClock(frame: number, rate: number): string {
+  const ms = Math.max(0, Math.round((frame / rate) * 1000));
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor(ms / 60_000) % 60;
+  const s = Math.floor(ms / 1000) % 60;
+  const mm = String(ms % 1000).padStart(3, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${mm}` : `${m}:${String(s).padStart(2, "0")}.${mm}`;
+}
+
+/** A short duration: `480 ms`, `2.5 s`, `1 min 12 s`. */
+export function fmtSpan(frames: number, rate: number): string {
+  const s = frames / rate;
+  if (s < 1) return `${Math.round(s * 1000)} ms`;
+  if (s < 60) return `${(Math.round(s * 10) / 10).toString()} s`;
+  return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+}
+
+// ------------------------------------------------------------------------------------------------ the ruler
+
+export interface Tick {
+  frame: number;
+  label: string | null;
+  /** A bar line (or a labelled second) as against a beat or a minor tick. */
+  major: boolean;
+}
+
+/** Bar and beat lines between two frames. Labels are thinned so they never crowd: at least `minLabelPx` apart. */
+export function barTicks(d: StudioDoc, from: number, to: number, pxPerFrame: number, minLabelPx = 56): Tick[] {
+  const beat = beatFrames(d);
+  const perBar = beatsPerBar(d);
+  const bar = beat * perBar;
+  const out: Tick[] = [];
+  // label every n-th bar so labels stay readable when zoomed out
+  let every = 1;
+  while (bar * every * pxPerFrame < minLabelPx && every < 4096) every *= 2;
+  const showBeats = beat * pxPerFrame >= 14;
+  let b = Math.max(0, Math.floor(from / beat) - 1);
+  for (; b * beat <= to; b++) {
+    const frame = Math.round(b * beat);
+    const isBar = b % perBar === 0;
+    if (isBar) {
+      const n = b / perBar;
+      out.push({ frame, label: n % every === 0 ? String(n + 1) : null, major: true });
+    } else if (showBeats) {
+      out.push({ frame, label: null, major: false });
+    }
+  }
+  return out;
+}
+
+const SECOND_STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+
+/** Second marks between two frames, spaced for the zoom. */
+export function timeTicks(rate: number, from: number, to: number, pxPerFrame: number, minLabelPx = 78): Tick[] {
+  const pxPerSec = pxPerFrame * rate;
+  const step = SECOND_STEPS.find((s) => s * pxPerSec >= minLabelPx) ?? 3600;
+  const out: Tick[] = [];
+  for (let t = Math.max(0, Math.floor(from / rate / step) * step); t * rate <= to; t += step) {
+    const frame = Math.round(t * rate);
+    const m = Math.floor(t / 60);
+    const s = t - m * 60;
+    const label = step < 1 ? `${m}:${s.toFixed(2).padStart(5, "0")}` : `${m}:${String(Math.round(s)).padStart(2, "0")}`;
+    out.push({ frame, label, major: true });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ waveform
+
+/** Peaks of a whole media file at a fixed resolution, as flat `min, max` pairs per bucket. */
+export interface Overview {
+  /** Frames in one bucket. */
+  bucket: number;
+  data: Float32Array;
+}
+
+/** How wide a bucket is for a file of `frames` frames: fine enough to draw at the closest zoom, bounded for long files. */
+export function overviewBucket(frames: number): number {
+  return Math.max(128, Math.ceil(frames / 65_536));
+}
+
+/** The lowest and highest value in the part of an overview that covers source frames `[a, b)`. */
+export function peakRange(o: Overview, a: number, b: number): [number, number] {
+  const n = o.data.length / 2;
+  let lo = Math.max(0, Math.floor(a / o.bucket));
+  const hi = Math.min(n - 1, Math.max(lo, Math.ceil(b / o.bucket) - 1));
+  if (lo > hi) return [0, 0];
+  let mn = 0;
+  let mx = 0;
+  for (; lo <= hi; lo++) {
+    mn = Math.min(mn, o.data[lo * 2]);
+    mx = Math.max(mx, o.data[lo * 2 + 1]);
+  }
+  return [mn, mx];
+}
+
+export const dbToGain = (db: number) => (db <= -150 ? 0 : 10 ** (db / 20));
+
+// ------------------------------------------------------------------------------------------------ automation
+
+/** The value of a lane at a frame, read the way the engine reads it: held before the first point and after the last, shaped between. */
+export function laneValue(points: LanePoint[], frame: number): number {
+  if (points.length === 0) return 0;
+  let i = 0;
+  while (i < points.length && points[i].frame <= frame) i++;
+  if (i === 0) return points[0].value;
+  if (i === points.length) return points[i - 1].value;
+  const a = points[i - 1], b = points[i];
+  const t = (frame - a.frame) / Math.max(1, b.frame - a.frame);
+  if (a.curve === "step") return a.value;
+  if (a.curve === "smooth") return a.value + (b.value - a.value) * t * t * (3 - 2 * t);
+  return a.value + (b.value - a.value) * t;
+}

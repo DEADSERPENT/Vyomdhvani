@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Download, Plus, Redo2, Timer, Trash2, Undo2, Upload } from "lucide-react";
-import { checkLayout, channelCount, distanceDelays, PRESET_NAMES, suggestPosition, type LayoutSpeaker, type SpeakerKind } from "../lib/layout";
+import { checkLayout, distanceDelays, PRESET_NAMES, suggestPosition, type LayoutSpeaker, type SpeakerKind } from "../lib/layout";
 import { actions, useStore } from "../lib/store";
 import { HelpLink, Switch } from "./ui";
 
@@ -142,7 +142,6 @@ export function LayoutEditor() {
               </tbody>
             </table>
           </div>
-          <p className="label m-0 normal-case tracking-[0.03em]">{layout.speakers.length} speakers · {channelCount(layout)} output channels · drag a speaker in the field to move it</p>
 
           {selected && <Inspector sp={selected} />}
 

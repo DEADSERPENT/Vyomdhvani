@@ -2,7 +2,7 @@
 // The numbers come from the engine (BS.1770 loudness, true peak, crest factor, DC, silence, balance); the
 // thresholds here are the conventional ones and each finding says what it is checking.
 
-import type { Analysis } from "../services/types";
+import type { Analysis, Params } from "../services/types";
 
 export interface DeliveryTarget {
   id: string;
@@ -105,4 +105,38 @@ export function findings(a: Analysis, t: DeliveryTarget): Finding[] {
 /** Worst status in a list. */
 export function overall(list: Finding[]): Status {
   return list.some((f) => f.status === "bad") ? "bad" : list.some((f) => f.status === "warn") ? "warn" : "ok";
+}
+
+/** What the Mastering page can do about a finding with one press. */
+export interface Fix {
+  label: string;
+  patch: Partial<Pick<Params, "gainDb" | "limiterEnabled" | "limiterCeilingDb">>;
+  /** The processing already says this. */
+  applied: boolean;
+}
+
+const GAIN_MIN = -24, GAIN_MAX = 24;
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/**
+ * The one-press repair for a finding, or null when there is none. Loudness is repaired with the output gain, which sits after the EQ
+ * and the effects; the measurement is of the source, so the gain that brings the source to the target is the one to set. A true peak
+ * over the ceiling is repaired by turning the limiter on with the target's ceiling.
+ */
+export function fixFor(f: Finding, a: Analysis, t: DeliveryTarget, p: Pick<Params, "gainDb" | "limiterEnabled" | "limiterCeilingDb">): Fix | null {
+  if (f.status !== "warn" && f.status !== "bad") return null;
+  if (f.id === "loudness") {
+    const g = gainToTarget(a, t);
+    if (g === null) return null;
+    const gain = r1(Math.max(GAIN_MIN, Math.min(GAIN_MAX, g)));
+    return { label: `Set gain to ${gain >= 0 ? "+" : "−"}${Math.abs(gain).toFixed(1)} dB`, patch: { gainDb: gain }, applied: Math.abs(p.gainDb - gain) < 0.05 };
+  }
+  if (f.id === "truepeak") {
+    return {
+      label: `Set the limiter ceiling to ${t.truePeakDbtp.toFixed(1)} dBTP`,
+      patch: { limiterEnabled: true, limiterCeilingDb: t.truePeakDbtp },
+      applied: p.limiterEnabled && p.limiterCeilingDb <= t.truePeakDbtp + 0.05,
+    };
+  }
+  return null;
 }

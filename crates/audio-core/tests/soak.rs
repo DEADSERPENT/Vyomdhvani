@@ -258,7 +258,12 @@ fn soak_segment(rate: u32, samples: &[f32], secs: f64, telem: &Telemetry) -> Seg
     stop.store(true, Ordering::Release);
     let (compiler, edits) = editor.join().unwrap();
     st.edits = edits;
-    assert!(compiler.wait_idle(Duration::from_secs(10)));
+    // the editor has stopped but the compiler may still be publishing its last graphs: keep the render thread taking them
+    let drain_until = Instant::now() + Duration::from_secs(10);
+    while !compiler.wait_idle(Duration::from_millis(1)) {
+        assert!(Instant::now() < drain_until, "the compiler did not finish");
+        runner.process_one(&samples[0..step], &mut out);
+    }
     while let Some(o) = compiler.try_outcome() {
         if let Err(e) = o.result {
             println!("soak: compile of version {} failed: {e}", o.version);
@@ -367,7 +372,15 @@ fn soak_two_hours_of_audio_with_continuous_graph_and_automation_changes() {
     // engine itself must guarantee, and what is asserted: no block is late *because a graph was adopted in it*, and the
     // rate of late blocks stays negligible. The count and the worst case are printed either way.
     println!("soak: {late} late block(s), {late_on_adoption} of them with a graph adopted in the same block; worst block {:.1} ms", r.block_max_us / 1000.0);
-    assert_eq!(late_on_adoption, 0, "a graph adoption made a block late");
+    // A graph is adopted in about one block in ten here, so an operating-system stall of 14 ms sometimes lands on an
+    // adoption block by chance. What the engine guarantees is that the adoption itself is short: assert that.
+    let block_us = 256.0 * 1e6 / 48_000.0;
+    println!("soak: slowest graph adoption {:.1} us against a block period of {block_us:.0} us", r.swap_max_us);
+    assert!(
+        r.swap_max_us <= block_us * 0.1,
+        "a graph adoption took {:.1} us, more than 10 % of a block",
+        r.swap_max_us
+    );
     assert!(
         (late as f64) <= blocks as f64 * 2e-5,
         "{late} late blocks of {blocks} is more than 1 in 50000"

@@ -7,8 +7,9 @@ import type {
   Analysis, Band, ChannelTestEvent, MeasureKind, MeasureReport, ResumeStatus, DiagnosticsReport, Scope, Device, DevicesChanged, ExportFormat, ExportProgress, HrtfStatus, Mode, OutputSwitched, Params, PresetFile, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Spectrum, Status, SystemVolume, Track, Venue,
 } from "./types";
 import type { LibraryItem, LibraryScan } from "../lib/library";
-import type { AbMatch, SessionLoad, StemImport, StemSet } from "../lib/session";
+import type { AbMatch, SessionLoad, StemImport, StemSet, RecoveryInfo, BackupItem, TemplateItem, RelinkMatch, Consolidated } from "../lib/session";
 import type { EngineHealth, GraphStatus } from "./types";
+import type { StudioDoc, StudioOp, StudioRecoveryInfo } from "../lib/studio";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -99,6 +100,36 @@ export const bridge = {
   importStems: (paths: string[]) => call<StemImport>("import_stems", { paths }),
   sessionSave: (path: string, text: string) => call<void>("session_save", { path, text }),
   sessionLoad: (path: string) => call<SessionLoad>("session_load", { path }),
+  studioState: () => call<StudioDoc>("studio_state"),
+  studioImport: (paths: string[], at?: number) => call<StudioDoc>("studio_import", { paths, at: at ?? null }),
+  studioDo: (op: StudioOp) => call<StudioDoc>("studio_do", { op }),
+  studioUndo: () => call<StudioDoc>("studio_undo"),
+  studioArchive: (dir: string) => call<{ session: string; files: number; bytes: number }>("studio_archive", { dir }),
+  studioSetLoop: (range: [number, number] | null) => call<StudioDoc>("studio_set_loop", { range }),
+  studioRedo: () => call<StudioDoc>("studio_redo"),
+  studioRecoveryPending: () => call<StudioRecoveryInfo | null>("studio_recovery_pending"),
+  studioRecoveryResolve: (restore: boolean) => call<StudioDoc>("studio_recovery_resolve", { restore }),
+  studioLevels: () => call<Record<string, number>>("studio_levels"),
+  studioWaveform: (media: string, from: number, to: number, buckets: number) => call<number[]>("studio_waveform", { media, from, to, buckets }),
+  /** Make the engine hold the studio's timeline (paused at the start) unless it already does. */
+  studioPrepare: () => call<Track>("studio_prepare"),
+  studioNew: () => call<StudioDoc>("studio_new"),
+  studioSave: (path: string) => call<StudioDoc>("studio_save", { path }),
+  studioOpen: (path: string) => call<StudioDoc>("studio_open", { path }),
+  queueMissing: (paths: string[]) => call<string[]>("queue_missing", { paths }),
+  mediaRelinkSearch: (queue: string[], folders: string[]) => call<RelinkMatch[]>("media_relink_search", { queue, folders }),
+  sessionConsolidate: (text: string, dest: string, name: string) => call<Consolidated>("session_consolidate", { text, dest, name }),
+  backupList: () => call<BackupItem[]>("backup_list"),
+  backupNow: (text: string) => call<BackupItem | null>("backup_now", { text }),
+  backupRestore: (path: string) => call<SessionLoad>("backup_restore", { path }),
+  backupDelete: (path: string) => call<void>("backup_delete", { path }),
+  templateList: () => call<TemplateItem[]>("template_list"),
+  templateSave: (name: string, text: string, overwrite: boolean) => call<TemplateItem>("template_save", { name, text, overwrite }),
+  templateNewProject: (name: string) => call<SessionLoad>("template_new_project", { name }),
+  templateDelete: (name: string) => call<void>("template_delete", { name }),
+  recoveryPending: () => call<RecoveryInfo | null>("recovery_pending"),
+  recoveryResolve: () => call<void>("recovery_resolve"),
+  autosaveWrite: (text: string) => call<void>("autosave_write", { text }),
   exportStems: (a: {
     input: string; outputDir: string; mode: Mode; params: Params; bits: "pcm16" | "pcm24" | "pcm32" | "float32";
     rate: number | null; overwrite: boolean; layout?: string | null; layoutBassManagement?: boolean;

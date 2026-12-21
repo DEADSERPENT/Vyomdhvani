@@ -20,7 +20,7 @@ describe("Guide content", () => {
       const text = fs.readFileSync(f, "utf-8");
       for (const m of text.matchAll(/topic[=:] ?["{]*"([a-z]+)"/g)) used.add(m[1]);
     }
-    expect(used.size).toBeGreaterThan(5);
+    // the working screens no longer carry inline Guide links (the Guide is its own document), so there may be few or none; any that remain must be valid
     for (const id of used) expect(HELP_BY_ID[id], `Guide topic "${id}" is linked but missing`).toBeDefined();
   });
 

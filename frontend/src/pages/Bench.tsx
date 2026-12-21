@@ -1,10 +1,10 @@
 import { bridge } from "../services/audioBridge";
 import { usePoll } from "../hooks/usePoll";
 import { peakFraction } from "../lib/health";
-import { PolarMark } from "../components/PolarMark";
+import BenchStarDust from "../components/BenchStarDust";
 import { LevelReadout } from "../components/LevelReadout";
 import { motion } from "motion/react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { AbToggle } from "../components/AbToggle";
 import { Empty, Panel, Spec } from "../components/ui";
@@ -12,7 +12,10 @@ import { effectiveOrder, FX_STAGES, stageEnabled } from "../lib/fxChain";
 import type { PageId } from "../lib/store";
 import { channelNames, fmtDb, fmtRate } from "../lib/format";
 import { actions, useStore } from "../lib/store";
-import { GainReductionMeter, PeakMeter } from "../controls";
+import { CorrelationMeter, GainReductionMeter, PeakMeter, SpectrumAnalyzer } from "../controls";
+import { useViewportWidth } from "../components/Inspector";
+import { LoudnessHistory } from "../components/LoudnessHistory";
+import { Vectorscope } from "../visualizers/Vectorscope";
 import { WaveformCanvas } from "../visualizers/WaveformCanvas";
 
 /** The real signal path, stage by stage, with the values the engine is using right now. */
@@ -32,7 +35,7 @@ function SignalPath() {
     mode.kind === "orbit" ? `Orbit ${mode.periodSecs.toFixed(0)} s · mix ${(mode.mix * 100).toFixed(0)}%` :
     mode.kind === "binauralOrbit" ? `HRTF orbit ${mode.periodSecs.toFixed(0)} s · mix ${(mode.mix * 100).toFixed(0)}% · elev ${mode.elevationDeg.toFixed(0)}°` :
     mode.kind === "virtualSurround" ? `Virtual ${mode.layout} (HRTF) · centre ${(mode.centreLevel * 100).toFixed(0)}%` :
-    mode.kind === "objects" ? `Objects · ${mode.objects.length} sources · ${mode.target === "headphones" ? "HRTF" : `${mode.target} VBAP`}` :
+    mode.kind === "objects" ? `3D · ${mode.objects.length} sources · ${mode.target === "headphones" ? "HRTF" : `${mode.target} VBAP`}` :
     `Upmix ${track.outputLayout} · centre ${(mode.centreLevel * 100).toFixed(0)}%`;
 
   /** `go` is the page that edits the stage; `toggle` bypasses or engages it without losing its settings. */
@@ -67,10 +70,10 @@ function SignalPath() {
   return <Rack stages={stages} />;
 }
 
-const LADDER = 12;
-const ladderTone = (i: number) => (i >= LADDER - 2 ? "var(--color-signal)" : i >= LADDER - 5 ? "var(--color-amber)" : "var(--color-oxide)");
+const LADDER = 10;
+const ladderTone = (i: number) => (i >= LADDER - 2 ? "#ff5a36" : i === LADDER - 3 ? "#f0b84a" : i >= LADDER - 4 ? "#e9e4d8" : "#6fcdbf");
 
-/** The chain drawn as a rack: one unit per stage, patch cables between them, a lit LED for every engaged stage and an LED ladder fed by the engine's own meter for that part of the graph. */
+/** The chain drawn as a rack: one plate per stage with its lamp, a glass summary, a level ladder fed by the engine's own meter for that part of the graph, and an IN key that bypasses the stage. */
 function Rack({ stages }: { stages: { name: string; value: string; on: boolean; go: PageId; toggle?: () => void; graph?: string }[] }) {
   const g = usePoll(() => bridge.graphStatus(), 100);
   const playing = useStore((s) => s.status?.state === "playing");
@@ -81,33 +84,30 @@ function Rack({ stages }: { stages: { name: string; value: string; on: boolean; 
         <span className="label">Chain</span>
         {g && <span className="label num">{g.latencyFrames} fr · {g.latencyMs.toFixed(1)} ms latency</span>}
       </div>
-      <ol className="m-0 list-none p-0">
+      <ol className="m-0 flex list-none flex-col gap-1 p-0">
         {stages.map((s, i) => {
           const lit = Math.round(peakFraction(peak(s.graph)) * LADDER);
           return (
             <li key={s.name}>
-              {i > 0 && (
-                <div aria-hidden className="relative mx-auto h-[9px] w-full">
-                  <span className="rack-cable" data-flow={playing && s.on} style={{ animationDelay: `${i * 0.12}s` }} />
-                </div>
-              )}
               <div className={`rack-unit ${s.on ? "" : "rack-off"}`}>
+                <i aria-hidden className="screw tl" /><i aria-hidden className="screw bl" /><i aria-hidden className="screw tr" /><i aria-hidden className="screw br" />
                 <span className="rack-num num">{String(i + 1).padStart(2, "0")}</span>
-                {s.toggle ? (
-                  <button type="button" aria-pressed={s.on} aria-label={`${s.name} ${s.on ? "engaged, click to bypass" : "bypassed"}`} title={`${s.name}: click to bypass, settings are kept`} onClick={s.toggle} className="rack-led-btn">
-                    <span className="hw-led" data-on={s.on} />
-                  </button>
-                ) : (
-                  <span className="rack-led-btn" aria-hidden><span className="hw-led" data-on={s.on} /></span>
-                )}
+                <span className="rack-led-btn" aria-hidden><span className={`led led-big ${s.on ? "led-r" : ""} ${playing && s.on ? "" : ""}`} /></span>
                 <button type="button" onClick={() => actions.setPage(s.go)} title={`Open ${s.name}`} className="rack-body">
                   <span className="rack-name">{s.name}</span>
-                  <span className="lcd rack-lcd num">{s.value}</span>
+                  <span className="well rack-lcd num">{s.value}</span>
                 </button>
-                <span className="rack-ladder" role="meter" aria-label={`${s.name} level`} aria-valuemin={-60} aria-valuemax={0} aria-valuenow={Math.max(-60, Math.round(peak(s.graph)))} data-none={s.graph ? undefined : "true"}>
-                  {Array.from({ length: LADDER }, (_, k) => <i key={k} style={k < lit ? { background: ladderTone(k), boxShadow: `0 0 4px ${ladderTone(k)}` } : undefined} />)}
+                <span className="flex flex-col items-end gap-1">
+                  <span className="rack-ladder" role="meter" aria-label={`${s.name} level`} aria-valuemin={-60} aria-valuemax={0} aria-valuenow={Math.max(-60, Math.round(peak(s.graph)))} data-none={s.graph ? undefined : "true"}>
+                    {Array.from({ length: LADDER }, (_, k) => <i key={k} style={{ background: ladderTone(k), opacity: k < lit ? 1 : 0.18 }} />)}
+                  </span>
+                  <span className="label !text-[8px]">{s.on ? "Active" : "Pass"}</span>
                 </span>
-                <span className="rack-jack" aria-hidden />
+                {s.toggle ? (
+                  <button type="button" aria-pressed={s.on} aria-label={`In, ${s.name} ${s.on ? "engaged, click to bypass" : "bypassed"}`} title={`${s.name}: click to bypass, settings are kept`} onClick={s.toggle} className={`rack-in ${s.on ? "is-on" : ""}`}>In</button>
+                ) : (
+                  <span className={`rack-in ${s.on ? "is-on" : ""}`} aria-hidden>In</span>
+                )}
               </div>
             </li>
           );
@@ -150,36 +150,38 @@ function Measurements() {
         <Spec k="Loudness range" v={analysis.loudness.rangeLu === null ? "n/a" : `${analysis.loudness.rangeLu.toFixed(1)} LU`} />
         <Spec k="Momentary max" v={analysis.loudness.momentaryMaxLufs === null ? "n/a" : `${analysis.loudness.momentaryMaxLufs.toFixed(1)} LUFS`} />
         <Spec k="Short-term max" v={analysis.loudness.shortTermMaxLufs === null ? "n/a" : `${analysis.loudness.shortTermMaxLufs.toFixed(1)} LUFS`} />
-        {analysis.lrCorrelation !== null && (
-          <Spec k="L/R correlation" v={analysis.lrCorrelation.toFixed(3)} tone={analysis.lrCorrelation < -0.3 ? "signal" : undefined} />
-        )}
         <Spec k="Worst true peak" v={`${fmtDb(worst)} dBTP`} tone={worst > -1 ? "signal" : undefined} />
         <Spec k="Non-finite samples" v={analysis.nonFinite} tone={analysis.nonFinite ? "signal" : "oxide"} />
       </dl>
+      {analysis.lrCorrelation !== null && <CorrelationMeter className="mt-3" value={analysis.lrCorrelation} />}
     </div>
   );
 }
 
 function DropHero() {
+  const reduced = useStore((s) => s.settings.reduceMotion === "on");
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.2, 0.7, 0.2, 1] }}
-      className="grid h-full grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-center gap-6 px-[6%]"
-    >
-      <div className="flex flex-col items-start gap-6">
-        <h1 className="display m-0 max-w-[10ch] text-[76px] text-bone">
-          Put a signal <em className="display-i text-signal">on the bench.</em>
-        </h1>
-        <p className="m-0 max-w-[44ch] text-[14px] leading-6 text-bone-dim">Drop an audio file anywhere, or open one.</p>
-        <div className="flex flex-col items-start gap-3">
-          <button type="button" className="btn btn-signal h-10 px-5" onClick={() => void actions.openTrack()}>
-            <FolderOpen size={14} /> Open file
-          </button>
-          <span className="label">WAV · FLAC · MP3 · AAC · OGG · OPUS · AIFF</span>
+    <div className="relative h-full overflow-hidden">
+      {/* star dust settles onto the patterns of a ringing tone; it fades out on the left, so the headline sits on clean ground */}
+      <BenchStarDust className="pointer-events-none absolute inset-0" still={reduced} />
+      <motion.div
+        initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.2, 0.7, 0.2, 1] }}
+        className="relative z-10 flex h-full items-center px-[6%]"
+      >
+        <div className="flex flex-col items-start gap-6">
+          <h1 className="display m-0 max-w-[10ch] text-[76px] text-bone">
+            Put a signal <em className="display-i text-signal">on the bench.</em>
+          </h1>
+          <p className="m-0 max-w-[44ch] text-[14px] leading-6 text-bone-dim">Drop an audio file anywhere, or open one.</p>
+          <div className="flex flex-col items-start gap-3">
+            <button type="button" className="btn btn-signal h-10 px-5" onClick={() => void actions.openTrack()}>
+              <FolderOpen size={14} /> Open file
+            </button>
+            <span className="label">WAV · FLAC · MP3 · AAC · OGG · OPUS · AIFF</span>
+          </div>
         </div>
-      </div>
-      <PolarMark className="max-h-[78%] w-full justify-self-center" />
-    </motion.div>
+      </motion.div>
+    </div>
   );
 }
 
@@ -187,32 +189,64 @@ export default function Bench() {
   const track = useStore((s) => s.track);
   const waveform = useStore((s) => s.waveform);
   const layout = useStore((s) => s.track?.outputLayout);
+  const analysis = useStore((s) => s.analysis);
+  const playing = useStore((s) => s.status?.state === "playing");
   const names = useMemo(() => channelNames(layout), [layout]);
+  const width = useViewportWidth();
+  const [tab, setTab] = useState<"meters" | "source">("meters");
+  // Design book 02-4: below 1366 the source measurements fold into a tab; from 2400 a fourth column opens for analysis.
+  const fold = width < 1366;
+  const wide = width >= 2400;
 
   if (!track) return <DropHero />;
 
+  const meters = (
+    <>
+      <LevelReadout />
+      <div className="flex min-h-0 flex-1 items-stretch gap-3">
+        <PeakMeter channels={names.map((_, i) => i)} labels={names} className="h-full min-w-0 flex-1" ariaLabel="Output peak meters in dBFS" />
+        <GainReductionMeter orientation="vertical" source="compressor" rangeDb={18} caption="COMP" className="h-full w-[60px] shrink-0" label="Compressor gain reduction" />
+        <GainReductionMeter orientation="vertical" rangeDb={12} caption="LIM" className="h-full w-[60px] shrink-0" label="Limiter gain reduction" />
+      </div>
+    </>
+  );
+  const cols = fold ? "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : wide ? "grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,0.9fr)_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,0.9fr)]";
+
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(150px,0.62fr)_minmax(0,1.6fr)] gap-2.5 p-3">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(110px,0.4fr)_minmax(0,1.6fr)] gap-[8px] p-[8px]">
       <Panel fig="Fig. 01" title="Programme" bodyClass="p-0" className="min-h-0">
         <WaveformCanvas data={waveform} duration={track.durationSecs} className="h-full w-full" />
       </Panel>
-      <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-2.5">
+      <div className={`grid min-h-0 gap-[8px] ${cols}`}>
         <Panel fig="Fig. 02" title="Signal path" bodyClass="overflow-auto px-4 py-1"><SignalPathAndGraph /></Panel>
-        <Panel fig="Fig. 03" title="Output meters" aside={<AbToggle />} bodyClass="flex flex-col gap-2 p-3">
-          <LevelReadout />
-          <div className="flex min-h-0 flex-1 items-stretch gap-3">
-            <PeakMeter channels={names.map((_, i) => i)} labels={names} className="h-full min-w-0 flex-1" ariaLabel="Output peak meters in dBFS" />
-            <div className="flex w-[44px] shrink-0 flex-col items-center gap-1">
-              <GainReductionMeter orientation="vertical" source="compressor" rangeDb={18} className="min-h-0 w-full flex-1" label="Compressor gain reduction" />
-              <span className="label !text-[9px]">Comp</span>
-            </div>
-            <div className="flex w-[44px] shrink-0 flex-col items-center gap-1">
-              <GainReductionMeter orientation="vertical" rangeDb={12} className="min-h-0 w-full flex-1" label="Limiter gain reduction" />
-              <span className="label !text-[9px]">Lim</span>
-            </div>
-          </div>
-        </Panel>
-        <Panel fig="Fig. 04" title="Source measurements" bodyClass="overflow-auto p-3"><Measurements /></Panel>
+        {fold ? (
+          <Panel
+            fig="Fig. 03" title={tab === "meters" ? "Output meters" : "Source measurements"} bodyClass={tab === "meters" ? "flex flex-col gap-2 p-3" : "overflow-auto p-3"}
+            aside={
+              <>
+                <span className="seg" role="tablist" aria-label="Output meters or source measurements">
+                  <button type="button" role="tab" aria-selected={tab === "meters"} onClick={() => setTab("meters")}>Meters</button>
+                  <button type="button" role="tab" aria-selected={tab === "source"} onClick={() => setTab("source")}>Source</button>
+                </span>
+                {tab === "meters" && <AbToggle />}
+              </>
+            }
+          >
+            {tab === "meters" ? meters : <Measurements />}
+          </Panel>
+        ) : (
+          <>
+            <Panel fig="Fig. 03" title="Output meters" aside={<AbToggle />} bodyClass="flex flex-col gap-2 p-3">{meters}</Panel>
+            <Panel fig="Fig. 04" title="Source measurements" bodyClass="overflow-auto p-3"><Measurements /></Panel>
+          </>
+        )}
+        {wide && (
+          <Panel fig="Fig. 05" title="Analysis" bodyClass="flex min-h-0 flex-col gap-3 p-3" aside={<span className="label">{playing ? "live · output" : "plays while the engine runs"}</span>}>
+            <SpectrumAnalyzer className="min-h-0 flex-[1.2]" />
+            <div className="min-h-0 flex-1"><Vectorscope active={playing} /></div>
+            {analysis && <LoudnessHistory analysis={analysis} targetLufs={-14} />}
+          </Panel>
+        )}
       </div>
     </div>
   );

@@ -232,7 +232,7 @@ fn make_shortcut(lnk: &Path, target: &Path, work: &Path) -> Result<(), String> {
         lnk,
         target,
         work,
-        "Vyomdhvani - professional spatial audio workstation",
+        "Vyomdhvani - spatial audio workstation",
     )?;
     lnk.exists()
         .then_some(())
@@ -308,7 +308,7 @@ fn register_capabilities() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     cap.set_value(
         "ApplicationDescription",
-        &"Professional spatial audio workstation",
+        &"Spatial audio workstation",
     )
     .map_err(|e| e.to_string())?;
     let (types, _) = cap

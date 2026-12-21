@@ -8,9 +8,10 @@ import { friendlyError, isDeviceUnavailable } from "./errors";
 import { applyPreset, type EqPreset } from "./eqPresets";
 import { cloneFx } from "./fxDefaults";
 import { emptyHistory, recordEdit, redoStep, undoStep, type History, type Snapshot } from "./history";
+import { findClip, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
 import { mergeItems, sanitiseItems, type LibraryItem } from "./library";
 import { formatDiagnostics } from "./diagnostics";
-import { defaultSessionName, type AbMatch, SESSION_FORMAT, SESSION_VERSION, sessionFileName, type SessionDoc, type StemImport, type StemSet } from "./session";
+import { defaultSessionName, type AbMatch, type BackupItem, type RecoveryInfo, type TemplateItem, SESSION_FORMAT, SESSION_VERSION, sessionFileName, type SessionDoc, type StemImport, type StemSet } from "./session";
 import { DEFAULT_ORDER, effectiveOrder, moveStage, stageEnabled, type FxStageKey } from "./fxChain";
 import {
   addSpeaker, checkLayout, distanceDelays, domeLayout, layoutFromJson, layoutToJson, PRESETS, removeSpeaker, ringLayout, updateSpeaker,
@@ -22,7 +23,7 @@ import type {
   Analysis, Band, ChannelTestEvent, Device, ExportFormat, ExportProgress, ExportResult, Fx, HrtfStatus, Mode, ModeKind, Params, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Status, SystemVolume, Track, Venue,
 } from "../services/types";
 
-export type PageId = "bench" | "library" | "spatial" | "eq" | "dsp" | "mastering" | "devices" | "export" | "guide" | "settings";
+export type PageId = "bench" | "library" | "studio" | "spatial" | "eq" | "dsp" | "mastering" | "devices" | "export" | "guide" | "settings";
 
 export type ReduceMotion = "system" | "on" | "off";
 
@@ -66,6 +67,27 @@ export interface ExportJob {
   results: ExportResult[];
   error?: string;
 }
+
+/** One render of a batch: the same source written in one way. "current" uses the processing chain and mode as they are; the others make a surround render. */
+export interface ExportRender {
+  id: string;
+  name: string;
+  kind: "current" | "5.1" | "7.1";
+  format: ExportFormat;
+  /** "src" or a rate in Hz. */
+  rate: string;
+  enabled: boolean;
+}
+
+export const RENDER_PRESETS: Record<string, Omit<ExportRender, "id" | "enabled">> = {
+  master: { name: "Master", kind: "current", format: "float32", rate: "src" },
+  surround51: { name: "5.1 render", kind: "5.1", format: "pcm24", rate: "48000" },
+  surround71: { name: "7.1 render", kind: "7.1", format: "pcm24", rate: "48000" },
+  flac: { name: "FLAC copy", kind: "current", format: "flac24", rate: "src" },
+};
+
+/** While a batch of renders runs: what the finished ones wrote, so the progress of the next one adds to it. */
+let renderBatch: { results: ExportResult[]; index: number; total: number; names: string[]; cancelled: boolean; wake: (() => void) | null } | null = null;
 
 const IDLE_EXPORT: ExportJob = { state: "idle", fraction: 0, jobIndex: 0, jobCount: 0, file: "", results: [] };
 
@@ -117,6 +139,9 @@ export interface State {
   /** The speaker-by-speaker check on the Devices page: what is playing, what is being asked, and what the user confirmed. */
   channelCheck: { layout: string; playing: string | null; asking: string | null; results: Record<string, "heard" | "silent"> };
   exportJob: ExportJob;
+  exportRenders: ExportRender[];
+  /** The render the Format panel edits. */
+  exportRender: string;
   exportInputs: string[];
   /** Files the library knows about (saved). */
   library: LibraryItem[];
@@ -135,6 +160,28 @@ export interface State {
   redoDepth: number;
   notice: { text: string; tone: "info" | "error" } | null;
   dragOver: boolean;
+  /** Work found from a run that did not close cleanly, waiting for the user to restore or discard it. */
+  recovery: RecoveryInfo | null;
+  /** Studio work found from a run that did not close cleanly, waiting for the user to restore or discard it. */
+  studioRecovery: StudioRecoveryInfo | null;
+  /** Loop on: when what is playing reaches its end, it starts again from the beginning. */
+  loop: boolean;
+  /** Versions of sessions kept by the backup system, newest first. */
+  backups: BackupItem[];
+  templates: TemplateItem[];
+  /** Queue entries that are not on disk. */
+  queueMissing: string[];
+  /** The production studio's session, as the application holds it, and the clip selected on the timeline. */
+  studio: StudioDoc | null;
+  studioSel: string | null;
+  /** Where the user put the playhead on the timeline (frames), used when the engine is not playing the timeline. */
+  studioCursor: number;
+  /** The marker selected on the ruler or in the markers list. */
+  studioMarker: string | null;
+  /** The track the Track panel shows, when no clip is selected. */
+  studioTrack: string | null;
+  /** Folders (bus ids) whose member tracks are folded away in the arrangement. */
+  foldedFolders: string[];
 }
 
 const LS = "vyomdhvani.settings.v1";
@@ -197,6 +244,8 @@ let state: State = {
   channelTestLayout: null,
   channelCheck: { layout: "stereo", playing: null, asking: null, results: {} },
   exportJob: IDLE_EXPORT,
+  exportRenders: [{ id: "r1", ...RENDER_PRESETS.master, enabled: true }],
+  exportRender: "r1",
   exportInputs: [],
   library: sanitiseItems((saved as { library?: unknown }).library),
   libraryBusy: false,
@@ -210,6 +259,18 @@ let state: State = {
   busy: null,
   notice: null,
   dragOver: false,
+  recovery: null,
+  studioRecovery: null,
+  loop: false,
+  backups: [],
+  templates: [],
+  queueMissing: [],
+  studio: null,
+  studioSel: null,
+  studioCursor: 0,
+  studioMarker: null,
+  studioTrack: null,
+  foldedFolders: [],
 };
 
 const listeners = new Set<() => void>();
@@ -233,7 +294,7 @@ export function useStore<T>(selector: (s: State) => T): T {
 // ------------------------------------------------------------------ helpers
 
 let noticeTimer: number | undefined;
-function notify(text: string, tone: "info" | "error" = "info") {
+export function notify(text: string, tone: "info" | "error" = "info") {
   store.set({ notice: { text, tone } });
   window.clearTimeout(noticeTimer);
   noticeTimer = window.setTimeout(() => store.set({ notice: null }), tone === "error" ? 7000 : 3500);
@@ -303,6 +364,37 @@ function applyTrack(t: Track | null | undefined) {
   if (t) store.set({ track: t });
 }
 
+// ------------------------------------------------------------------ autosave
+
+/** How often the work is autosaved when it has changed (milliseconds). */
+export const AUTOSAVE_INTERVAL_MS = 30_000;
+
+/** What counts as a change worth saving: everything in a session except where playback happens to be. */
+function autosaveKey(): string {
+  const s = store.get();
+  return JSON.stringify([s.mode, s.params, s.queue, s.queueIndex, s.sofa?.path ?? null, s.layoutActive, s.layoutBass, s.layoutActive ? activeCustomLayout(s) : null]);
+}
+
+let autosaveTimer: number | undefined;
+export function stopAutosave() {
+  if (autosaveTimer !== undefined) window.clearInterval(autosaveTimer);
+  autosaveTimer = undefined;
+}
+export function startAutosave(intervalMs = AUTOSAVE_INTERVAL_MS) {
+  if (autosaveTimer !== undefined) return;
+  let saved = autosaveKey(); // what is already on disk or on screen at start needs no autosave
+  autosaveTimer = window.setInterval(() => {
+    // the recovered work is kept on disk until the user has restored or discarded it
+    if (store.get().recovery) return;
+    const key = autosaveKey();
+    if (key === saved) return;
+    void guarded(null, async () => {
+      await bridge.autosaveWrite(JSON.stringify(actions.sessionSnapshot()));
+      saved = key;
+    });
+  }, intervalMs);
+}
+
 // ------------------------------------------------------------------ parameter history
 
 let history: History = emptyHistory();
@@ -345,6 +437,28 @@ function applySnapshot(snap: Snapshot) {
 
 // ------------------------------------------------------------------ actions
 
+/** The engine counts on past the end of a loop range as it wraps; the position shown is the one inside the range.
+ *  A jump of the raw position is a seek: from there the playhead runs on to the end of the range and wraps. */
+let loopPrev: number | null = null;
+let loopOrigin = 0;
+export function noteLoopOrigin(secs: number | null) {
+  loopOrigin = secs ?? 0;
+  loopPrev = secs;
+}
+function wrapLoopPosition(status: Status): Status {
+  const raw = status.positionSecs;
+  if (loopPrev === null || raw < loopPrev - 0.05 || raw - loopPrev > 0.6) loopOrigin = raw;
+  loopPrev = raw;
+  const s = store.get();
+  const r = s.studio?.loopRange;
+  if (!r || !s.studio || s.track?.path !== "Timeline") return status;
+  const rate = s.studio.sampleRate;
+  const a = r[0] / rate;
+  const b = Math.min(r[1], s.studio.end) / rate;
+  if (b <= a || loopOrigin >= b || raw < b) return status;
+  return { ...status, positionSecs: a + ((raw - a) % (b - a)) };
+}
+
 export const actions = {
   /** A pointer gesture on a control starts or ends: while it lasts, every change to the same parameter is one history step. */
   gesture(active: boolean) {
@@ -375,12 +489,14 @@ export const actions = {
   /** Ctrl+Z: the speaker-array editor keeps its own history while it is the thing being edited; everything else uses the parameter history. */
   undoAny() {
     const s = store.get();
-    if (s.page === "spatial" && s.layoutActive && s.layoutPast.length > 0) actions.layoutUndo();
+    if (s.page === "studio") void actions.studioUndo();
+    else if (s.page === "spatial" && s.layoutActive && s.layoutPast.length > 0) actions.layoutUndo();
     else actions.undo();
   },
   redoAny() {
     const s = store.get();
-    if (s.page === "spatial" && s.layoutActive && s.layoutFuture.length > 0) actions.layoutRedo();
+    if (s.page === "studio") void actions.studioRedo();
+    else if (s.page === "spatial" && s.layoutActive && s.layoutFuture.length > 0) actions.layoutRedo();
     else actions.redo();
   },
   setPage: (page: PageId) => store.set({ page }),
@@ -579,32 +695,297 @@ export const actions = {
     if (!path) return;
     await guarded("Could not open that session", async () => {
       const { session, missing } = await bridge.sessionLoad(path);
-      const s = store.get();
-      store.set({ mode: session.mode, modeMemory: { ...s.modeMemory, [session.mode.kind]: session.mode } });
-      pushMode(session.mode);
-      actions.patchParams(session.params);
-      actions.clearHistory();
-      if (session.layout) {
-        actions.setLayout(layoutFromJson(session.layout));
-        store.set({ layoutActive: true, layoutBass: session.layoutBassManagement, layoutSelected: null });
-      } else {
-        store.set({ layoutActive: false });
-      }
-      if (session.hrtf) {
-        if (session.hrtf.startsWith("builtin:")) await actions.chooseHrtf(session.hrtf.slice("builtin:".length));
-        else await guarded("The session's HRTF file could not be loaded", async () => store.set({ sofa: await bridge.hrtfSelectSofa(session.hrtf!) }));
-      } else if (store.get().sofa) {
-        await actions.useDefaultHrtf();
-      }
-      store.set({ queue: session.queue, queueIndex: -1 });
-      const index = session.queueIndex;
-      if (index >= 0 && session.queue[index] && !missing.includes(session.queue[index])) {
-        await actions.openTrack(session.queue[index], false);
-        if (session.positionSecs > 0) await actions.seek(session.positionSecs);
-      }
-      persist(store.get());
-      notify(missing.length ? `Session opened. ${missing.length} file${missing.length === 1 ? " is" : "s are"} missing from disk.` : `Session opened: ${session.name || path.split(/[\\/]/).pop()}`, missing.length ? "error" : "info");
+      await actions.applySession(session, missing, `Session opened: ${session.name || path.split(/[\\/]/).pop()}`);
     });
+  },
+
+  /** Put a session's settings, speaker array, HRTF choice and queue into the engine and the interface. */
+  async applySession(session: SessionDoc, missing: string[], message: string) {
+    const s = store.get();
+    store.set({ mode: session.mode, modeMemory: { ...s.modeMemory, [session.mode.kind]: session.mode } });
+    pushMode(session.mode);
+    actions.patchParams(session.params);
+    actions.clearHistory();
+    if (session.layout) {
+      actions.setLayout(layoutFromJson(session.layout));
+      store.set({ layoutActive: true, layoutBass: session.layoutBassManagement, layoutSelected: null });
+    } else {
+      store.set({ layoutActive: false });
+    }
+    if (session.hrtf) {
+      if (session.hrtf.startsWith("builtin:")) await actions.chooseHrtf(session.hrtf.slice("builtin:".length));
+      else await guarded("The session's HRTF file could not be loaded", async () => store.set({ sofa: await bridge.hrtfSelectSofa(session.hrtf!) }));
+    } else if (store.get().sofa) {
+      await actions.useDefaultHrtf();
+    }
+    store.set({ queue: session.queue, queueIndex: -1 });
+    const index = session.queueIndex;
+    if (index >= 0 && session.queue[index] && !missing.includes(session.queue[index])) {
+      await actions.openTrack(session.queue[index], false);
+      if (session.positionSecs > 0) await actions.seek(session.positionSecs);
+    }
+    persist(store.get());
+    notify(missing.length ? `${message.split(":")[0]}. ${missing.length} file${missing.length === 1 ? " is" : "s are"} missing from disk.` : message, missing.length ? "error" : "info");
+  },
+
+  // ---- production studio
+
+  /** Read the studio's session from the application. */
+  async studioLoad() {
+    const studio = await guarded(null, () => bridge.studioState());
+    if (studio) store.set({ studio });
+  },
+
+  /** Make the engine hold the studio's timeline so the transport plays it. Returns false when that failed. */
+  async studioPrepare(): Promise<boolean> {
+    const track = await guarded(null, () => bridge.studioPrepare());
+    if (!track) return false;
+    actions.exitAb();
+    store.set({ track, waveform: null, analysis: null, analyzing: false });
+    return true;
+  },
+
+  /** Bring audio files onto new tracks. With no paths, ask for them. */
+  async studioImport(paths?: string[], at?: number) {
+    const files = paths ?? (await bridge.pickAudioFiles());
+    if (!files.length) return;
+    store.set({ busy: "Importing" });
+    try {
+      const before = new Set(store.get().studio?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []);
+      const studio = await guarded(null, () => bridge.studioImport(files, at));
+      if (!studio) return;
+      const fresh = studio.tracks.flatMap((t) => t.clips).find((c) => !before.has(c.id));
+      store.set({ studio, studioSel: fresh?.id ?? store.get().studioSel });
+      if (store.get().track?.path === "Timeline") await bridge.studioPrepare().catch(() => {});
+    } finally {
+      store.set({ busy: null });
+    }
+  },
+
+  /** One edit. The result replaces the session; a selection that no longer exists is dropped. */
+  async studioOp(op: StudioOp, select?: (d: StudioDoc) => string | null) {
+    const studio = await guarded(null, () => bridge.studioDo(op));
+    if (!studio) return;
+    const sel = store.get().studioSel;
+    store.set({ studio, studioSel: select ? select(studio) : findClip(studio, sel) ? sel : null });
+  },
+  async studioUndo() {
+    const studio = await guarded(null, () => bridge.studioUndo());
+    if (studio) store.set({ studio, studioSel: findClip(studio, store.get().studioSel) ? store.get().studioSel : null });
+  },
+  async studioRedo() {
+    const studio = await guarded(null, () => bridge.studioRedo());
+    if (studio) store.set({ studio, studioSel: findClip(studio, store.get().studioSel) ? store.get().studioSel : null });
+  },
+  selectClip: (id: string | null) => store.set({ studioSel: id, ...(id ? { studioMarker: null } : {}) }),
+  selectMarker: (id: string | null) => store.set({ studioMarker: id, ...(id ? { studioSel: null } : {}) }),
+  selectTrack: (id: string | null) => store.set({ studioTrack: id }),
+  toggleFolder(id: string) {
+    const cur = store.get().foldedFolders;
+    store.set({ foldedFolders: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] });
+  },
+  /** Package the work for storage: a folder holding the session and a copy of its audio. */
+  async studioArchive() {
+    const dir = await bridge.pickFolder();
+    if (!dir) return;
+    const made = await guarded("Archiving", () => bridge.studioArchive(dir));
+    if (made) notify(`Archived ${made.files} audio file${made.files === 1 ? "" : "s"} (${(made.bytes / 1_048_576).toFixed(1)} MB) with the session.`);
+  },
+  /** Loop playback over a range of the work (session frames), or none. */
+  async studioSetLoop(range: [number, number] | null) {
+    const end = store.get().studio?.end ?? 0;
+    const r = range && range[1] > range[0] && range[0] < end ? ([range[0], Math.min(range[1], end)] as [number, number]) : null;
+    const studio = await guarded(null, () => bridge.studioSetLoop(r));
+    if (!studio) return;
+    store.set({ studio });
+    // from here the engine wraps only if the playhead is inside the range
+    noteLoopOrigin(store.get().status?.positionSecs ?? null);
+  },
+  /** Put the playhead on a frame of the timeline; when the engine holds the timeline it moves there too. */
+  studioSeek(frame: number, rate: number) {
+    store.set({ studioCursor: Math.max(0, frame) });
+    if (store.get().track?.path === "Timeline") void guarded(null, () => bridge.seek(Math.max(0, frame) / rate));
+  },
+
+  async studioNew() {
+    const studio = await guarded(null, () => bridge.studioNew());
+    if (studio) store.set({ studio, studioSel: null });
+  },
+  async studioSave(asNew = false) {
+    const cur = store.get().studio;
+    if (!cur) return;
+    const path = !asNew && cur.path ? cur.path : await bridge.pickSessionSave(`${cur.name === "Untitled" ? "Studio session" : cur.name}.vydsession`);
+    if (!path) return;
+    const studio = await guarded("Saving", () => bridge.studioSave(path));
+    if (studio) {
+      store.set({ studio });
+      notify(`Saved ${studio.name}.`, "info");
+    }
+  },
+  async studioOpen() {
+    const path = await bridge.pickSessionOpen();
+    if (!path) return;
+    const studio = await guarded("Opening", () => bridge.studioOpen(path));
+    if (!studio) return;
+    store.set({ studio, studioSel: null });
+    if (studio.missing.length) notify(`${studio.missing.length} audio file${studio.missing.length === 1 ? " is" : "s are"} missing. The clips that use them are silent until the files are found.`, "error");
+  },
+
+  // ---- media
+
+  /** Which queue files are not on disk. */
+  async refreshMissing() {
+    const q = store.get().queue;
+    const queueMissing = q.length ? await guarded(null, () => bridge.queueMissing(q)) : [];
+    if (queueMissing) store.set({ queueMissing });
+  },
+
+  /** Look for the queue's missing files below a folder, by file name, and point the queue at what is found. */
+  async locateMissing() {
+    const folder = await bridge.pickFolder();
+    if (!folder) return;
+    store.set({ busy: "Searching" });
+    try {
+      await guarded("Could not search that folder", async () => {
+        const queue = [...store.get().queue];
+        const found = await bridge.mediaRelinkSearch(queue, [folder]);
+        for (const f of found) if (queue[f.index] === f.from) queue[f.index] = f.to;
+        store.set({ queue });
+        persist(store.get());
+        await actions.refreshMissing();
+        const left = store.get().queueMissing.length;
+        notify(found.length ? `${found.length} file${found.length === 1 ? "" : "s"} found and relinked${left ? `, ${left} still missing` : ""}.` : "None of the missing files were found in that folder.", found.length ? "info" : "error");
+      });
+    } finally {
+      store.set({ busy: null });
+    }
+  },
+
+  /** Copy every file the work uses into a folder, with a session file that finds them by relative path, so the folder can be moved to another machine. */
+  async collectSession() {
+    const dest = await bridge.pickFolder();
+    if (!dest) return;
+    store.set({ busy: "Collecting files" });
+    try {
+      await guarded("Could not collect the session", async () => {
+        const doc = actions.sessionSnapshot();
+        const r = await bridge.sessionConsolidate(JSON.stringify(doc), dest, doc.name);
+        // the work now uses the copies
+        store.set({ queue: r.session.queue });
+        persist(store.get());
+        await actions.refreshMissing();
+        const mb = (r.bytes / 1_000_000).toFixed(r.bytes < 10_000_000 ? 1 : 0);
+        notify(`Collected ${r.copied} file${r.copied === 1 ? "" : "s"} (${mb} MB) into ${r.sessionPath.replace(/[\\/][^\\/]*$/, "")}.${r.missing.length ? ` ${r.missing.length} could not be found and were left out.` : ""}`, r.missing.length ? "error" : "info");
+      });
+    } finally {
+      store.set({ busy: null });
+    }
+  },
+
+  // ---- backups and templates
+
+  async refreshBackups() {
+    const backups = await guarded(null, () => bridge.backupList());
+    if (backups) store.set({ backups });
+  },
+
+  /** Keep a version of the work as it is now. */
+  async backupNow() {
+    await guarded("Could not make a backup", async () => {
+      const made = await bridge.backupNow(JSON.stringify(actions.sessionSnapshot()));
+      await actions.refreshBackups();
+      notify(made ? `Backup made: version ${made.version}` : "The newest backup is already the same as the work now.");
+    });
+  },
+
+  /** Bring back a backed-up version as the work in the window. */
+  async restoreBackup(path: string) {
+    await guarded("Could not restore that backup", async () => {
+      const { session, missing } = await bridge.backupRestore(path);
+      await actions.applySession(session, missing, `Backup restored: ${session.name || "session"}`);
+    });
+  },
+
+  async deleteBackup(path: string) {
+    await guarded("Could not delete that backup", async () => {
+      await bridge.backupDelete(path);
+      await actions.refreshBackups();
+    });
+  },
+
+  async refreshTemplates() {
+    const templates = await guarded(null, () => bridge.templateList());
+    if (templates) store.set({ templates });
+  },
+
+  /** Save the work in the window as a template: its mode, processing, speaker array and HRTF choice, without the queue. */
+  async saveTemplate(name: string, overwrite = false) {
+    await guarded("Could not save the template", async () => {
+      await bridge.templateSave(name, JSON.stringify(actions.sessionSnapshot(name)), overwrite);
+      await actions.refreshTemplates();
+      notify(`Template saved: ${name}`);
+    });
+  },
+
+  /** Start a new project from a template. */
+  async newFromTemplate(name: string) {
+    await guarded("Could not start from that template", async () => {
+      const { session, missing } = await bridge.templateNewProject(name);
+      await actions.applySession(session, missing, `New project from template: ${name}`);
+    });
+  },
+
+  async deleteTemplate(name: string) {
+    await guarded("Could not delete that template", async () => {
+      await bridge.templateDelete(name);
+      await actions.refreshTemplates();
+    });
+  },
+
+  /** Ask the engine whether the last run left work behind, and keep watching this one. */
+  async checkRecovery() {
+    const found = await guarded(null, () => bridge.recoveryPending());
+    if (found) store.set({ recovery: found });
+  },
+
+  /** Bring back the work from the interrupted run. */
+  async restoreRecovery() {
+    const r = store.get().recovery;
+    if (!r) return;
+    store.set({ recovery: null });
+    await guarded("Could not restore the unsaved work", async () => {
+      await actions.applySession(r.session, r.missing, "Unsaved work restored");
+      await bridge.recoveryResolve();
+    });
+  },
+
+  /** Ask whether the studio's last run left unsaved work behind. */
+  async checkStudioRecovery() {
+    const found = await guarded(null, () => bridge.studioRecoveryPending());
+    if (found) store.set({ studioRecovery: found });
+  },
+
+  /** Bring the studio's unsaved work back (its audio is read again) and show it, or leave it behind for good. */
+  async resolveStudioRecovery(restore: boolean) {
+    store.set({ studioRecovery: null });
+    if (restore) store.set({ busy: "Restoring" });
+    try {
+      const studio = await guarded(restore ? "Could not restore the studio work" : null, () => bridge.studioRecoveryResolve(restore));
+      if (!studio || !restore) return;
+      store.set({ studio, studioSel: null });
+      actions.setPage("studio");
+      await bridge.studioPrepare().catch(() => {});
+      const lost = studio.missing.length;
+      notify(lost ? `Studio work restored. ${lost} audio file${lost === 1 ? " is" : "s are"} missing from disk.` : "Studio work restored", lost ? "error" : "info");
+    } finally {
+      if (restore) store.set({ busy: null });
+    }
+  },
+
+  /** Leave the interrupted run's work behind for good. */
+  async discardRecovery() {
+    store.set({ recovery: null });
+    await guarded(null, () => bridge.recoveryResolve());
   },
 
   // ---- library
@@ -773,8 +1154,11 @@ export const actions = {
   async init() {
     await bridge.onStatus((status) => {
       const prev = store.get().status;
-      store.set({ status });
-      if (status?.finished && !prev?.finished && store.get().queueIndex + 1 < store.get().queue.length) void actions.queueNext();
+      store.set({ status: status ? wrapLoopPosition(status) : status });
+      if (status?.finished && !prev?.finished) {
+        if (store.get().loop) void actions.seek(0).then(() => actions.togglePlay());
+        else if (store.get().queueIndex + 1 < store.get().queue.length) void actions.queueNext();
+      }
       if (status && !status.error && prev?.error) notify("Engine recovered");
     });
     await bridge.onChannelTest((channelTest) => {
@@ -817,13 +1201,20 @@ export const actions = {
       }
     });
     await bridge.onExportProgress((p: ExportProgress) => {
+      const b = renderBatch;
+      const results = b ? [...b.results, ...p.results] : p.results;
+      const last = !b || b.index === b.total - 1;
       store.set({
         exportJob: {
-          state: p.state, fraction: p.fraction, jobIndex: p.jobIndex, jobCount: p.jobCount, file: p.file, results: p.results,
+          state: p.state === "done" && !last ? "running" : p.state,
+          fraction: b ? (b.index + p.fraction) / b.total : p.fraction,
+          jobIndex: p.jobIndex, jobCount: p.jobCount, file: b ? `${b.names[b.index]} · ${p.file}` : p.file, results,
         },
       });
-      if (p.state === "done") notify(`Export finished: ${p.results.filter((r) => r.ok).length} of ${p.jobCount} file(s) written.`);
-      if (p.state === "cancelled") notify("Export cancelled.");
+      if (p.state === "done" && last) notify(`Export finished: ${results.filter((r) => r.ok).length} of ${b ? results.length : p.jobCount} file(s) written.`);
+      if (p.state === "cancelled") { if (b) b.cancelled = true; notify("Export cancelled."); }
+      // the render that was running has ended: the next one may start
+      if (b && p.state !== "running" && b.wake) { const w = b.wake; b.wake = null; w(); }
     });
     await bridge.onDeviceFollowFailed((m) => notify(`Could not follow the new default output: ${m}`, "error"));
     await bridge.onFileDrop(
@@ -850,6 +1241,10 @@ export const actions = {
     void actions.refreshPresets();
     void guarded(null, async () => store.set({ venues: await bridge.listVenues() }));
     void guarded(null, async () => store.set({ systemVolume: await bridge.getSystemVolume() }));
+    // Work left by a run that did not close cleanly is offered before anything else is loaded.
+    await actions.checkRecovery();
+    await actions.checkStudioRecovery();
+    startAutosave();
     // "Open with Vyomdhvani": load the file the app was launched with.
     const launch = await guarded(null, () => bridge.takeLaunchFile());
     if (launch) void actions.openTrack(launch.path, launch.autoplay);
@@ -878,7 +1273,19 @@ export const actions = {
     if (autoplay) await guarded(null, () => bridge.play());
   },
 
+  toggleLoop() {
+    store.set({ loop: !store.get().loop });
+  },
+
   async togglePlay() {
+    // on the Studio page, play means the timeline: hand it to the engine first when something else is loaded
+    const s0 = store.get();
+    if (s0.page === "studio" && s0.studio && s0.studio.end > 0 && s0.track?.path !== "Timeline") {
+      if (!(await actions.studioPrepare())) return;
+      if (s0.studioCursor > 0) await guarded(null, () => bridge.seek(s0.studioCursor / s0.studio!.sampleRate));
+      await guarded(null, () => bridge.play());
+      return;
+    }
     const st = store.get().status;
     if (!store.get().track || !st) return;
     await guarded(null, () => (st.state === "playing" ? bridge.pause() : bridge.play()));
@@ -1255,7 +1662,59 @@ export const actions = {
   cancelExport: () => guarded(null, () => bridge.cancelExport()),
 
   /** Export every queued input. One input asks for a file name; several ask for a folder. */
-  async runExport(opts: { format: ExportFormat; rate: number | null; overwrite: boolean }) {
+  addRender(preset: string) {
+    const p = RENDER_PRESETS[preset];
+    if (!p) return;
+    const list = store.get().exportRenders;
+    if (list.length >= 8) return notify("A batch holds up to eight renders.", "error");
+    let n = 1;
+    while (list.some((r) => r.id === `r${n}`)) n++;
+    const id = `r${n}`;
+    store.set({ exportRenders: [...list, { id, ...p, enabled: true }], exportRender: id });
+  },
+  removeRender(id: string) {
+    const list = store.get().exportRenders.filter((r) => r.id !== id);
+    if (!list.length) return;
+    store.set({ exportRenders: list, exportRender: store.get().exportRender === id ? list[0].id : store.get().exportRender });
+  },
+  updateRender(id: string, patch: Partial<Pick<ExportRender, "format" | "rate" | "enabled" | "name">>) {
+    store.set({ exportRenders: store.get().exportRenders.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+  },
+  selectRender: (id: string) => store.set({ exportRender: id }),
+  /** The mode a render is made with: the current one, or the upmix to its layout. */
+  renderMode(r: ExportRender): Mode {
+    return r.kind === "current" ? store.get().mode : ({ ...DEFAULT_MODES.upmix, layout: r.kind } as Mode);
+  },
+  /** Run every render that is on, one after the other, into one folder; a single render of a single file keeps its own save dialog. */
+  async runRenders(overwrite: boolean) {
+    const s = store.get();
+    const list = s.exportRenders.filter((r) => r.enabled);
+    if (!list.length) return notify("Turn on at least one render.", "error");
+    const opts = (r: ExportRender) => ({ format: r.format, rate: r.rate === "src" ? null : Number(r.rate), overwrite, mode: actions.renderMode(r) });
+    if (list.length === 1 && s.exportInputs.length === 1) return actions.runExport(opts(list[0]));
+    if (!s.exportInputs.length) return notify("Add at least one file to export", "error");
+    const dir = await bridge.pickFolder();
+    if (!dir) return;
+    const batch = { results: [] as ExportResult[], index: 0, total: list.length, names: list.map((r) => r.name), cancelled: false, wake: null as (() => void) | null };
+    renderBatch = batch;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        batch.index = i;
+        // the host reports the end of a render by an event: wait for it before the next one starts
+        await new Promise<void>((done) => {
+          batch.wake = done;
+          void actions.runExport({ ...opts(list[i]), outputDir: dir }).then(() => { if (store.get().exportJob.state === "error") done(); });
+        });
+        const job = store.get().exportJob;
+        if (batch.cancelled || job.state === "error") break;
+        batch.results = job.results;
+      }
+    } finally {
+      renderBatch = null;
+    }
+  },
+
+  async runExport(opts: { format: ExportFormat; rate: number | null; overwrite: boolean; mode?: Mode; outputDir?: string }) {
     const s = store.get();
     const inputs = s.exportInputs;
     if (!inputs.length) return notify("Add at least one file to export", "error");
@@ -1266,11 +1725,13 @@ export const actions = {
       if (report.errors.length) return notify(report.errors[0], "error");
       if (opts.format.startsWith("flac")) return notify("FLAC cannot carry a custom speaker array. Choose a WAV format.", "error");
     }
-    const m = s.mode;
+    const m = opts.mode ?? s.mode;
     const suffix = custom ? `_array-${custom.speakers.reduce((n, sp) => Math.max(n, sp.output + 1), 0)}ch` : m.kind === "upmix" ? `_${m.layout}` : m.kind === "virtualSurround" ? `_virtual-${m.layout}` : { orbit: "_orbit", binauralOrbit: "_hrtf-orbit", bypass: "_proc", objects: { headphones: "_objects-hp", "5.1": "_objects-5.1", "7.1": "_objects-7.1" }[(m as { target?: string }).target ?? "headphones"] }[m.kind];
     let outputFile: string | null = null;
     let outputDir: string | null = null;
-    if (inputs.length === 1) {
+    if (opts.outputDir) {
+      outputDir = opts.outputDir;
+    } else if (inputs.length === 1) {
       const base = (inputs[0].split(/[\\/]/).pop() ?? "export").replace(/\.[^.]+$/, "");
       outputFile = await bridge.pickSavePath(`${base}${suffix}.${ext}`);
       if (!outputFile) return;
@@ -1280,7 +1741,7 @@ export const actions = {
     }
     store.set({ exportJob: { ...IDLE_EXPORT, state: "running", jobCount: inputs.length } });
     try {
-      await bridge.exportBatch({ inputs, outputDir, outputFile, mode: s.mode, params: s.params, format: opts.format, rate: opts.rate, overwrite: opts.overwrite, layout: custom ? layoutToJson(custom) : null, layoutBassManagement: custom ? s.layoutBass : false });
+      await bridge.exportBatch({ inputs, outputDir, outputFile, mode: m, params: s.params, format: opts.format, rate: opts.rate, overwrite: opts.overwrite, layout: custom ? layoutToJson(custom) : null, layoutBassManagement: custom ? s.layoutBass : false });
     } catch (e) {
       store.set({ exportJob: { ...IDLE_EXPORT, state: "error", error: msg(e) } });
     }

@@ -1,0 +1,25 @@
+Studio features in the real application, Mon Dec 21 2026: Vyomdhvani.exe (Windows, WebView2), 3 real tracks from Test Audio, volume 5 %.
+pass  tracks imported  (3 tracks, work 357.2 s)
+pass  a bus is added between the tracks and the master
+pass  a pre-fader send to the bus
+pass  a track routed to the bus
+pass  a send to the master is refused
+pass  an automation lane
+pass  a marker
+pass  a track colour
+pass  a track folder
+pass  session notes
+pass  a second version of a track
+pass  the new version is edited on its own
+pass  the first version comes back untouched
+pass  a loop range is set on the work
+pass  it plays from the start, runs to the end of the loop and wraps to its beginning  (at the wrap 2.88 s -> 1.08 s)
+pass  after the wrap the playhead stays inside the loop for the rest of 8 s  (1.08 to 2.97 s)
+pass  the loop is cleared
+pass  a new session is empty
+pass  reopened: tracks, bus, send and route
+pass  reopened: automation, marker, notes, colour, folder
+pass  reopened: versions and the loop range
+pass  the archive holds the session and a copy of every audio file  (3 files, 23.5 MB)
+pass  the archive opens on its own, nothing missing
+all checks passed

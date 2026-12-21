@@ -1,8 +1,9 @@
 // Store behaviour against the simulated engine (services/mock.ts): everything the UI does that does
 // not need a real window.
 
-import { beforeAll, describe, expect, it } from "vitest";
-import { actions, DEFAULT_PARAMS, store } from "./store";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { bridge } from "../services/audioBridge";
+import { actions, DEFAULT_PARAMS, startAutosave, stopAutosave, store } from "./store";
 import { processingStages } from "./processing";
 import { effectiveOrder } from "./fxChain";
 
@@ -121,6 +122,27 @@ describe("batch export", () => {
     expect(job.results.length).toBe(3);
     expect(job.results.filter((r) => r.ok).length).toBe(2);
     expect(job.results.find((r) => !r.ok)?.error).toBeTruthy();
+  });
+
+  it("runs several renders of the same files one after another, with one progress and every result", async () => {
+    actions.clearExportInputs();
+    await actions.openTrack("C:\Music\Take One.flac", false);
+    expect(store.get().exportInputs.length).toBe(1);
+    actions.addRender("surround51");
+    const renders = store.get().exportRenders;
+    expect(renders.map((r) => r.name)).toEqual(["Master", "5.1 render"]);
+    await actions.runRenders(true);
+    await waitFor(() => store.get().exportJob.state === "done", 30000);
+    const job = store.get().exportJob;
+    expect(job.fraction).toBe(1);
+    expect(job.results.length).toBe(2);
+    expect(job.results.map((r) => r.channels)).toEqual([2, 6]);
+    // a render that is turned off is not made, and the last one cannot be removed
+    actions.updateRender(renders[1].id, { enabled: false });
+    expect(store.get().exportRenders.filter((r) => r.enabled).length).toBe(1);
+    actions.removeRender(renders[1].id);
+    actions.removeRender(renders[0].id);
+    expect(store.get().exportRenders.length).toBe(1);
   });
 
   it("can be cancelled part-way", async () => {
@@ -690,5 +712,133 @@ describe("A/B settings slots", () => {
     actions.slotReset();
     expect(store.get().slots.a).toBeNull();
     actions.patchParams({ gainDb: DEFAULT_PARAMS.gainDb });
+  });
+});
+
+describe("autosave and recovery", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("autosaves changed work once, never unchanged work, and not while recovered work is waiting", async () => {
+    stopAutosave();
+    const write = vi.spyOn(bridge, "autosaveWrite").mockResolvedValue(undefined);
+    startAutosave(40);
+    await sleep(150);
+    expect(write).not.toHaveBeenCalled(); // what is on screen at start needs no autosave
+    actions.patchParams({ gainDb: -4.5 });
+    await sleep(150);
+    expect(write).toHaveBeenCalledTimes(1);
+    const doc = JSON.parse(write.mock.calls[0][0]);
+    expect(doc.format).toBe("vyomdhvani-session");
+    expect(doc.params.gainDb).toBe(-4.5);
+    await sleep(150);
+    expect(write).toHaveBeenCalledTimes(1); // unchanged since: no second write
+    // recovered work waiting for the user: the autosaves it came from are kept, so nothing is written
+    store.set({ recovery: { session: doc, missing: [], savedAt: 1_700_000_000 } });
+    actions.patchParams({ gainDb: -6 });
+    await sleep(150);
+    expect(write).toHaveBeenCalledTimes(1);
+    store.set({ recovery: null });
+    await sleep(150);
+    expect(write).toHaveBeenCalledTimes(2);
+    stopAutosave();
+    write.mockRestore();
+  });
+
+  it("a failed autosave is tried again at the next tick", async () => {
+    stopAutosave();
+    const write = vi.spyOn(bridge, "autosaveWrite").mockRejectedValueOnce(new Error("disk full")).mockResolvedValue(undefined);
+    startAutosave(40);
+    actions.patchParams({ gainDb: -7 });
+    await sleep(200);
+    expect(write.mock.calls.length).toBeGreaterThanOrEqual(2);
+    stopAutosave();
+    write.mockRestore();
+  });
+
+  it("restoring recovered work puts its settings back and clears the prompt; discarding only clears it", async () => {
+    const doc = actions.sessionSnapshot("Recovered");
+    doc.params = { ...doc.params, gainDb: -9 };
+    const resolve = vi.spyOn(bridge, "recoveryResolve").mockResolvedValue(undefined);
+    store.set({ recovery: { session: doc, missing: [], savedAt: 1_700_000_000 } });
+    await actions.restoreRecovery();
+    expect(store.get().recovery).toBeNull();
+    expect(store.get().params.gainDb).toBe(-9);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    actions.patchParams({ gainDb: -1 });
+    store.set({ recovery: { session: doc, missing: [], savedAt: 1_700_000_000 } });
+    await actions.discardRecovery();
+    expect(store.get().recovery).toBeNull();
+    expect(store.get().params.gainDb).toBe(-1);
+    expect(resolve).toHaveBeenCalledTimes(2);
+    resolve.mockRestore();
+  });
+});
+
+describe("backups and templates", () => {
+  it("a backup keeps the work as it was and restoring it puts that work back; an unchanged state adds no version", async () => {
+    actions.patchParams({ gainDb: -2 });
+    await actions.backupNow();
+    expect(store.get().backups).toHaveLength(1);
+    expect(store.get().backups[0].version).toBe(1);
+    await actions.backupNow();
+    expect(store.get().backups, "nothing changed, so no second version").toHaveLength(1);
+    actions.patchParams({ gainDb: -8 });
+    await actions.backupNow();
+    expect(store.get().backups.map((b) => b.version)).toEqual([2, 1]);
+    await actions.restoreBackup(store.get().backups[1].path);
+    expect(store.get().params.gainDb).toBe(-2);
+    await actions.restoreBackup(store.get().backups[0].path);
+    expect(store.get().params.gainDb).toBe(-8);
+    await actions.deleteBackup(store.get().backups[0].path);
+    expect(store.get().backups.map((b) => b.version)).toEqual([1]);
+  });
+
+  it("a template keeps the setup and drops the queue, and starts a new project from it", async () => {
+    actions.patchParams({ gainDb: -5 });
+    store.set({ queue: ["C:\\Music\\a.flac", "C:\\Music\\b.wav"], queueIndex: 1 });
+    await actions.saveTemplate("Club night");
+    expect(store.get().templates.map((t) => t.name)).toEqual(["Club night"]);
+    actions.patchParams({ gainDb: 0 });
+    await actions.newFromTemplate("Club night");
+    expect(store.get().params.gainDb).toBe(-5);
+    expect(store.get().queue).toEqual([]);
+    // a name that is already taken is refused until the user chooses to replace it
+    const before = store.get().templates;
+    await actions.saveTemplate("Club night");
+    expect(store.get().notice?.tone).toBe("error");
+    expect(store.get().templates).toEqual(before);
+    actions.patchParams({ gainDb: -1 });
+    await actions.saveTemplate("Club night", true);
+    await actions.newFromTemplate("Club night");
+    expect(store.get().params.gainDb).toBe(-1);
+    await actions.saveTemplate("../escape");
+    expect(store.get().notice?.tone).toBe("error");
+    expect(store.get().templates.map((t) => t.name)).toEqual(["Club night"]);
+    await actions.deleteTemplate("Club night");
+    expect(store.get().templates).toEqual([]);
+  });
+});
+
+describe("media: missing files, locating and collecting", () => {
+  it("reports queue files that are not on disk and points them at what a search finds", async () => {
+    store.set({ queue: ["C:\\Music\\a.flac", "C:\\Old\\missing one.wav", "C:\\Old\\missing two.wav"], queueIndex: -1 });
+    await actions.refreshMissing();
+    expect(store.get().queueMissing).toEqual(["C:\\Old\\missing one.wav", "C:\\Old\\missing two.wav"]);
+    await actions.locateMissing(); // the preview's folder picker answers C:\Exports
+    expect(store.get().queue[0]).toBe("C:\\Music\\a.flac");
+    expect(store.get().queue[1]).toBe("C:\\Exports\\found one.wav");
+    expect(store.get().queueMissing).toEqual([]);
+    expect(store.get().notice?.text).toMatch(/2 files found and relinked/);
+  });
+
+  it("collecting copies the files into the folder and the work then uses the copies; files it cannot find stay as they were", async () => {
+    store.set({ queue: ["C:\\Music\\a.flac", "C:\\Old\\missing x.wav"], queueIndex: -1 });
+    await actions.collectSession();
+    expect(store.get().queue[0]).toBe("C:\\Exports\\Media\\a.flac");
+    expect(store.get().queue[1]).toBe("C:\\Old\\missing x.wav");
+    expect(store.get().notice?.text).toMatch(/Collected 1 file/);
+    expect(store.get().notice?.text).toMatch(/1 could not be found/);
+    expect(store.get().queueMissing).toEqual(["C:\\Old\\missing x.wav"]);
+    expect(store.get().busy).toBeNull();
   });
 });

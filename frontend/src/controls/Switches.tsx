@@ -17,13 +17,15 @@ export function BypassSwitch({
       type="button" role="switch" aria-checked={active} aria-label={`${stage} ${active ? "active" : "bypassed"}`} disabled={disabled}
       title={hint ?? (active ? `${stage} is processing. Click to bypass; settings are kept.` : `${stage} is bypassed. Click to engage.`)}
       onClick={() => onChange(!active)}
-      style={{ height: h }}
-      className={`bypass-switch inline-flex shrink-0 self-start cursor-pointer items-center gap-2 border px-2 font-[inherit] text-[10.5px] tracking-[0.14em] uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-        active ? "border-signal/70 bg-signal/10 text-bone" : "border-rule-strong bg-transparent text-mute hover:text-bone"
-      }`}
+      className="bypass-switch inline-flex shrink-0 cursor-pointer items-center gap-[6px] border-0 bg-transparent p-0 font-[inherit] disabled:cursor-not-allowed disabled:opacity-35"
     >
-      <span aria-hidden className="hw-led" data-on={active} />
-      {label ?? (active ? "In" : "Byp")}
+      <span
+        aria-hidden style={{ height: h }}
+        className={`grid w-[30px] place-items-center rounded-[2px] border border-[#3a362f] ${active ? "bg-[linear-gradient(180deg,#2c2a25,#1c1a17)]" : "bg-[linear-gradient(180deg,#15140f,#1b1915)]"}`}
+      >
+        <span className={`led ${active ? "led-r" : ""}`} />
+      </span>
+      <span className="num text-[8px] tracking-[0.16em] text-mute uppercase">{label ?? "Byp"}</span>
     </button>
   );
 }
@@ -64,7 +66,7 @@ export function EqBandSelector({
         const sel = i === selected;
         const touched = Math.abs(b.gainDb) > 1e-6;
         return (
-          <div key={i} className={`flex items-stretch border transition-colors ${sel ? "border-signal bg-signal/10" : "border-rule-strong"} ${on ? "" : "opacity-60"}`}>
+          <div key={i} className={`flex items-stretch rounded-[2px] border bg-[linear-gradient(180deg,#26241f,#1e1c18)] transition-colors ${sel ? "border-signal" : "border-rule-2"} ${on ? "" : "opacity-60"}`}>
             <button
               type="button" role="radio" aria-checked={sel} aria-label={`Band ${i + 1}, ${KIND_NAME[b.kind]}, ${Math.round(b.freq)} Hz, ${b.gainDb.toFixed(1)} dB${on ? "" : ", bypassed"}`}
               title={`Band ${i + 1}: ${KIND_NAME[b.kind]}. Click to select, double-click to reset.`}
@@ -77,9 +79,9 @@ export function EqBandSelector({
             <button
               type="button" aria-pressed={on} aria-label={`Band ${i + 1} ${on ? "on, bypass" : "bypassed, engage"}`} title={on ? "Click to bypass this band" : "Bypassed: click to engage"}
               onClick={() => onToggle(i, !on)}
-              className="grid w-[24px] cursor-pointer place-items-center border-0 border-l border-rule bg-transparent p-0"
+              className="grid w-[24px] cursor-pointer place-items-center border-0 border-l border-rule-2 bg-transparent p-0"
             >
-              <span aria-hidden className={`block h-[6px] w-[6px] rounded-full ${on ? "bg-signal" : "bg-rule-strong"}`} />
+              <span aria-hidden className={`led ${on ? "led-r" : ""}`} />
             </button>
           </div>
         );

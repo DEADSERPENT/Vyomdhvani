@@ -31,6 +31,14 @@ pub struct AppState {
     pub resume_watch: Mutex<Option<audio_hwtest::ResumeWatch>>,
     /// A hardware measurement is in progress (they open their own streams, so run one at a time).
     pub measuring: std::sync::atomic::AtomicBool,
+    /// Autosave and crash recovery for the open work (set once the application data folder is known).
+    pub recovery: Mutex<Option<session_model::recovery::Recovery>>,
+    /// Work found from a run that did not close cleanly, waiting for the user to restore or discard it.
+    pub pending_recovery: Mutex<Option<crate::dto::RecoveryDto>>,
+    /// Identity of the work in progress, for autosaves.
+    pub autosave_id: String,
+    /// The production studio: the multitrack session being edited and its undo history.
+    pub studio: Mutex<crate::studio::Studio>,
 }
 
 impl AppState {
@@ -58,6 +66,10 @@ impl AppState {
             current_output: Mutex::new(None),
             resume_watch: Mutex::new(None),
             measuring: AtomicBool::new(false),
+            recovery: Mutex::new(None),
+            pending_recovery: Mutex::new(None),
+            studio: Mutex::new(crate::studio::Studio::new()),
+            autosave_id: format!("w-{:x}-{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0), std::process::id()),
         }
     }
 }

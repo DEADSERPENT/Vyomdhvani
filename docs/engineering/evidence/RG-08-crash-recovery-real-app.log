@@ -1,0 +1,11 @@
+recovery folder before: []
+run 1 started; dialog on start: false
+output gain at start: +6.0 dB
+output gain after change: +3.0 dB
+recovery folder after waiting for the autosave: [ 'autosave-0000000001.vydsession', 'open.json' ]
+after the kill: [ 'autosave-0000000001.vydsession', 'open.json' ]
+run 2 dialog: RecoveryRestore your unsaved work?Vyomdhvani did not close normally last time. The work was autosaved on 19/12/2026, 11:57:52 pm as “Session
+output gain after Restore: +3.0 dB | expected: +3.0 dB
+dialog gone: true | autosaves cleared: true
+output gain put back: +6.0 dB
+after a normal close: []

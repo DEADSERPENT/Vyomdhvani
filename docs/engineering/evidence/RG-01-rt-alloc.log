@@ -1,0 +1,12 @@
+     Running tests\rt_alloc.rs (target\release\build\audio-core/ae1e882b4d7b2b2b\out\rt_alloc-ae1e882b4d7b2b2b.exe)
+test the_counting_allocator_would_notice ... ok
+test the_render_side_source_contains_no_locks_channels_sleeps_or_file_access ... ok
+test the_render_thread_makes_no_allocations_and_frees_nothing_while_it_swaps_automates_and_mixes ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests\rt_alloc.rs (target\release\build\audio-engine/ac8128ce0dacdf73\out\rt_alloc-ac8128ce0dacdf73.exe)
+test moving_sources_in_objects_mode_never_allocates_or_frees_on_the_render_thread ... ok
+test the_engines_render_callback_never_allocates_or_frees_through_playback_mode_changes_seeks_and_pauses ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+     Running tests\rt_alloc.rs (target\release\build\audio-graph/17d85c499d286e0c\out\rt_alloc-17d85c499d286e0c.exe)
+test the_render_path_of_graph_allocates_and_frees_nothing ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s

@@ -1,0 +1,30 @@
+M2 studio autosave and crash recovery: real application run, Mon Dec 21 2026
+Vyomdhvani.exe (Windows, WebView2), 8 tracks from Test Audio, real process kills. Nothing is played.
+
+PASS  no autosave exists before any work  (["open.json"])
+PASS  all 8 files import onto their own tracks
+PASS  the session has real unsaved edits  (9 history steps)
+PASS  the autosave appeared within a few seconds of the last edit  (["autosave-0000000001.vydsession","autosave-0000000002.vydsession","open.json"])
+PASS  the autosave holds the session  (7921 bytes)
+PASS  each change is kept as a new generation  (3 files)
+PASS  after the kill the autosaves and the marker are still there  (["autosave-0000000001.vydsession","autosave-0000000002.vydsession","autosave-0000000003.vydsession","open.json"])
+PASS  the next start offers the work back  (Untitled: 8 tracks, 9 clips, 0 missing)
+PASS  the interface shows the restore prompt  (Studio recoveryRestore your studio session?The studio did not close normally. “U)
+PASS  every track, clip, edit, pan, level, mute and tempo is exactly as it was before the kill
+PASS  the restored session is marked unsaved
+PASS  every audio file was found and read again
+PASS  the restored clips have their audio back  (128 peak values)
+PASS  the prompt is gone
+PASS  the Studio page is shown
+PASS  the old copies are cleared, and the restored (still unsaved) work is kept afresh  (["autosave-0000000001.vydsession","open.json"])
+PASS  two generations exist after more work  (["autosave-0000000001.vydsession","autosave-0000000002.vydsession","autosave-0000000003.vydsession"])
+        (the newest autosave was cut in half: autosave-0000000003.vydsession)
+PASS  a damaged newest autosave does not block recovery
+PASS  the one before it comes back: the state just before the last delete
+PASS  a normal close with unsaved work keeps it for the next start  (["autosave-0000000001.vydsession","autosave-0000000002.vydsession","open.json"])
+PASS  work left by a normal close is offered at the next start
+PASS  saving writes the session file
+PASS  after a save and a normal close nothing is left to recover  ([])
+PASS  the saved session file is untouched by recovery
+
+all checks passed

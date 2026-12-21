@@ -9,7 +9,7 @@ export default function Guide() {
   const groups = [...new Set(HELP.map((t) => t.group))];
 
   return (
-    <div className="grid h-full grid-cols-[280px_1fr] gap-2.5 p-3">
+    <div className="grid h-full grid-cols-[280px_1fr] gap-[10px] p-[10px]">
       <Panel fig="Fig. 20" title="Guide" bodyClass="overflow-y-auto p-0">
         <nav aria-label="Guide topics">
           {groups.map((g) => (

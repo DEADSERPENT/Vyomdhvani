@@ -860,11 +860,16 @@ pub struct SessionLoadDto {
     pub missing: Vec<String>,
 }
 
-/// Save a session file. The text is validated first and written atomically.
+/// Save a session file. The text is validated first and written atomically. A file that is replaced is kept as a backup.
 #[tauri::command]
-pub async fn session_save(path: String, text: String) -> CmdResult<()> {
+pub async fn session_save(app: AppHandle, path: String, text: String) -> CmdResult<()> {
+    let backups = backups_store(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        crate::session::save(Path::new(&path), &text).map(|_| ())
+        let (_, warning) = crate::session::save_with_backup(Path::new(&path), &text, &backups)?;
+        if let Some(w) = warning {
+            crate::logging::log(&format!("session save: {w}"));
+        }
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -880,6 +885,263 @@ pub async fn session_load(path: String) -> CmdResult<SessionLoadDto> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- media
+
+/// Which of these files are not on disk.
+#[tauri::command]
+pub async fn queue_missing(paths: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || paths.into_iter().filter(|p| !Path::new(p).is_file()).collect())
+        .await
+        .unwrap_or_default()
+}
+
+/// Look for the missing files of a queue in some folders, by file name, searching below them. Returns what was found.
+#[tauri::command]
+pub async fn media_relink_search(queue: Vec<String>, folders: Vec<String>) -> CmdResult<Vec<crate::dto::RelinkDto>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let wanted: Vec<session_model::media::Wanted> = queue
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !Path::new(p).is_file())
+            .filter_map(|(i, p)| {
+                let name = Path::new(p).file_name()?.to_string_lossy().to_string();
+                Some(session_model::media::Wanted { key: i.to_string(), file_name: name, size: None, fingerprint: None })
+            })
+            .collect();
+        let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
+        let found = session_model::media::search(&wanted, &folders);
+        let mut out: Vec<crate::dto::RelinkDto> = found
+            .into_iter()
+            .filter_map(|(k, to)| {
+                let index: usize = k.parse().ok()?;
+                Some(crate::dto::RelinkDto { index, from: queue.get(index)?.clone(), to: to.display().to_string() })
+            })
+            .collect();
+        out.sort_by_key(|r| r.index);
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Make the work portable: copy every file it uses into `Media` in the chosen folder and save a session file beside it that
+/// finds them by relative path. The originals are not touched.
+#[tauri::command]
+pub async fn session_consolidate(text: String, dest: String, name: String) -> CmdResult<crate::dto::ConsolidateDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let flat = crate::session::parse(&text)?;
+        let model = crate::session::to_model(&flat, "consolidated".into())?;
+        let stem: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0') { '_' } else { c }).collect();
+        let stem = stem.trim().trim_start_matches('.').to_string();
+        let stem = if stem.is_empty() { "Session".to_string() } else { stem };
+        let (file, out, report) = session_model::media::consolidate(&model, Path::new(&dest), &stem)?;
+        let session = crate::session::flat_from_model(&out)?;
+        Ok(crate::dto::ConsolidateDto {
+            session_path: file.display().to_string(),
+            session,
+            copied: report.copied,
+            already_there: report.already_there,
+            bytes: report.bytes,
+            missing: report.missing,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- backups and templates
+
+fn data_subdir(app: &AppHandle, name: &str) -> CmdResult<PathBuf> {
+    app.path().app_data_dir().map(|d| d.join(name)).map_err(|e| e.to_string())
+}
+
+fn backups_store(app: &AppHandle) -> CmdResult<session_model::backup::Backups> {
+    Ok(session_model::backup::Backups::new(data_subdir(app, "backups")?))
+}
+
+fn templates_store(app: &AppHandle) -> CmdResult<session_model::backup::Templates> {
+    Ok(session_model::backup::Templates::new(data_subdir(app, "templates")?))
+}
+
+fn backup_dto(i: session_model::backup::BackupInfo) -> crate::dto::BackupDto {
+    crate::dto::BackupDto { project: i.project, name: i.name, version: i.version, created: i.created, bytes: i.bytes, path: i.path.display().to_string() }
+}
+
+/// The identity under which "Back up now" keeps versions of the work in the window.
+const WORKSPACE_PROJECT: &str = "workspace";
+
+/// Every backup version, newest first.
+#[tauri::command]
+pub async fn backup_list(app: AppHandle) -> CmdResult<Vec<crate::dto::BackupDto>> {
+    let b = backups_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || Ok(b.list(None).into_iter().map(backup_dto).collect()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Keep a version of the work as it is now. Returns None when the newest version is already identical.
+#[tauri::command]
+pub async fn backup_now(app: AppHandle, text: String) -> CmdResult<Option<crate::dto::BackupDto>> {
+    let b = backups_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let flat = crate::session::parse(&text)?;
+        let model = crate::session::to_model(&flat, WORKSPACE_PROJECT.into())?;
+        Ok(b.create(&model)?.map(backup_dto))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Read a backup version back as a session the interface can apply.
+#[tauri::command]
+pub async fn backup_restore(app: AppHandle, path: String) -> CmdResult<SessionLoadDto> {
+    let b = backups_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let m = b.restore(Path::new(&path))?;
+        let session = crate::session::flat_from_model(&m)?;
+        let missing = crate::session::missing_files(&session);
+        Ok(SessionLoadDto { session, missing })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn backup_delete(app: AppHandle, path: String) -> CmdResult<()> {
+    let b = backups_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || b.delete(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn template_list(app: AppHandle) -> CmdResult<Vec<crate::dto::TemplateDto>> {
+    let t = templates_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || Ok(t.list().into_iter().map(|i| crate::dto::TemplateDto { name: i.name, modified: i.modified, tracks: i.tracks }).collect()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Save the work in the window as a template: its mode, processing, speaker array and HRTF choice, without the queue.
+#[tauri::command]
+pub async fn template_save(app: AppHandle, name: String, text: String, overwrite: bool) -> CmdResult<crate::dto::TemplateDto> {
+    let t = templates_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let flat = crate::session::parse(&text)?;
+        let model = crate::session::to_model(&flat, WORKSPACE_PROJECT.into())?;
+        let i = t.save(&name, &model, overwrite)?;
+        Ok(crate::dto::TemplateDto { name: i.name, modified: i.modified, tracks: i.tracks })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A new project from a template: its settings, with a new identity and no queue.
+#[tauri::command]
+pub async fn template_new_project(app: AppHandle, name: String) -> CmdResult<SessionLoadDto> {
+    let t = templates_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let template = t.load(&name)?;
+        let id = format!("p-{:x}-{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0), std::process::id());
+        let fresh = session_model::backup::new_from_template(&template, &name, &id, "Vyomdhvani 0.1.0");
+        let session = crate::session::flat_from_model(&fresh)?;
+        Ok(SessionLoadDto { session, missing: Vec::new() })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn template_delete(app: AppHandle, name: String) -> CmdResult<()> {
+    let t = templates_store(&app)?;
+    tauri::async_runtime::spawn_blocking(move || t.delete(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- autosave and recovery
+
+/// Look at what a previous run left behind, and start watching this run. Called once at start-up.
+pub fn start_recovery(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(dir) = app.path().app_data_dir().map(|d| d.join("recovery")) else { return };
+    let r = session_model::recovery::Recovery::new(dir);
+    let pending = match r.find() {
+        Ok(Some(found)) => match crate::session::flat_from_model(&found.session) {
+            Ok(session) => {
+                let missing = crate::session::missing_files(&session);
+                crate::logging::log(&format!("recovery: found an autosave from {} (skipped {} damaged)", found.saved_at, found.skipped));
+                Some(crate::dto::RecoveryDto { session, missing, saved_at: found.saved_at })
+            }
+            Err(e) => {
+                crate::logging::log(&format!("recovery: the autosave cannot be opened by this version: {e}"));
+                None
+            }
+        },
+        Ok(None) => None,
+        Err(e) => {
+            crate::logging::log(&format!("recovery: could not look for an autosave: {e}"));
+            None
+        }
+    };
+    // an autosave this version cannot open is kept on disk until the next clean exit; nothing is offered
+    if pending.is_none() && r.was_interrupted() {
+        r.clear_autosaves();
+    }
+    if let Err(e) = r.begin("workstation", None) {
+        crate::logging::log(&format!("recovery: could not start watching: {e}"));
+    }
+    if let Ok(mut p) = state.pending_recovery.lock() {
+        *p = pending;
+    };
+    if let Ok(mut slot) = state.recovery.lock() {
+        *slot = Some(r);
+    };
+}
+
+/// The application is closing normally: nothing needs recovering.
+pub fn end_recovery(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if let Ok(slot) = state.recovery.lock() {
+        if let Some(r) = slot.as_ref() {
+            r.end();
+        }
+    };
+}
+
+/// Work from an interrupted run, if there is some. The interface offers to restore it.
+#[tauri::command]
+pub fn recovery_pending(state: State<'_, AppState>) -> Option<crate::dto::RecoveryDto> {
+    state.pending_recovery.lock().ok().and_then(|p| p.clone())
+}
+
+/// The user restored or discarded the recovered work: forget it and clear the autosaves it came from.
+#[tauri::command]
+pub fn recovery_resolve(state: State<'_, AppState>) {
+    if let Ok(mut p) = state.pending_recovery.lock() {
+        *p = None;
+    }
+    if let Ok(slot) = state.recovery.lock() {
+        if let Some(r) = slot.as_ref() {
+            r.clear_autosaves();
+        }
+    }
+}
+
+/// Write an autosave of the work in progress. The text is validated like a save.
+#[tauri::command]
+pub async fn autosave_write(text: String, state: State<'_, AppState>) -> CmdResult<()> {
+    let flat = crate::session::parse(&text)?;
+    let model = crate::session::to_model(&flat, state.autosave_id.clone())?;
+    // the recovered work stays on disk until the user has dealt with it
+    if state.pending_recovery.lock().map(|p| p.is_some()).unwrap_or(false) {
+        return Ok(());
+    }
+    let slot = state.recovery.lock().map_err(|_| "recovery is busy".to_string())?;
+    let r = slot.as_ref().ok_or("recovery is not running")?;
+    r.autosave(&model).map(|_| ())
 }
 
 // ---------------------------------------------------------------- stems
@@ -2637,6 +2899,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Gate RG-09: a session saved by the previous release (format 1) opens, migrates, and renders the same. The file below is what the
+    /// previous release wrote: a mode, a processing chain (gain, limiter, three EQ bands, a compressor) and a queue. It is rendered twice:
+    /// from the settings read straight out of the old file, and from the settings the application gets after the file is migrated.
+    #[test]
+    fn gate_rg09_a_session_from_the_previous_release_migrates_and_renders_the_same() {
+        const V1: &str = r#"{
+          "format": "vyomdhvani-session", "version": 1, "name": "Mix A", "savedWith": "Vyomdhvani 0.1.0",
+          "mode": { "kind": "upmix", "centreLevel": 0.55, "surroundLevel": 0.4, "decorrelation": 0.3, "lfe": true, "layout": "5.1" },
+          "params": { "gainDb": -2.5, "limiterEnabled": true, "limiterCeilingDb": -1.5, "bassManagement": true,
+            "eq": [ { "kind": "lowShelf", "freq": 90.0, "gainDb": 3.0, "q": 0.7, "enabled": true },
+                    { "kind": "peaking", "freq": 1800.0, "gainDb": -4.0, "q": 1.2, "enabled": true },
+                    { "kind": "highShelf", "freq": 9000.0, "gainDb": 2.0, "q": 0.7, "enabled": true } ] },
+          "queue": ["C:/Music/a.flac"], "queueIndex": 0, "positionSecs": 0.0, "layout": null, "layoutBassManagement": false
+        }"#;
+        let cancel = AtomicBool::new(false);
+        let buf = diag::pink_noise(48000, 3.0, 0.5, 2);
+        let src = tmp("rg09_src.wav");
+        write_wav(&src, &buf, WavFormat::Float32, false).unwrap();
+
+        // what the previous release's own reader would have used: the settings straight out of the old file
+        let raw: serde_json::Value = serde_json::from_str(V1).unwrap();
+        // what this release uses: the file migrated, then the settings taken from the session's playback workspace
+        let migrated = session_model::parse(V1).expect("the old file opens and migrates");
+        assert_eq!(migrated.version, session_model::VERSION);
+        let settings = |mode: serde_json::Value, params: serde_json::Value| {
+            let mode: ModeDto = serde_json::from_value(mode).expect("the mode reads");
+            let params: ParamsDto = serde_json::from_value(params).expect("the processing reads");
+            (mode, params)
+        };
+        let old = settings(raw["mode"].clone(), raw["params"].clone());
+        let new = settings(migrated.playback.mode.clone(), migrated.playback.params.clone());
+        let render = |(mode, params): (ModeDto, ParamsDto), name: &str| {
+            let out = tmp(name);
+            export_one(&src, &out, mode.to_mode(), mode.surround_layout().unwrap_or(ChannelLayout::Stereo), params.to_params().unwrap(), OutFormat::parse("float32").unwrap(), None, true, &cancel, &mut |_| {}).unwrap();
+            audio_decode::decode_file(&out).unwrap().0
+        };
+        let before = render(old, "rg09_old.wav");
+        let after = render(new, "rg09_new.wav");
+        assert_eq!(before.spec.channels, 6, "the 5.1 upmix of the old file is six channels");
+        assert_eq!(before.samples.len(), after.samples.len());
+        assert!(before.samples.iter().any(|v| v.abs() > 0.01), "there is sound to compare");
+        assert!(before.samples == after.samples, "the migrated session renders sample for sample the same as the old file's settings");
+        // and the migrated file is stable: written and read again it gives the same render
+        let again = session_model::parse(&session_model::to_text(&migrated).unwrap()).unwrap();
+        let third = render(settings(again.playback.mode.clone(), again.playback.params.clone()), "rg09_again.wav");
+        assert!(third.samples == before.samples);
     }
 
     #[test]

@@ -22,9 +22,9 @@ export const HELP: HelpTopic[] = [
   {
     id: "orbit",
     group: "Spatial",
-    title: "Orbit (8D)",
+    title: "Stereo orbit",
     body: [
-      "“8D” is an effect label, not an eight-channel audio format. A circular trajectory drives an equal-power pan of the mid signal while the side signal stays in place.",
+      "The stereo orbit is an effect on a stereo signal, not a spatial format and not an eight-channel audio format. A circular trajectory drives an equal-power pan of the mid signal while the side signal stays in place. For real direction and height, use 3D, which places each source in space.",
       "The marker on the arc represents the current stereo position. Orbit works on speakers and headphones. It is a stereo panning effect, not binaural rendering, and it does not create discrete surround channels.",
     ],
   },
@@ -199,7 +199,7 @@ export const HELP: HelpTopic[] = [
     title: "Mastering lab",
     body: [
       "Loudness is measured using ITU-R BS.1770-4 with gating, on the source file. Choose a delivery target, such as streaming, broadcast or a loud master, to see how the programme compares with that reference and what gain change would reach it. Targets are reference conventions; individual services and broadcasters may apply different or updated requirements.",
-      "The checks include true peak against the selected target ceiling, clipped samples, crest factor (peak relative to average level), DC offset, left-right balance, stereo correlation and silence at the beginning, end and middle of the programme. Each finding explains what was checked and uses a status word—OK, Check, Fix or Info—in addition to colour.",
+      "The checks include true peak against the selected target ceiling, clipped samples, crest factor (peak relative to average level), DC offset, left-right balance, stereo correlation and silence at the beginning, end and middle of the programme. Each finding explains what was checked and uses a status word—Pass, Review, Fail or Info—in addition to colour.",
       "The vectorscope and spectrogram show the live output after the limiter, so they reflect the equaliser, effects and spatial mode. The vectorscope plots mid against side: a mono signal appears as a vertical line, while wider stereo material spreads horizontally. Correlation near +1 indicates strong mono compatibility; a value below 0 indicates that some left and right content cancels when summed. The spectrogram displays time from left to right and frequency vertically, from 20 Hz to 20 kHz.",
     ],
   },

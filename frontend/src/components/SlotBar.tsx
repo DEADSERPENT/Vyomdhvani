@@ -35,7 +35,7 @@ export function SlotBar() {
   };
 
   return (
-    <div className="flex items-center gap-2" role="group" aria-label="Settings A/B slots">
+    <div className="flex items-center gap-1.5" role="group" aria-label="Settings A/B slots">
       {slot("a")}
       {slot("b")}
       <button type="button" className={iconBtn} disabled={!slots.a} title="Copy A to B" aria-label="Copy A to B" onClick={() => actions.slotCopy("a")}><Copy size={12} /></button>

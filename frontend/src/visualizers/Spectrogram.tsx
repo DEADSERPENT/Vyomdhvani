@@ -89,7 +89,7 @@ export function Spectrogram({ active }: { active: boolean }) {
       }
       ctx.strokeStyle = C.rule;
       ctx.strokeRect(L + 0.5, 6.5, pw - 1, ph - 1);
-      ctx.font = "10px 'Martian Mono Variable', monospace";
+      ctx.font = "8.5px 'Martian Mono Variable', monospace";
       ctx.fillStyle = C.mute;
       ctx.textBaseline = "middle";
       ctx.textAlign = "right";

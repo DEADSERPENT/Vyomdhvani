@@ -157,9 +157,11 @@ dependencies = [
  "audio-output-wasapi",
  "audio-resample",
  "audio-spatial",
+ "audio-timeline",
  "audio-types",
  "audio-upmix",
  "rtrb",
+ "session-model",
 ]
 
 [[package]]
@@ -271,6 +273,16 @@ dependencies = [
  "audio-dsp",
  "audio-types",
  "serde_json",
+]
+
+[[package]]
+name = "audio-timeline"
+version = "0.1.0"
+dependencies = [
+ "audio-decode",
+ "audio-resample",
+ "audio-types",
+ "session-model",
 ]
 
 [[package]]
@@ -3101,6 +3113,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "session-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4254,10 +4274,12 @@ dependencies = [
  "audio-resample",
  "audio-sofa",
  "audio-spatial",
+ "audio-timeline",
  "audio-types",
  "audio-upmix",
  "serde",
  "serde_json",
+ "session-model",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

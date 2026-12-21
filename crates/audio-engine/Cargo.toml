@@ -13,6 +13,7 @@ audio-decode.workspace = true
 audio-graph.workspace = true
 audio-dsp.workspace = true
 audio-resample.workspace = true
+audio-timeline.workspace = true
 rtrb.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -23,6 +24,7 @@ audio-export.workspace = true
 audio-diagnostics.workspace = true
 audio-spatial.workspace = true
 audio-upmix.workspace = true
+session-model.workspace = true
 
 [lints]
 workspace = true

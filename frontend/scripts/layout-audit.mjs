@@ -12,7 +12,7 @@ const CHROME = process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application
 if (OUT) mkdirSync(OUT, { recursive: true });
 
 // CSS pixels, i.e. after Windows display scaling.
-const VIEWPORTS = [
+const ALL_VIEWPORTS = [
   [1024, 600, "small netbook / 1366x768 at 125% scale"],
   [1100, 620, "app minimum"],
   [1280, 680, "1080p laptop at 150% (usable area)"],
@@ -25,24 +25,31 @@ const VIEWPORTS = [
   [2560, 1300, "1440p monitor"],
   [3440, 1300, "ultrawide 3440x1440"],
   [3840, 2060, "4K at 100%"],
+  [5120, 1300, "super ultrawide 5120x1440"],
   [1920, 1200, "16:10 1920x1200"],
 ];
-const PAGES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "03obj"];
-const NAMES = ["bench", "library", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings", "spatial-objects"];
+const MATRIX = [[1100, 620], [1280, 680], [1366, 700], [1536, 800], [1600, 900], [1920, 1000], [2560, 1300], [3440, 1300], [3840, 2060], [5120, 1300]];
+const VIEWPORTS = process.env.ALLVP ? ALL_VIEWPORTS : ALL_VIEWPORTS.filter(([w, h]) => MATRIX.some(([a, b]) => a === w && b === h));
+const PAGES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "04obj"];
+const NAMES = ["bench", "library", "studio", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings", "spatial-objects"];
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox"] });
 const problems = [];
 for (const [w, h, label] of VIEWPORTS) {
   const page = await browser.newPage();
   await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
-  await page.goto(BASE, { waitUntil: "networkidle0" });
+  await page.goto(BASE, { waitUntil: "domcontentloaded", timeout: 60000 });
   await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /^\s*open\s*$/i.test(b.textContent))?.click());
   await new Promise((r) => setTimeout(r, 1800));
   for (let i = 0; i < PAGES.length; i++) {
-    await page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => b.textContent.replace(/\s/g, "").startsWith(n))?.click(), PAGES[i].slice(0, 2));
+    await page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), PAGES[i].slice(0, 2));
     await new Promise((r) => setTimeout(r, 650));
+    if (NAMES[i] === "studio") {
+      for (let k = 0; k < 4; k++) { await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /import/i.test(b.textContent))?.click()); await new Promise((r) => setTimeout(r, 300)); }
+      await new Promise((r) => setTimeout(r, 900));
+    }
     if (PAGES[i].endsWith("obj")) {
-      await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /Objects: place/.test(b.textContent))?.click());
+      await page.evaluate(() => [...document.querySelectorAll("button")].filter((b) => /^\s*3D\s*$/.test(b.textContent)).pop()?.click());
       await new Promise((r) => setTimeout(r, 900));
     } else if (i > 0 && PAGES[i - 1].endsWith("obj")) {
       // nothing: objects mode is last
@@ -124,9 +131,38 @@ for (const [w, h, label] of VIEWPORTS) {
         const r = main.getBoundingClientRect();
         if (r.height < 300) out.push(`workspace is only ${Math.round(r.height)}px tall`);
       }
-      return [...new Set(out)].slice(0, 12);
+      // a page should show everything it has: any region that scrolls is reported
+      for (const e of document.querySelectorAll("main *")) {
+        if (!visible(e) || e.closest("[aria-hidden=true]")) continue;
+        const cs = getComputedStyle(e);
+        const nm = (e.getAttribute("aria-label") || e.getAttribute("data-testid") || (typeof e.className === "string" ? e.className : "")).toString().split(" ").slice(0, 3).join(".");
+        if (/(auto|scroll)/.test(cs.overflowY) && e.scrollHeight > e.clientHeight + 3) out.push(`scrolls down by ${e.scrollHeight - e.clientHeight}px: ${nm}`);
+        if (/(auto|scroll)/.test(cs.overflowX) && e.scrollWidth > e.clientWidth + 3) out.push(`scrolls sideways by ${e.scrollWidth - e.clientWidth}px: ${nm}`);
+      }
+      // half shown: drawn partly outside the box that clips it
+      const clipper = (e) => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const c = getComputedStyle(p); if (/(hidden|clip)/.test(c.overflowX + c.overflowY)) return p; } return null; };
+      for (const e of document.querySelectorAll("main button, main input, main select, main h2, main label, main canvas, header button, header input, nav button")) {
+        if (!visible(e) || e.closest("[aria-hidden=true]")) continue;
+        const p = clipper(e);
+        if (!p || /(auto|scroll)/.test(getComputedStyle(p).overflowX + getComputedStyle(p).overflowY)) continue;
+        let inScroller = false;
+        for (let q = e.parentElement; q && q !== p; q = q.parentElement) { const c = getComputedStyle(q); if (/(auto|scroll)/.test(c.overflowX + c.overflowY) && (q.scrollHeight > q.clientHeight + 1 || q.scrollWidth > q.clientWidth + 1)) inScroller = true; }
+        if (inScroller) continue;
+        const r = e.getBoundingClientRect(), q = p.getBoundingClientRect();
+        if (r.right > q.right + 2 || r.bottom > q.bottom + 2 || r.left < q.left - 2 || r.top < q.top - 2) out.push(`half shown: "${name(e)}" is cut by its panel`);
+      }
+      // controls drawn on top of one another
+      for (const parent of document.querySelectorAll("main *, header, nav")) {
+        const kids = [...parent.children].filter((k) => /^(BUTTON|INPUT|SELECT)$/.test(k.tagName) && visible(k));
+        for (let a = 0; a < kids.length; a++) for (let b = a + 1; b < kids.length; b++) {
+          const x = kids[a].getBoundingClientRect(), y = kids[b].getBoundingClientRect();
+          const w = Math.min(x.right, y.right) - Math.max(x.left, y.left), hh = Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top);
+          if (w > 3 && hh > 3 && getComputedStyle(kids[a]).position !== "absolute" && getComputedStyle(kids[b]).position !== "absolute") out.push(`controls overlap: "${name(kids[a])}" and "${name(kids[b])}"`);
+        }
+      }
+      return [...new Set(out)].slice(0, 40);
     });
-    for (const f of found) problems.push({ viewport: `${w}x${h}`, label, page: NAMES[i], issue: f });
+    for (const f of found.filter((x) => !(NAMES[i] === "guide" && /^scrolls/.test(x)))) problems.push({ viewport: `${w}x${h}`, label, page: NAMES[i], issue: f });
     if (OUT && (process.env.ALL || (w === 1280 && h === 680) || (w === 1100) || (w === 1920 && h === 1000) || w === 3840)) {
       await page.screenshot({ path: `${OUT}/${w}x${h}_${NAMES[i]}.png` });
     }
@@ -146,5 +182,6 @@ for (const [k, list] of byViewport) {
   for (const p of list.slice(0, 14)) console.log(`  [${p.page}] ${p.issue}`);
   if (list.length > 14) console.log(`  ... and ${list.length - 14} more`);
 }
+if (process.env.JSON) (await import("node:fs")).writeFileSync(process.env.JSON, JSON.stringify(problems, null, 1));
 console.log(`\n${VIEWPORTS.length} viewports x ${PAGES.length} pages: ${problems.length} issue(s) in ${byViewport.size} viewport(s)`);
 process.exit(problems.length ? 1 : 0);

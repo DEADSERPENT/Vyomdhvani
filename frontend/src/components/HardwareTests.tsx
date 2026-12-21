@@ -8,7 +8,7 @@ import { Spec } from "./ui";
 const TESTS: { kind: MeasureKind; label: string; what: string }[] = [
   { kind: "latency", label: "Latency", what: "Plays clicks and times them to the capture" },
   { kind: "polarity", label: "Polarity and routing", what: "A click per channel: right speaker, right sign" },
-  { kind: "sweep", label: "Sweep and impulse response", what: "20 Hz to 20 kHz sweep, deconvolved" },
+  { kind: "sweep", label: "Sweep and impulse", what: "20 Hz to 20 kHz sweep, deconvolved" },
   { kind: "program", label: "Your track", what: "Plays 6 s of the loaded track and compares what came out" },
   { kind: "exclusive", label: "Exclusive mode", what: "Opens the endpoint directly, bypassing the mixer" },
 ];
@@ -35,7 +35,7 @@ function Verdict({ ok, children }: { ok: boolean; children: string }) {
 
 function LatencyView({ r }: { r: LatencyReport }) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <PathLines p={r.path} />
       <dl className="m-0">
         <Spec k="Write to capture, median" v={`${fmt(r.medianMs, 2)} ms`} tone="oxide" />
@@ -43,16 +43,13 @@ function LatencyView({ r }: { r: LatencyReport }) {
         {r.clockLatencyMs !== null && <Spec k="IAudioClock output latency" v={`${fmt(r.clockLatencyMs, 2)} ms`} />}
         <Spec k="Capture glitches" v={String(r.discontinuities)} tone={r.discontinuities ? "amber" : undefined} />
       </dl>
-      <p className="m-0 text-[12.5px] leading-[1.6] text-bone-dim">
-        Loopback listens before the DAC, so this is the software path only. A real round trip needs a cable from an output to an input (command line: <span className="num">audio-lab measure latency --input</span>).
-      </p>
     </div>
   );
 }
 
 function PolarityView({ r }: { r: PolarityReport }) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <PathLines p={r.path} />
       <table className="tbl">
         <thead><tr><th>Output</th><th>Heard on</th><th>Polarity</th><th>Level</th><th><span className="sr-only">Result</span></th></tr></thead>
@@ -81,7 +78,7 @@ function SweepView({ r }: { r: SweepReport }) {
   const line = r.bands.map((b, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(b.db).toFixed(1)}`).join(" ");
   const irPath = r.ir.map((v, i) => `${i ? "L" : "M"}${((i / (r.ir.length - 1)) * 360).toFixed(1)},${(30 - v * 26).toFixed(1)}`).join(" ");
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <PathLines p={r.path} />
       <dl className="m-0">
         <Spec k="Channel" v={r.channel} />
@@ -117,7 +114,7 @@ function SweepView({ r }: { r: SweepReport }) {
 function ProgramView({ r }: { r: ProgramReport }) {
   const allIntact = r.rows.every((x) => x.verdict === "intact");
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <PathLines p={r.path} />
       <dl className="m-0">
         <Spec k="Played" v={`${r.file} (${fmt(r.seconds)} s)`} />
@@ -141,16 +138,13 @@ function ProgramView({ r }: { r: ProgramReport }) {
       <Verdict ok={r.pass && allIntact}>
         {!r.pass ? "What came out does not match the file." : allIntact ? "The file arrived at the endpoint unchanged." : "The file arrived, but the Windows or driver sound effects are changing it (a match under 0.98)."}
       </Verdict>
-      {r.pass && !allIntact && (
-        <p className="m-0 text-[12.5px] leading-[1.6] text-bone-dim">Loopback hears the signal after the driver's effects. Turn off audio enhancements for this endpoint in Windows Sound settings to see the clean path.</p>
-      )}
     </div>
   );
 }
 
 function ExclusiveView({ r }: { r: ExclusiveReport }) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <dl className="m-0">
         <Spec k="Output" v={r.device} />
         <Spec k="Format" v={`${r.format} (${r.endpointKind})`} />
@@ -199,12 +193,12 @@ function ResumeWatchPanel({ device }: { device: string | null }) {
   const tested = !!st && st.resumes > 0 && st.recoveries >= st.resumes && !st.error;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3">
         {!running
           ? <button type="button" className="btn" onClick={() => void start()}><Moon size={12} /> Start sleep/resume watch</button>
           : <button type="button" className="btn btn-signal" onClick={() => void stop()}><Square size={12} /> Stop watching</button>}
-        <span className="label normal-case tracking-[0.03em]">{running ? `Watching for ${Math.round(st?.elapsedSecs ?? 0)} s. Put the PC to sleep and wake it.` : "Holds a silent stream open, then checks it comes back after sleep."}</span>
+        <span className="label normal-case tracking-[0.03em]">{running ? `Watching for ${Math.round(st?.elapsedSecs ?? 0)} s` : ""}</span>
       </div>
       {err && <p className="m-0 text-[12.5px] text-signal" role="alert">{err}</p>}
       {st && (st.running || st.events.length > 0) && (
@@ -251,12 +245,9 @@ export function HardwareTests() {
   const blocked = (kind: MeasureKind) => playing || running !== null || (kind === "program" && !track);
 
   return (
-    <div className="flex flex-col gap-5">
-      <p className="m-0 text-[12.5px] leading-[1.6] text-bone-dim">
-        These play short test sounds through the selected output and listen to the digital mix with loopback capture. Pause playback first, and keep the volume low. The sounds are brief clicks and sweeps.
-      </p>
+    <div className="flex flex-col gap-3">
       {playing && <Verdict ok={false}>Playback is running. Pause it to measure.</Verdict>}
-      <div className="grid grid-cols-1 gap-2 min-[1400px]:grid-cols-2" role="group" aria-label="Measurements">
+      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Measurements">
         {TESTS.map((t) => (
           <button
             key={t.kind} type="button" className="btn h-auto flex-col items-start gap-1 px-3 py-2 text-left"
@@ -267,7 +258,7 @@ export function HardwareTests() {
               {running === t.kind ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Activity size={12} aria-hidden />}
               {t.label}
             </span>
-            <span className="label normal-case tracking-normal">{running === t.kind ? "Measuring, a few seconds" : t.what}</span>
+            {running === t.kind && <span className="label normal-case tracking-normal">Measuring</span>}
           </button>
         ))}
       </div>

@@ -27,6 +27,8 @@ pub struct StreamResampler {
     read: usize,
     total_in: u64,
     emitted: u64,
+    /// Built with `new_adaptive`: the ratio can be trimmed while streaming, so even equal rates go through the converter.
+    adaptive: bool,
 }
 
 /// Table oversampling of the sinc interpolator.
@@ -102,11 +104,34 @@ impl StreamResampler {
             read: 0,
             total_in: 0,
             emitted: 0,
+            adaptive: false,
         })
     }
 
+    /// A converter whose ratio can be trimmed with [`set_drift_trim`](Self::set_drift_trim). It never bypasses the filter,
+    /// not even when both rates match, because two devices at the same nominal rate still drift apart.
+    /// The exact-length rule of `finish` does not apply once a trim has been set.
+    pub fn new_adaptive(in_rate: u32, out_rate: u32, channels: usize) -> Result<Self, String> {
+        let mut r = Self::new(in_rate, out_rate, channels)?;
+        r.adaptive = true;
+        Ok(r)
+    }
+
+    /// Trim the conversion ratio by `relative` (1.0 = nominal, 1.0001 = 100 ppm more output per input frame), ramped over
+    /// the next chunk so there is no step in the output. Limited to the converter's range of 1 / 1.1 to 1.1.
+    pub fn set_drift_trim(&mut self, relative: f64) -> Result<(), String> {
+        if !self.adaptive {
+            return Err("drift trim needs a converter made with new_adaptive".to_string());
+        }
+        self.rs
+            .as_adjustable()
+            .ok_or_else(|| "this converter cannot change its ratio".to_string())?
+            .set_resample_ratio_relative(relative, true)
+            .map_err(|e| format!("drift trim rejected: {e}"))
+    }
+
     pub fn is_passthrough(&self) -> bool {
-        self.in_rate == self.out_rate
+        self.in_rate == self.out_rate && !self.adaptive
     }
 
     fn expected_total(&self) -> u64 {
@@ -213,6 +238,40 @@ pub fn resample_buffer(input: &AudioBuffer, out_rate: u32) -> Result<AudioBuffer
     rs.process(&input.samples, &mut out.samples)?;
     rs.finish(&mut out.samples)?;
     Ok(out)
+}
+
+/// Keeps two free-running clocks in step. Feed it the fill level of the buffer between them (in frames) at a steady rate;
+/// it returns the ratio trim for [`StreamResampler::set_drift_trim`]. A buffer that is filling means the producer is faster
+/// than the consumer, so the converter is asked to take more input per output frame, and the other way round. The integral
+/// term learns the constant offset between the clocks (real crystals are within about 100 ppm), the proportional term keeps
+/// the level at its target, and the result is limited to `max_ppm` so a glitch cannot bend pitch audibly.
+pub struct DriftController {
+    target: f64,
+    kp: f64,
+    ki: f64,
+    integral: f64,
+    max_trim: f64,
+}
+
+impl DriftController {
+    /// `target_fill` is the buffer level to hold, in frames; `max_ppm` the largest trim (500 is typical).
+    pub fn new(target_fill: f64, max_ppm: f64) -> Self {
+        Self {
+            target: target_fill,
+            kp: 4.0e-6,
+            ki: 2.0e-7,
+            integral: 0.0,
+            max_trim: max_ppm * 1e-6,
+        }
+    }
+
+    /// One control step; `dt_secs` is the time since the previous call. Returns the relative ratio, 1.0 = no trim.
+    pub fn update(&mut self, fill_frames: f64, dt_secs: f64) -> f64 {
+        let err = fill_frames - self.target;
+        self.integral = (self.integral + err * dt_secs).clamp(-self.max_trim / self.ki, self.max_trim / self.ki);
+        let trim = (self.kp * err + self.ki * self.integral).clamp(-self.max_trim, self.max_trim);
+        1.0 - trim
+    }
 }
 
 #[cfg(test)]

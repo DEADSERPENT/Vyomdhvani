@@ -1,21 +1,20 @@
 import { SlotBar } from "../components/SlotBar";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { TransferPlot } from "../components/TransferPlot";
 import { compressorOutDb, filterResponseDb, saturationOut } from "../lib/dspCurves";
-import { DEFAULT_ORDER, effectiveOrder, FX_STAGES, stageEnabled } from "../lib/fxChain";
-import { HelpLink, Panel, Segmented, Switch } from "../components/ui";
+import { DEFAULT_ORDER, effectiveOrder, FX_STAGES, stageEnabled, type FxStageKey } from "../lib/fxChain";
+import { Panel, Segmented, Switch } from "../components/ui";
 import { BypassSwitch, GainReductionMeter, ParamGroup, ParamKnob } from "../controls";
 import { matchingVenue } from "../lib/venues";
 import { actions, useStore } from "../lib/store";
 import type { Fx, ModKindName } from "../services/types";
 
 
-function Block({ fig, title, on, onToggle, children, note }: { fig: string; title: string; on: boolean; onToggle: (v: boolean) => void; children: ReactNode; note?: string }) {
+function Block({ fig, title, on, onToggle, children }: { fig: string; title: string; on: boolean; onToggle: (v: boolean) => void; children: ReactNode; note?: string }) {
   return (
-    <Panel fig={fig} title={title} className="shrink-0" bodyClass="flex flex-col gap-3 p-4" aside={<BypassSwitch stage={title} active={on} onChange={onToggle} size="sm" />}>
+    <Panel fig={fig} title={title} className="shrink-0" bodyClass="flex flex-col gap-2.5 p-3" aside={<BypassSwitch stage={title} active={on} onChange={onToggle} size="sm" />}>
       <div className={on ? "flex flex-col gap-3" : "pointer-events-none flex flex-col gap-3 opacity-45"} aria-disabled={!on}>{children}</div>
-      {note && <p className="label m-0 leading-5 normal-case tracking-[0.03em]">{note}</p>}
     </Panel>
   );
 }
@@ -27,45 +26,41 @@ function Venues() {
   return (
     <Panel
       fig="Fig. 10" title="Venues" className="shrink-0" bodyClass="p-3"
-      aside={<span className="label hidden xl:inline">Room character · RT60 measured</span>}
+      aside={<button type="button" className="btn btn-sm shrink-0" onClick={() => actions.resetFx()}>All effects off</button>}
     >
-      <div className="grid grid-cols-3 gap-2 xl:grid-cols-5">
+      <div className="grid grid-cols-4 gap-2">
         {venues.map((v) => {
           const active = current?.name === v.name;
           return (
             <button
               key={v.name} type="button" aria-pressed={active} title={v.description} onClick={() => actions.applyVenue(v)}
-              className={`cursor-pointer border px-3 py-2 text-left font-[inherit] transition-colors ${active ? "border-signal bg-signal/10" : "border-rule-strong bg-transparent hover:border-bone-dim"}`}
+              className={`cursor-pointer border px-3 py-1.5 text-left font-[inherit] transition-colors ${active ? "border-signal bg-signal/10" : "border-rule-strong bg-transparent hover:border-bone-dim"}`}
             >
               <span className="display-i block text-[16px] text-bone">{v.name}</span>
-              <span className="label mt-0.5 block normal-case tracking-[0.03em]">RT60 {v.measuredRt60Secs.toFixed(2)} s · {v.bestOn}</span>
+              <span className="label mt-0.5 block normal-case tracking-[0.03em] [@media(max-height:820px)]:hidden">RT60 {v.measuredRt60Secs.toFixed(2)} s · {v.bestOn}</span>
             </button>
           );
         })}
-      </div>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="label m-0 normal-case tracking-[0.03em]">Sets reverb, EQ, width and dynamics. <HelpLink topic="dsp" /></p>
-        <button type="button" className="btn shrink-0" onClick={() => actions.resetFx()}>All effects off</button>
       </div>
     </Panel>
   );
 }
 
-function Chain() {
+function Chain({ sel, onSelect }: { sel: FxStageKey; onSelect: (k: FxStageKey) => void }) {
   const fx = useStore((s) => s.params.fx);
   const order = effectiveOrder(fx);
   const isDefault = order.every((v, i) => v === DEFAULT_ORDER[i]);
   return (
     <Panel
       fig="" title="Signal chain" className="shrink-0" bodyClass="p-3"
-      aside={<><SlotBar /><span className="label hidden xl:inline">Equaliser first · spatial stage, gain and limiter after</span></>}
+      aside={<><SlotBar /></>}
     >
-      <ol className="m-0 grid list-none grid-cols-2 gap-x-6 gap-y-1 p-0 xl:grid-cols-4" aria-label="Effect order">
+      <ol className="m-0 grid list-none grid-cols-1 gap-y-1 p-0" aria-label="Effect order">
         {order.map((stage, position) => {
           const meta = FX_STAGES[stage];
           const on = stageEnabled(fx, meta.key);
           return (
-            <li key={meta.key} className="flex items-center gap-2 border border-rule py-1 pl-2 pr-1">
+            <li key={meta.key} data-sel={sel === meta.key} className="flex cursor-pointer items-center gap-2 border border-rule py-1 pl-2 pr-1 data-[sel=true]:border-signal data-[sel=true]:bg-signal/5" onClick={() => onSelect(meta.key)}>
               <span className="num w-4 text-mute">{position + 1}</span>
               <div className={`min-w-0 flex-1 ${on ? "" : "opacity-60"}`}><BypassSwitch stage={meta.label} label={meta.label} size="sm" active={on} onChange={(v) => actions.setFxStageEnabled(meta.key, v)} hint={on ? `${meta.label} is processing. Click to bypass.` : `${meta.label} is bypassed. Click to engage.`} /></div>
               <button type="button" className="btn btn-ghost h-[24px] w-[24px] p-0" aria-label={`Move ${meta.label} earlier`} disabled={position === 0} onClick={() => actions.moveFxStage(position, -1)}><ArrowUp size={12} /></button>
@@ -75,7 +70,6 @@ function Chain() {
         })}
       </ol>
       <div className="mt-2 flex items-center justify-between gap-3">
-        <p className="label m-0 normal-case tracking-[0.03em]">Order changes the sound. A switch off keeps the settings. <HelpLink topic="dsp" /></p>
         <button type="button" className="btn shrink-0" disabled={isDefault} onClick={() => actions.resetFxOrder()}>Default order</button>
       </div>
     </Panel>
@@ -88,13 +82,16 @@ export default function Dsp() {
   const outputRate = useStore((s) => s.track?.outputRate ?? 48000);
   const set = <K extends keyof Fx>(section: K, patch: Partial<Fx[K]>) => actions.patchFx(section, patch);
   const filtersOn = fx.filters.hpEnabled || fx.filters.lpEnabled;
+  const [sel, setSel] = useState<FxStageKey>("comp");
 
   return (
-    <div className="flex h-full flex-col gap-2.5 overflow-y-auto p-3">
-      <Chain />
-      <Venues />
+    <div className="grid h-full min-h-0 grid-cols-[344px_minmax(0,1fr)] gap-[8px] p-[8px]">
+      <div className="flex min-h-0 flex-col gap-[8px] overflow-y-auto">
+        <Chain sel={sel} onSelect={setSel} />
+      </div>
 
-      <div className="grid shrink-0 grid-cols-3 gap-2.5">
+      <div className="flex min-h-0 flex-col gap-[8px] overflow-y-auto">
+        {sel === "comp" && (
         <Block fig="Fig. 11" title="Compressor" on={fx.comp.enabled} onToggle={(v) => set("comp", { enabled: v })} note="Feed-forward. Gain reduction is measured by the engine.">
           <TransferPlot
             ariaLabel="Compressor transfer curve: output level against input level"
@@ -116,7 +113,9 @@ export default function Dsp() {
             <ParamKnob id="fx.comp.makeupDb" value={fx.comp.makeupDb} onChange={(v) => set("comp", { makeupDb: v })} />
           </ParamGroup>
         </Block>
+        )}
 
+        {sel === "filters" && (
         <Block fig="Fig. 12" title="Filters" on={filtersOn} onToggle={(v) => set("filters", { hpEnabled: v, lpEnabled: v })} note="12 dB per octave.">
           <TransferPlot
             ariaLabel="Filter response: level against frequency"
@@ -133,7 +132,9 @@ export default function Dsp() {
             <ParamKnob id="fx.filters.lpHz" value={fx.filters.lpHz} onChange={(v) => set("filters", { lpHz: v })} />
           </ParamGroup>
         </Block>
+        )}
 
+        {sel === "sat" && (
         <Block fig="Fig. 13" title="Saturation" on={fx.sat.enabled} onToggle={(v) => set("sat", { enabled: v })} note="tanh waveshaper. Odd harmonics.">
           <TransferPlot
             ariaLabel="Saturation transfer curve: output against input"
@@ -146,7 +147,9 @@ export default function Dsp() {
             <ParamKnob id="fx.sat.mix" value={fx.sat.mix} onChange={(v) => set("sat", { mix: v })} />
           </ParamGroup>
         </Block>
+        )}
 
+        {sel === "width" && (
         <Block fig="Fig. 14" title="Stereo width" on={fx.width.enabled} onToggle={(v) => set("width", { enabled: v })} note="Two-channel material only.">
           <ParamGroup>
             <ParamKnob id="fx.width.width" value={fx.width.width} onChange={(v) => set("width", { width: v })} />
@@ -154,14 +157,18 @@ export default function Dsp() {
             <ParamKnob id="fx.width.sideDb" value={fx.width.sideDb} onChange={(v) => set("width", { sideDb: v })} />
           </ParamGroup>
         </Block>
+        )}
 
+        {sel === "crossfeed" && (
         <Block fig="Fig. 15" title="Crossfeed" on={fx.crossfeed.enabled} onToggle={(v) => set("crossfeed", { enabled: v })} note="For headphones.">
           <ParamGroup>
             <ParamKnob id="fx.crossfeed.levelDb" value={fx.crossfeed.levelDb} onChange={(v) => set("crossfeed", { levelDb: v })} />
             <ParamKnob id="fx.crossfeed.cutoffHz" value={fx.crossfeed.cutoffHz} onChange={(v) => set("crossfeed", { cutoffHz: v })} />
           </ParamGroup>
         </Block>
+        )}
 
+        {sel === "modulation" && (
         <Block fig="Fig. 16" title="Modulation" on={fx.modulation.enabled} onToggle={(v) => set("modulation", { enabled: v })}>
           <Segmented<ModKindName>
             id="mod-kind" value={fx.modulation.kind} onChange={(k) => set("modulation", { kind: k })}
@@ -174,7 +181,9 @@ export default function Dsp() {
             <ParamKnob id="fx.modulation.mix" value={fx.modulation.mix} onChange={(v) => set("modulation", { mix: v })} />
           </ParamGroup>
         </Block>
+        )}
 
+        {sel === "delay" && (
         <Block fig="Fig. 17" title="Delay" on={fx.delay.enabled} onToggle={(v) => set("delay", { enabled: v })} note="Up to 2 s.">
           <ParamGroup>
             <ParamKnob id="fx.delay.timeMs" value={fx.delay.timeMs} onChange={(v) => set("delay", { timeMs: v })} />
@@ -183,7 +192,9 @@ export default function Dsp() {
           </ParamGroup>
           <Switch label="Ping-pong (stereo)" on={fx.delay.pingPong} onChange={(v) => set("delay", { pingPong: v })} />
         </Block>
+        )}
 
+        {sel === "reverb" && (
         <Block fig="Fig. 18" title="Reverb" on={fx.reverb.enabled} onToggle={(v) => set("reverb", { enabled: v })} note="Early reflections and diffuse tail.">
           <ParamGroup>
             <ParamKnob id="fx.reverb.decaySecs" value={fx.reverb.decaySecs} onChange={(v) => set("reverb", { decaySecs: v })} />
@@ -193,6 +204,8 @@ export default function Dsp() {
             <ParamKnob id="fx.reverb.mix" value={fx.reverb.mix} onChange={(v) => set("reverb", { mix: v })} />
           </ParamGroup>
         </Block>
+        )}
+        <Venues />
       </div>
     </div>
   );

@@ -1,0 +1,10 @@
+after moving the project folder, queue[0] is found inside the moved folder: true
+the file outside the folder is still found where it was: true
+missing before the search: 1
+search found it at: true
+copied / already there / bytes: [2,0,300000]
+every copy is identical to its original: true
+originals untouched: true
+the session file is in the folder: true
+carried elsewhere with every original deleted: queue found inside the carried folder, none missing: true
+and the audio is the same: true

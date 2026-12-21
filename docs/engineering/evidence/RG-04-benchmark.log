@@ -1,0 +1,15 @@
+    Finished `release` profile [optimized] target(s) in 0.39s
+     Running tests\soak.rs (target\release\build\audio-core/e45dc92e8c368772\out\soak-e45dc92e8c368772.exe)
+
+running 1 test
+block 256 frames at 48000 Hz = 5333 us budget; 4000 blocks each
+                                                mean us      p50      p99      max % budget
+serial engine (audio-graph::Graph)                122.0    109.9    233.7    427.7     2.3%
+graph engine, same serial chain                   124.6    109.6    253.9    560.1     2.3%
+graph engine, parallel branches + send + return    122.8    110.7    247.8   1078.3     2.3%
+runner + telemetry, a graph swap every 40 blocks    154.6    122.3    382.7    831.9     2.9%
+published 100 graphs; adopted 100; slowest adoption on the render thread 1.0 us; compile times are off-thread
+test bench_serial_engine_against_the_graph_engine ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 2.19s
+

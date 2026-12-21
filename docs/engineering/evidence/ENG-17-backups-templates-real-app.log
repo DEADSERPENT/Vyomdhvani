@@ -1,0 +1,11 @@
+after the first save, new backups: 0
+after saving over it, new backups: 1
+the backup is the first version: "E2E one"
+restored name and gain: ["E2E one",-1,1]
+Back up now version: 1
+Back up now again, unchanged: null
+saving the same template name again: "a template called E2E template already exists"
+a path in the template name: "a template name can use letters, digits, spaces, '.', '_' an"
+new project from the template: gain, queue, id: [-3,0,true]
+backups left over after clean-up: 0
+templates left over: 0

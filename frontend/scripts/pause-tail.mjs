@@ -4,7 +4,7 @@ import puppeteer from "puppeteer-core";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await puppeteer.connect({ browserURL: "http://127.0.0.1:9333", defaultViewport: null });
 const page = (await browser.pages()).find((p) => p.url().includes("tauri.localhost"));
-const nav = (n) => page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => b.textContent.replace(/\s/g, "").startsWith(n))?.click(), n);
+const nav = (n) => page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), n);
 const clickText = (t) => page.evaluate((t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().toLowerCase().startsWith(t))?.click(), t);
 const transport = (label) => page.evaluate((l) => document.querySelector(`button[aria-label='${l}']`)?.click(), label);
 const outPeak = () => page.evaluate(() => {
@@ -23,10 +23,10 @@ await setSys(0.06);
 
 async function run(name, setup) {
   await transport("Stop"); await wait(500);
-  await nav("05"); await wait(400);
+  await nav("06"); await wait(400);
   await clickText("all effects off"); await wait(300);
   await setup(); await wait(500);
-  await nav("04"); await wait(500);
+  await nav("05"); await wait(500);
   await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().toLowerCase() === "flat")?.click());
   await transport("Play"); await wait(3500);
   const playing = await outPeak();

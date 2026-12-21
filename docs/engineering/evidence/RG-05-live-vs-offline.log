@@ -1,0 +1,12 @@
+     Running tests\engine.rs (target\release\build\audio-engine/74335462bc3d4223\out\engine-74335462bc3d4223.exe)
+RG-05 max live-vs-offline difference: 0e0 (tolerance 1e-6, 6 channels, frames 600..40000)
+test live_and_offline_graph_outputs_match ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.29s
+     Running tests\routing.rs (target\release\build\audio-core/4f5a76e1ba642174\out\routing-4f5a76e1ba642174.exe)
+test live_and_offline_automation_render_identically ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.00s
+     Running tests\golden.rs (target\release\build\audio-core/6a9ccd09326b2c24\out\golden-6a9ccd09326b2c24.exe)
+test the_new_engine_is_as_block_size_independent_as_the_serial_one ... ok
+test a_serial_chain_in_the_new_engine_matches_the_serial_engine ... ok
+test it_matches_on_real_music_when_it_is_available ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.56s

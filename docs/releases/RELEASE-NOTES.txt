@@ -1,5 +1,5 @@
 VYOMDHVANI 0.1.0
-Professional spatial audio workstation, by Deadserpent Studios
+Spatial audio workstation. Sound Beyond Boundaries. By Deadserpent Studios
 
 WHAT IS IN THIS VERSION
 
