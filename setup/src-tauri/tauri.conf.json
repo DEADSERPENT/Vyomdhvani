@@ -23,6 +23,7 @@
         "shadow": true,
         "skipTaskbar": true,
         "alwaysOnTop": true,
+        "visible": false,
         "backgroundColor": "#11100f"
       },
       {

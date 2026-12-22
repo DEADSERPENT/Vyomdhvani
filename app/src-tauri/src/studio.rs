@@ -895,8 +895,10 @@ pub fn write_archive(mut session: Session, base: Option<&Path>, dir: &Path) -> C
     let (mut files, mut bytes) = (0usize, 0u64);
     for m in &mut session.media {
         let direct = PathBuf::from(&m.path);
-        let beside = m.relative.as_deref().and_then(|r| base.map(|b| b.join(r)));
+        // the stored relative path may only lead into the session's folder, never out of it
+        let beside = m.relative.as_deref().and_then(|r| base.and_then(|b| session_model::media::join_relative(b, r)));
         let src = if direct.is_file() { direct } else if let Some(b) = beside.filter(|b| b.is_file()) { b } else { return Err(format!("the audio file {} cannot be found, so the project cannot be archived", m.path)) };
+        crate::commands::ensure_audio(&src)?;
         let name = format!("{}_{}", m.id, safe_name(&src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
         let dest = media_dir.join(&name);
         bytes += std::fs::copy(&src, &dest).map_err(|e| format!("cannot copy {}: {e}", src.display()))?;
@@ -1304,6 +1306,35 @@ mod tests {
         broken.media[0].path = root.join("gone.wav").display().to_string();
         broken.media[0].relative = None;
         assert!(write_archive(broken, None, &root.join("archive2")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_archive_never_copies_a_file_that_is_not_audio_or_lies_outside_the_project() {
+        let root = std::env::temp_dir().join(format!("vyom-arch-leak-{}", std::process::id()));
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let wav = project.join("tone.wav");
+        let buf = audio_types::AudioBuffer { spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo), samples: vec![0.1; 4_800] };
+        audio_export::write_wav(&wav, &buf, audio_export::WavFormat::Float32, false).unwrap();
+        // a private file beside the project, which a session someone else wrote could name as its "media"
+        let secret = root.join("secret.txt");
+        std::fs::write(&secret, b"private key material").unwrap();
+        let mut s = Studio::new();
+        s.import(vec![prepare_file(&wav.display().to_string()).unwrap()], None).unwrap();
+        let good = s.live().lock().session.clone();
+
+        let mut direct = good.clone();
+        direct.media[0].path = secret.display().to_string();
+        let e = write_archive(direct, None, &root.join("a1")).unwrap_err();
+        assert!(e.contains("not an audio file"), "{e}");
+        assert!(!root.join("a1").join("media").read_dir().unwrap().any(|_| true), "nothing was copied");
+
+        let mut escaping = good.clone();
+        escaping.media[0].path = root.join("gone.wav").display().to_string();
+        escaping.media[0].relative = Some("../secret.txt".into());
+        assert!(write_archive(escaping, Some(&project), &root.join("a2")).is_err(), "a relative path cannot leave the project folder");
+        assert!(!root.join("a2").join("media").read_dir().unwrap().any(|_| true));
         let _ = std::fs::remove_dir_all(&root);
     }
 

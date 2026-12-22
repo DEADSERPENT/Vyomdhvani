@@ -14,6 +14,15 @@ use std::path::Path;
 /// Longest gap between measurements above which a warning is raised.
 const SPARSE_GAP_DEG: f64 = 30.0;
 
+/// Largest SOFA file read. Published measured sets are a few MB to a few tens of MB.
+pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Bounds on the declared shape of `Data.IR`, checked before any of it is read. An HDF5 file can declare a dataset far larger
+/// than the bytes it holds (unallocated chunks read back as the fill value), so the shape, not the file size, decides how much
+/// memory reading it takes. The largest published sets are around 12 000 directions and 2048 samples.
+const MAX_MEASUREMENTS: usize = 100_000;
+const MAX_IR_SAMPLES: usize = 65_536;
+const MAX_IR_VALUES: usize = 1 << 26;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SofaError {
     /// Not an HDF5/netCDF-4 file, or damaged.
@@ -86,13 +95,61 @@ impl SofaInfo {
 }
 
 pub fn inspect_file(path: impl AsRef<Path>) -> Result<SofaInfo, SofaError> {
-    let file = Hdf5File::open(path).map_err(|e| SofaError::NotReadable(e.to_string()))?;
-    inspect(&file)
+    inspect_bytes(&read_file(path)?)
 }
 
 pub fn inspect_bytes(bytes: &[u8]) -> Result<SofaInfo, SofaError> {
-    let file = Hdf5File::from_bytes(bytes).map_err(|e| SofaError::NotReadable(e.to_string()))?;
-    inspect(&file)
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(too_large());
+    }
+    // The HDF5 reader is handed whatever file the user picked; a panic in it on hostile input is a refusal, not a crash.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let file =
+            Hdf5File::from_bytes(bytes).map_err(|e| SofaError::NotReadable(e.to_string()))?;
+        inspect(&file)
+    }))
+    .unwrap_or_else(|_| Err(SofaError::NotReadable("the file's structure is damaged".into())))
+}
+
+/// Read a SOFA file into memory: regular files only, and no larger than [`MAX_FILE_BYTES`].
+pub fn read_file(path: impl AsRef<Path>) -> Result<Vec<u8>, SofaError> {
+    use std::io::Read;
+    let path = path.as_ref();
+    let not_readable = |e: std::io::Error| SofaError::NotReadable(e.to_string());
+    let meta = std::fs::metadata(path).map_err(not_readable)?;
+    if !meta.is_file() {
+        return Err(SofaError::NotReadable("not a regular file".into()));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(too_large());
+    }
+    // bounded by the read itself as well, in case the file grows between the check and the read
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(path)
+        .map_err(not_readable)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(not_readable)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+fn too_large() -> SofaError {
+    SofaError::NotReadable(format!(
+        "the file is larger than {} MB, which no HRTF set needs",
+        MAX_FILE_BYTES / (1024 * 1024)
+    ))
+}
+
+/// The declared `Data.IR` shape is within what this build will read into memory.
+fn ir_shape_ok(m: usize, r: usize, n: usize) -> bool {
+    m <= MAX_MEASUREMENTS
+        && n <= MAX_IR_SAMPLES
+        && m.checked_mul(r)
+            .and_then(|v| v.checked_mul(n))
+            .is_some_and(|v| v <= MAX_IR_VALUES)
 }
 
 fn root_string(file: &Hdf5File, name: &str) -> Option<String> {
@@ -163,7 +220,13 @@ fn inspect(file: &Hdf5File) -> Result<SofaInfo, SofaError> {
             "Data.IR must have 3 dimensions (M,R,N), found {shape:?}"
         )));
     }
-    let (m, r, n) = (shape[0] as usize, shape[1] as usize, shape[2] as usize);
+    let dim = |d: u64| usize::try_from(d).unwrap_or(usize::MAX);
+    let (m, r, n) = (dim(shape[0]), dim(shape[1]), dim(shape[2]));
+    if !ir_shape_ok(m, r, n) {
+        return Err(SofaError::Invalid(format!(
+            "Data.IR is declared as {shape:?}, larger than any HRTF set"
+        )));
+    }
     if r != 2 {
         return Err(SofaError::Invalid(format!(
             "Data.IR has {r} receivers; a binaural HRIR needs 2"
@@ -581,5 +644,41 @@ mod tests {
             inspect_file("Z:/definitely/not/here.sofa"),
             Err(SofaError::NotReadable(_))
         ));
+    }
+
+    #[test]
+    fn a_declared_shape_too_large_to_read_is_refused_before_reading() {
+        assert!(ir_shape_ok(11_950, 2, 2048), "the largest published sets fit");
+        assert!(ir_shape_ok(710, 2, 512));
+        assert!(!ir_shape_ok(MAX_MEASUREMENTS + 1, 2, 1));
+        assert!(!ir_shape_ok(1, 2, MAX_IR_SAMPLES + 1));
+        assert!(!ir_shape_ok(50_000, 2, 50_000), "the product is bounded");
+        assert!(!ir_shape_ok(usize::MAX, usize::MAX, 2), "overflow is a refusal, not a wrap");
+    }
+
+    #[test]
+    fn an_oversized_file_is_refused_without_reading_it() {
+        let dir = std::env::temp_dir().join(format!("vyom-sofa-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("huge.sofa");
+        // sparse: sets the length without writing the bytes
+        std::fs::File::create(&p).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
+        let e = inspect_file(&p).unwrap_err();
+        assert!(matches!(&e, SofaError::NotReadable(m) if m.contains("larger")), "{e}");
+        assert!(read_file(&p).is_err());
+        assert!(read_file(&dir).is_err(), "a folder is not a SOFA file");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_on_disk_reads_back_the_same_as_its_bytes() {
+        let dir = std::env::temp_dir().join(format!("vyom-sofa-ok-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("ok.sofa");
+        let bytes = build(&Spec::default());
+        std::fs::write(&p, &bytes).unwrap();
+        assert_eq!(read_file(&p).unwrap(), bytes);
+        assert_eq!(inspect_file(&p).unwrap(), inspect_bytes(&bytes).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

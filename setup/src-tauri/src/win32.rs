@@ -5,9 +5,11 @@
 use std::path::{Path, PathBuf};
 use windows::core::{Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
+use windows::Win32::Security::Cryptography::{CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE};
 use windows::Win32::Security::WinTrust::{
-    WinVerifyTrust, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE,
-    WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+    WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust, WINTRUST_DATA,
+    WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
+    WTD_STATEACTION_VERIFY, WTD_UI_NONE,
 };
 use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
 use windows::Win32::System::Com::{
@@ -151,7 +153,19 @@ pub fn download(url: &str, dest: &Path) -> Result<(), String> {
 
 /// True when `file` carries a valid Authenticode signature that chains to a trusted root (the call Windows itself makes before it
 /// runs a signed installer). A file that has been altered, or was never signed, fails.
+#[cfg(test)]
 pub fn authenticode_valid(file: &Path) -> bool {
+    authenticode_signer(file).is_some()
+}
+
+/// True when `file` is validly signed and the signing certificate is Microsoft's. A valid signature alone only says that some
+/// publisher signed it; what Setup is about to run must be the WebView2 installer Microsoft published.
+pub fn signed_by_microsoft(file: &Path) -> bool {
+    authenticode_signer(file).is_some_and(|name| name == "Microsoft Corporation")
+}
+
+/// The signer's name when `file` carries a valid Authenticode signature that chains to a trusted root, else None.
+fn authenticode_signer(file: &Path) -> Option<String> {
     let path = wide(&file.display().to_string());
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -175,6 +189,8 @@ pub fn authenticode_valid(file: &Path) -> bool {
             &mut data as *mut _ as *mut _,
         )
     };
+    // the signer is read from the verification's own state, before it is released, so it is the certificate that was checked
+    let signer = (status == 0).then(|| unsafe { signer_name(data.hWVTStateData) }).flatten();
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     unsafe {
         WinVerifyTrust(
@@ -183,7 +199,31 @@ pub fn authenticode_valid(file: &Path) -> bool {
             &mut data as *mut _ as *mut _,
         )
     };
-    status == 0
+    signer
+}
+
+/// The display name of the leaf certificate of the first signer in a WinVerifyTrust state.
+unsafe fn signer_name(state: windows::Win32::Foundation::HANDLE) -> Option<String> {
+    let prov = unsafe { WTHelperProvDataFromStateData(state) };
+    if prov.is_null() {
+        return None;
+    }
+    let sgnr = unsafe { WTHelperGetProvSignerFromChain(prov, 0, false, 0) };
+    if sgnr.is_null() {
+        return None;
+    }
+    let sgnr = unsafe { &*sgnr };
+    if sgnr.csCertChain == 0 || sgnr.pasCertChain.is_null() {
+        return None;
+    }
+    let cert = unsafe { (*sgnr.pasCertChain).pCert };
+    if cert.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 256];
+    let n = unsafe { CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, Some(&mut buf)) } as usize;
+    // n counts the terminating null; 1 means an empty name
+    (n > 1).then(|| String::from_utf16_lossy(&buf[..(n - 1).min(buf.len())]))
 }
 
 /// A fresh, private folder under %TEMP% for a download, so another program cannot plant a file at a name Setup will then run.
@@ -196,7 +236,8 @@ pub fn private_temp_dir() -> Result<PathBuf, String> {
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // create_dir, not create_dir_all: a folder that is already there was not made by this call, so it is not used
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
@@ -218,6 +259,20 @@ mod tests {
             "a development build carries no signature"
         );
         assert!(!authenticode_valid(Path::new(r"C:\no\such\file.exe")));
+        assert!(!signed_by_microsoft(&std::env::current_exe().unwrap()));
+    }
+
+    #[test]
+    fn a_microsoft_signed_program_is_recognised_by_its_signer() {
+        // Edge and its WebView2 runtime carry embedded Microsoft signatures; skip quietly on a machine without them
+        let candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ];
+        let Some(edge) = candidates.iter().map(Path::new).find(|p| p.is_file()) else { return };
+        assert!(authenticode_valid(edge));
+        assert_eq!(authenticode_signer(edge).as_deref(), Some("Microsoft Corporation"));
+        assert!(signed_by_microsoft(edge));
     }
 
     #[test]

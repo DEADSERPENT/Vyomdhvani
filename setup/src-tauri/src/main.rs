@@ -48,6 +48,13 @@ static SPLASH_SEEN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// Just long enough that the splash does not flash when the window is ready at once; not a delay.
 const SPLASH_MIN: Duration = Duration::from_millis(700);
+/// The splash belongs to a fresh install only. Opened from Apps and features to modify or remove Vyomdhvani, Setup goes
+/// straight to its window.
+static SPLASH_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn splash_wanted(mode: &str) -> bool {
+    mode == "install"
+}
 
 /// Report real progress to the window as it happens. Nothing is slowed down to make it look like more work than it is.
 fn progress_to(app: AppHandle) -> impl FnMut(u32, &str, &str) {
@@ -217,13 +224,17 @@ fn boot(app: AppHandle, percent: u32, message: String) {
 #[tauri::command]
 fn show_main(app: AppHandle) {
     set_boot(Some(&app), 100, "Ready");
-    let wait = SPLASH_MIN.saturating_sub(
+    let wait = if !SPLASH_SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+        Duration::ZERO
+    } else {
+        SPLASH_MIN.saturating_sub(
         SPLASH_SEEN
             .get()
             .or(STARTED.get())
             .map(|t| t.elapsed())
             .unwrap_or_default(),
-    );
+        )
+    };
     std::thread::spawn(move || {
         std::thread::sleep(wait);
         if let Some(w) = app.get_webview_window("main") {
@@ -245,7 +256,8 @@ fn win_minimize(w: WebviewWindow) {
 #[tauri::command]
 fn quit(app: AppHandle) {
     if has("--relaunched") {
-        if let Ok(me) = std::env::current_exe() {
+        // only the temporary copy `relaunch_from_temp` made deletes itself, never a Setup started with the flag from anywhere else
+        if let Some(me) = std::env::current_exe().ok().filter(|me| is_temp_copy(me)) {
             // raw_arg: cmd.exe has its own quoting rules, and the standard escaping of an inner quote breaks them
             let _ = Command::new("cmd")
                 .raw_arg(format!(
@@ -297,8 +309,9 @@ fn ensure_webview2() {
         let dir = win32::private_temp_dir()?;
         let file = dir.join("MicrosoftEdgeWebview2Setup.exe");
         win32::download("https://go.microsoft.com/fwlink/p/?LinkId=2124703", &file)?;
-        if !win32::authenticode_valid(&file) {
-            return Err("the WebView2 installer does not carry a valid signature".into());
+        if !win32::signed_by_microsoft(&file) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err("the WebView2 installer does not carry a valid Microsoft signature".into());
         }
         let status = Command::new(&file)
             .args(["/silent", "/install"])
@@ -317,6 +330,22 @@ fn ensure_webview2() {
     }
 }
 
+const TEMP_COPY_PREFIX: &str = "vyomdhvani-setup-";
+
+/// `exe` is a temporary copy of Setup made by [`relaunch_from_temp`]: directly in %TEMP%, under the name it gives.
+fn is_temp_copy(exe: &Path) -> bool {
+    let in_temp = match (exe.parent().map(Path::canonicalize), std::env::temp_dir().canonicalize()) {
+        (Some(Ok(a)), Ok(b)) => a == b,
+        _ => false,
+    };
+    let named = exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix(TEMP_COPY_PREFIX)?.strip_suffix(".exe"))
+        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
+    in_temp && named
+}
+
 /// Uninstalling from the installed copy would have to delete the program that is running, so run a temporary copy instead.
 fn relaunch_from_temp() -> bool {
     let (Some(dir), Ok(me)) = (ops::installed_dir(), std::env::current_exe()) else {
@@ -326,7 +355,7 @@ fn relaunch_from_temp() -> bool {
         return false;
     }
     let copy: PathBuf =
-        std::env::temp_dir().join(format!("vyomdhvani-setup-{}.exe", std::process::id()));
+        std::env::temp_dir().join(format!("{TEMP_COPY_PREFIX}{}.exe", std::process::id()));
     if std::fs::copy(&me, &copy).is_err() {
         return false;
     }
@@ -417,6 +446,17 @@ fn main() {
     set_boot(None, 30, "Reading the installation");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Some(s) = app.get_webview_window("splash") {
+                if splash_wanted(&launch_mode()) {
+                    SPLASH_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let _ = s.show();
+                } else {
+                    let _ = s.close();
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_info,
             launch_mode,
@@ -436,4 +476,28 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Vyomdhvani Setup could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_splash_opens_for_a_fresh_install_only() {
+        assert!(splash_wanted("install"));
+        assert!(!splash_wanted("maintenance"), "modify, repair and update open the window directly");
+        assert!(!splash_wanted("uninstall"), "removal opens the window directly");
+    }
+
+    #[test]
+    fn only_the_temporary_relaunch_copy_counts_as_one() {
+        let temp = std::env::temp_dir();
+        assert!(is_temp_copy(&temp.join("vyomdhvani-setup-4242.exe")));
+        assert!(!is_temp_copy(&temp.join("vyomdhvani-setup-.exe")), "needs a process id");
+        assert!(!is_temp_copy(&temp.join("vyomdhvani-setup-12x.exe")));
+        assert!(!is_temp_copy(&temp.join("Vyomdhvani Setup.exe")), "the installed name");
+        assert!(!is_temp_copy(&temp.join("sub").join("vyomdhvani-setup-1.exe")), "not directly in %TEMP%");
+        let downloads = std::env::current_exe().unwrap();
+        assert!(!is_temp_copy(&downloads), "a Setup run from anywhere else never deletes itself");
+    }
 }

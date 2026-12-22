@@ -487,5 +487,5 @@ window.VY = {
   else welcome();
   firstPaint = false;
   window.VY.ready = true;
-  after(Math.max(0, 2100 - performance.now()), () => invoke("show_main"));
+  invoke("show_main");
 })();

@@ -435,7 +435,7 @@ pub async fn hrtf_select_sofa(
 ) -> CmdResult<SofaDto> {
     let p = path.clone();
     let info = tauri::async_runtime::spawn_blocking(move || {
-        let bytes = std::fs::read(&p).map_err(|e| format!("cannot read file: {e}"))?;
+        let bytes = audio_sofa::read_file(&p).map_err(|e| format!("cannot read file: {e}"))?;
         audio_engine::select_sofa(bytes)
     })
     .await
@@ -480,7 +480,7 @@ pub fn restore_hrtf(app: &tauri::AppHandle) {
         None => Ok(path.clone()),
     };
     let result = real
-        .and_then(|p| std::fs::read(&p).map_err(|e| e.to_string()))
+        .and_then(|p| audio_sofa::read_file(&p).map_err(|e| e.to_string()))
         .and_then(audio_engine::select_sofa);
     match result {
         Ok(_) => {
@@ -928,11 +928,26 @@ pub async fn media_relink_search(queue: Vec<String>, folders: Vec<String>) -> Cm
 
 /// Make the work portable: copy every file it uses into `Media` in the chosen folder and save a session file beside it that
 /// finds them by relative path. The originals are not touched.
+/// Refuse to copy a file that is not audio. A session names its media by path, and a session someone else wrote can name any
+/// file; collecting a project for carrying elsewhere copies only what a project can actually contain.
+pub(crate) fn ensure_audio(path: &Path) -> CmdResult<()> {
+    audio_decode::inspect(path)
+        .map(|_| ())
+        .map_err(|_| format!("{} is not an audio file, so it is not copied into the project", path.display()))
+}
+
 #[tauri::command]
 pub async fn session_consolidate(text: String, dest: String, name: String) -> CmdResult<crate::dto::ConsolidateDto> {
     tauri::async_runtime::spawn_blocking(move || {
         let flat = crate::session::parse(&text)?;
         let model = crate::session::to_model(&flat, "consolidated".into())?;
+        for src in model.media.iter().map(|m| m.path.as_str()).chain(model.playback.queue.iter().map(String::as_str)) {
+            let p = Path::new(src);
+            // a file that is not there is reported as missing by the consolidation itself
+            if p.is_file() {
+                ensure_audio(p)?;
+            }
+        }
         let stem: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0') { '_' } else { c }).collect();
         let stem = stem.trim().trim_start_matches('.').to_string();
         let stem = if stem.is_empty() { "Session".to_string() } else { stem };
