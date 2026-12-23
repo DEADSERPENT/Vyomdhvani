@@ -18,14 +18,16 @@ export type InspectorMode = "inline" | "collapsible" | "drawer";
  * How the inspector column behaves at this window width (Design book, sheet 02-4):
  * 1440 and up it is a fixed column (320, or 360 from 1920); 1366 to 1439 it is 280 wide and can be collapsed;
  * below 1366 it becomes a drawer that opens over the content. The shell changes layout, nothing is scaled down.
+ * With `startOpen` the drawer is already open when the page appears (Spatial, where the application starts).
  */
-export function useInspector() {
+export function useInspector(startOpen = false) {
   const w = useViewportWidth();
   const mode: InspectorMode = w >= 1440 ? "inline" : w >= 1366 ? "collapsible" : "drawer";
   const width = w >= 1920 ? 360 : w >= 1440 ? 320 : 280;
   const [open, setOpen] = useState(true);
   const drawer = mode === "drawer";
-  useEffect(() => { setOpen(!drawer); }, [drawer]);
+  const [wasDrawer, setWasDrawer] = useState(startOpen ? drawer : null);
+  if (wasDrawer !== drawer) { setWasDrawer(drawer); setOpen(!drawer); }
   useEffect(() => {
     if (!drawer || !open) return;
     const on = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };

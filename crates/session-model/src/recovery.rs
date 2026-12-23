@@ -43,7 +43,10 @@ pub struct Recovery {
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl Recovery {
@@ -67,7 +70,11 @@ impl Recovery {
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().to_string();
-                let n = name.strip_prefix("autosave-")?.strip_suffix(".vydsession")?.parse::<u64>().ok()?;
+                let n = name
+                    .strip_prefix("autosave-")?
+                    .strip_suffix(".vydsession")?
+                    .parse::<u64>()
+                    .ok()?;
                 Some((n, e.path()))
             })
             .collect();
@@ -85,13 +92,24 @@ impl Recovery {
         if !self.was_interrupted() {
             return Ok(None);
         }
-        let marker = std::fs::read_to_string(self.marker_path()).ok().and_then(|t| serde_json::from_str::<Marker>(&t).ok());
+        let marker = std::fs::read_to_string(self.marker_path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<Marker>(&t).ok());
         let mut skipped = 0;
         for (_, path) in self.generations().into_iter().rev() {
             match crate::load(&path) {
                 Ok(session) => {
-                    let saved_at = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-                    return Ok(Some(Recoverable { session, marker, saved_at, skipped }));
+                    let saved_at = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs());
+                    return Ok(Some(Recoverable {
+                        session,
+                        marker,
+                        saved_at,
+                        skipped,
+                    }));
                 }
                 Err(_) => skipped += 1,
             }
@@ -102,15 +120,22 @@ impl Recovery {
     /// A project has been opened or created: note it, so an unclean exit is noticed. Leaves existing autosaves alone;
     /// decide about them with `find` and `end` first.
     pub fn begin(&self, project: &str, path: Option<&str>) -> Result<(), String> {
-        std::fs::create_dir_all(&self.dir).map_err(|e| format!("cannot create the recovery folder: {e}"))?;
-        let m = Marker { pid: std::process::id(), project: project.into(), path: path.map(str::to_string), started: now_secs() };
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("cannot create the recovery folder: {e}"))?;
+        let m = Marker {
+            pid: std::process::id(),
+            project: project.into(),
+            path: path.map(str::to_string),
+            started: now_secs(),
+        };
         let text = serde_json::to_string(&m).map_err(|e| e.to_string())?;
         write_atomic(&self.marker_path(), text.as_bytes())
     }
 
     /// Write the next autosave generation and drop the oldest beyond [`KEEP`]. Returns the file written.
     pub fn autosave(&self, s: &Session) -> Result<PathBuf, String> {
-        std::fs::create_dir_all(&self.dir).map_err(|e| format!("cannot create the recovery folder: {e}"))?;
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("cannot create the recovery folder: {e}"))?;
         let next = self.generations().last().map_or(1, |(n, _)| n + 1);
         let path = self.dir.join(format!("autosave-{next:010}.vydsession"));
         crate::save(&path, s)?;
@@ -170,7 +195,11 @@ pub struct Scheduler {
 
 impl Scheduler {
     pub fn new(interval_ms: u64) -> Self {
-        Self { interval_ms, last_ms: None, saved_state: None }
+        Self {
+            interval_ms,
+            last_ms: None,
+            saved_state: None,
+        }
     }
 
     /// `state` identifies the current content (a hash or a counter); equal states are the same content.
@@ -178,7 +207,8 @@ impl Scheduler {
         if self.saved_state == Some(state) {
             return false;
         }
-        self.last_ms.is_none_or(|t| now_ms.saturating_sub(t) >= self.interval_ms)
+        self.last_ms
+            .is_none_or(|t| now_ms.saturating_sub(t) >= self.interval_ms)
     }
 
     /// Record that the autosave of `state` was written at `now_ms`.

@@ -1,85 +1,32 @@
 import { InspectorPage, InspectorToggle, useInspector } from "../components/Inspector";
 import { ObjectsEditor } from "../components/ObjectsEditor";
-import { lazy, Suspense, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Headphones, Save, Trash2 } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+import { Minus, Plus, RotateCcw, Save, Trash2 } from "lucide-react";
 import { LayoutEditor } from "../components/LayoutEditor";
-import { SpatialReadouts } from "../components/SpatialReadouts";
-import { Panel, Segmented, Spec, Switch } from "../components/ui";
-import { ParamGroup, ParamKnob } from "../controls";
+import { SpatialReadouts, useOutput } from "../components/SpatialReadouts";
+import { cardOf, ModePanel } from "../components/spatial/ModePanel";
+import { OriginalParams, useLiveStereo, type LiveStereo } from "../components/spatial/OriginalParams";
+import { SpaceParams } from "../components/spatial/SpaceParams";
+import { UpmixParams } from "../components/spatial/UpmixParams";
+import { Segmented } from "../components/ui";
+import { channelNames } from "../lib/format";
+import { CHECK_LABEL, SCENE_LABEL, spaceParts } from "../lib/spatial";
 import type { ModeKind } from "../services/types";
 import { actions, useStore } from "../lib/store";
+import type { View } from "../visualizers/SpeakerScene3D";
 
 // Three.js is only needed on this page: keep it out of the main bundle.
 const SpeakerScene3D = lazy(() => import("../visualizers/SpeakerScene3D"));
 
-
-function ModeControls() {
+function ModeControls({ live }: { live: LiveStereo }) {
   const mode = useStore((s) => s.mode);
-  const params = useStore((s) => s.params);
-  const outputLayout = useStore((s) => s.track?.outputLayout ?? "stereo");
-
   if (mode.kind === "objects") return <ObjectsEditor />;
-
-  if (mode.kind === "orbit") {
-    return (
-      <div className="flex flex-col gap-3">
-        <ParamGroup>
-          <ParamKnob id="mode.orbit.periodSecs" value={mode.periodSecs} onChange={(v) => actions.patchMode({ periodSecs: v })} />
-          <ParamKnob id="mode.orbit.mix" value={mode.mix} onChange={(v) => actions.patchMode({ mix: v })} />
-          <ParamKnob id="mode.orbit.depth" value={mode.depth} onChange={(v) => actions.patchMode({ depth: v })} />
-        </ParamGroup>
-      </div>
-    );
-  }
-  if (mode.kind === "binauralOrbit") {
-    return (
-      <div className="flex flex-col gap-3">
-        <ParamGroup>
-          <ParamKnob id="mode.binauralOrbit.periodSecs" value={mode.periodSecs} onChange={(v) => actions.patchMode({ periodSecs: v })} />
-          <ParamKnob id="mode.binauralOrbit.mix" value={mode.mix} onChange={(v) => actions.patchMode({ mix: v })} />
-          <ParamKnob id="mode.binauralOrbit.elevationDeg" value={mode.elevationDeg} onChange={(v) => actions.patchMode({ elevationDeg: v })} />
-        </ParamGroup>
-      </div>
-    );
-  }
-  if (mode.kind === "upmix" || mode.kind === "virtualSurround") {
-    const layout = mode.layout;
-    const setProfile = (p: "clean" | "ambient") =>
-      actions.patchMode(p === "clean" ? { centreLevel: 0.6, surroundLevel: 0.45, decorrelation: 0.35 } : { centreLevel: 0.6, surroundLevel: 0.8, decorrelation: 0.8 });
-    return (
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <span className="label-b">Speaker layout</span>
-          <Segmented
-            id="surround-layout" value={layout} onChange={(l) => actions.patchMode({ layout: l })}
-            options={[{ value: "5.1", label: "5.1" }, { value: "7.1", label: "7.1" }]}
-          />
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="label-b">Profile</span>
-          <div className="flex gap-2">
-            <button type="button" className="btn h-[24px] px-3" onClick={() => setProfile("clean")}>Clean</button>
-            <button type="button" className="btn h-[24px] px-3" onClick={() => setProfile("ambient")}>Ambient</button>
-          </div>
-        </div>
-        <ParamGroup>
-          <ParamKnob id="mode.surround.centreLevel" value={mode.centreLevel} onChange={(v) => actions.patchMode({ centreLevel: v })} />
-          <ParamKnob id="mode.surround.surroundLevel" value={mode.surroundLevel} onChange={(v) => actions.patchMode({ surroundLevel: v })} />
-          <ParamKnob id="mode.surround.decorrelation" value={mode.decorrelation} onChange={(v) => actions.patchMode({ decorrelation: v })} />
-        </ParamGroup>
-        {mode.kind === "upmix" && (
-          <div className="hair-t mt-1 flex flex-col gap-3 pt-3">
-            <Switch label="Synthetic LFE feed" on={mode.lfe} onChange={(v) => actions.patchMode({ lfe: v })} hint="Low-passed mid at 120 Hz. Off keeps LFE silent." />
-            <Switch label="Bass management (80 Hz)" on={params.bassManagement} onChange={(v) => actions.patchParams({ bassManagement: v })} hint={`Moves low frequencies of the main channels to the LFE channel (${outputLayout})`} />
-          </div>
-        )}
-      </div>
-    );
-  }
-  return <p className="label m-0 leading-6">No parameters in bypass.</p>;
+  if (mode.kind === "space3d") return <SpaceParams mode={mode} />;
+  if (mode.kind === "upmix" || mode.kind === "virtualSurround") return <UpmixParams mode={mode} />;
+  return <OriginalParams live={live} />;
 }
 
-const KIND_LABEL: Record<ModeKind, string> = { bypass: "original", orbit: "stereo orbit", upmix: "5.1 / 7.1 upmix", binauralOrbit: "HRTF orbit", virtualSurround: "virtual 5.1 / 7.1", objects: "3D" };
+const KIND_LABEL: Record<ModeKind, string> = { bypass: "original", orbit: "3D, rotate", upmix: "5.1 / 7.1 upmix", binauralOrbit: "3D, rotate", virtualSurround: "upmix on headphones", objects: "3D workspace", space3d: "3D" };
 
 function Presets() {
   const presets = useStore((s) => s.presets);
@@ -130,141 +77,135 @@ function Presets() {
   );
 }
 
-/** A collapsed row for long text: the label stays on one line, the full text opens beneath it. */
-function Fold({ label, tone, children }: { label: string; tone?: "amber"; children: string }) {
+/** The few facts about the mode that sit over the bottom of the field. */
+function FieldFacts() {
+  const mode = useStore((s) => s.mode);
+  const monitor = useStore((s) => s.monitor);
+  const custom = useStore((s) => (s.layoutActive ? s.layout : null));
+  const playing = useStore((s) => s.status?.state === "playing");
+  const peaks = useStore((s) => s.status?.peaksDb);
+  const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
+  let title = "Original";
+  let facts: [string, string][] = [["Layout", "Stereo"], ["Speakers", "2"], ["Angle", "±30°"], ["Processing", "None"]];
+  if (mode.kind === "bypass" && monitor.check !== "off") facts = [["Layout", "Stereo"], ["Check", CHECK_LABEL[monitor.check]]];
+  if (mode.kind === "space3d") {
+    title = `3D, ${mode.motion === "rotate" ? "Rotate" : SCENE_LABEL[mode.scene]}`;
+    facts = mode.motion === "rotate"
+      ? [["One turn", `${mode.turnSecs.toFixed(1)} s`], ["Direction", mode.turnDir === "left" ? "Left" : "Right"]]
+      : [["Parts", String(spaceParts(mode).length)], ["Width", `${mode.width.toFixed(0)}°`], ["Height", `${mode.height.toFixed(0)}°`], ["Room", mode.room === "dry" ? "Dry" : mode.room === "studio" ? "Studio" : "Hall"]];
+  }
+  if (mode.kind === "upmix" || mode.kind === "virtualSurround") {
+    title = `Upmix ${mode.layout}`;
+    const names = channelNames(mode.layout);
+    const solo = names.findIndex((_, c) => monitor.solo & (1 << c));
+    if (solo >= 0) facts = [["Solo", names[solo]], ["Output", String(solo + 1)], ["Level", mode.kind === "upmix" && playing ? `${(peaks?.[solo] ?? -120).toFixed(0)} dB` : "—"]];
+    else facts = [["Centre", pct(mode.centreLevel)], ["Surround", pct(mode.surroundLevel)], ["Spread", pct(mode.decorrelation)], ["LFE", mode.kind === "upmix" && mode.lfe ? "On" : "Off"]];
+    if (custom) facts = [["Layout", mode.layout], ["Your array", `${custom.speakers.length} speakers`]];
+  }
+  if (mode.kind === "objects") { title = "3D workspace"; facts = [["Sources", String(mode.objects.length)]]; }
   return (
-    <details className="group border-t border-rule">
-      <summary className={`label flex cursor-pointer list-none items-center justify-between py-[7px] select-none ${tone === "amber" ? "text-amber" : ""}`}>
-        {label}<span className="text-mute transition-transform group-open:rotate-90" aria-hidden>›</span>
-      </summary>
-      <p className="m-0 mb-2 max-h-28 overflow-y-auto pr-1 text-[11px] leading-[1.55] text-bone-dim">{children}</p>
-    </details>
-  );
-}
-
-/** Which HRTF the headphone modes use: the built-in generic one, or a SOFA file the user chose. */
-function HrtfSource() {
-  const hrtf = useStore((s) => s.hrtf);
-  const sofa = useStore((s) => s.sofa);
-  const library = useStore((s) => s.hrtfLibrary);
-  const value = sofa ? (sofa.path?.startsWith("builtin:") ? sofa.path.slice(8) : "file") : "default";
-  return (
-    <div className="flex flex-col gap-2">
-      <select className="field w-full" aria-label="HRTF" value={value} onChange={(e) => void actions.chooseHrtf(e.target.value)}>
-        <option value="default">Generic (built in)</option>
-        {library.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
-        <option value="file">Load from file…</option>
-      </select>
-      <p className="label m-0 normal-case tracking-[0.04em]">Steam Audio {hrtf?.version}</p>
-      {sofa && (
-        <div className="flex flex-col">
-          <dl className="m-0">
-            <Spec k="Database" v={sofa.database || sofa.title || "Custom"} />
-            <Spec k="Directions" v={sofa.measurements.toLocaleString()} />
-            <Spec k="Response" v={`${(sofa.sampleRateHz / 1000).toFixed(1)} kHz · ${sofa.durationMs.toFixed(1)} ms`} />
-            <Spec k="Elevation" v={`${sofa.elevationMinDeg.toFixed(0)}° to ${sofa.elevationMaxDeg.toFixed(0)}°`} />
-          </dl>
-          <Coverage positions={sofa.positions} />
-          {sofa.warnings.length > 0 && <Fold label={`Coverage notes · ${sofa.warnings.length}`} tone="amber">{sofa.warnings.join(" ")}</Fold>}
-          <Fold label="Licence">{sofa.license || "Not stated by the file."}</Fold>
-        </div>
-      )}
+    <div className="lcd pointer-events-auto flex items-center gap-2.5 px-3 py-1" role="group" aria-label="Mode summary">
+      <span className="label-b">{title}</span>
+      {facts.map(([k, v]) => <span key={k} className="cap hair-l whitespace-nowrap pl-2.5">{k} <span className="num text-bone">{v}</span></span>)}
     </div>
   );
 }
 
-/** Where the HRTF was measured: azimuth across, elevation up. Holes are real gaps in the data. */
-function Coverage({ positions }: { positions: [number, number][] }) {
-  const tick = { fill: "var(--color-mute)", fontSize: 9, fontFamily: "var(--font-mono)" } as const;
+const VIEW_KEYS: { value: View; label: string }[] = [
+  { value: "perspective", label: "3D" }, { value: "top", label: "Top" }, { value: "front", label: "Front" },
+  { value: "side", label: "Side" }, { value: "head", label: "Head" }, { value: "split", label: "Split" },
+];
+
+function Field({ ctl }: { ctl: ReturnType<typeof useInspector> }) {
+  const [view, setView] = useState<View>("perspective");
+  const [nonce, setNonce] = useState(0);
+  const [waves, setWaves] = useState(true);
+  const [labels, setLabels] = useState(true);
+  const [spin, setSpin] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const check = useStore((s) => s.monitor.check);
+  const output = useOutput();
+  const go = (v: View) => { setView(v); setNonce((n) => n + 1); };
+  const toggle = (on: boolean, set: (v: boolean) => void, text: string) => (
+    <button type="button" className="btn btn-sm" aria-pressed={on} onClick={() => set(!on)}>{text}</button>
+  );
+  const step = (k: number) => { setZoom((z) => Math.max(0.5, Math.min(1.8, z * k))); setNonce((n) => n + 1); };
+  const key = "btn btn-sm pointer-events-auto !min-w-[24px] !px-1.5";
   return (
-    <svg viewBox="-200 -104 392 208" className="h-32 w-full border border-rule-strong bg-ink" role="img" aria-label="Measurement coverage by azimuth and elevation">
-      {[-90, -45, 0, 45, 90].map((el) => <line key={el} x1={-180} x2={180} y1={-el} y2={-el} stroke="var(--color-rule)" strokeWidth={el === 0 ? 1 : 0.6} strokeDasharray={el === 0 ? undefined : "3 3"} />)}
-      {[-180, -90, 0, 90, 180].map((az) => <line key={az} y1={-90} y2={90} x1={az} x2={az} stroke="var(--color-rule)" strokeWidth={az === 0 ? 1 : 0.6} strokeDasharray={az === 0 ? undefined : "3 3"} />)}
-      {positions.map(([az, el], i) => <circle key={i} cx={az} cy={-el} r={1.6} className="fill-signal" />)}
-      {[-90, 0, 90].map((el) => <text key={el} x={-184} y={-el + 3} textAnchor="end" {...tick}>{el > 0 ? `+${el}` : el}</text>)}
-      {[-180, -90, 0, 90, 180].map((az) => <text key={az} x={az} y={100} textAnchor="middle" {...tick}>{az}</text>)}
-    </svg>
+    <section className="panel flex min-h-0 flex-1 flex-col">
+      <header className="ph flex-wrap !h-auto min-h-[34px]">
+        <h2>Listening field</h2>
+        <div role="group" aria-label="Camera view"><Segmented id="field-view" value={view} onChange={go} options={VIEW_KEYS} /></div>
+        <div className="ml-auto flex items-center gap-1.5">
+          <InspectorToggle ctl={ctl} />
+          <div className="flex gap-1" role="group" aria-label="Scene options">
+            {toggle(waves, setWaves, "Waves")}
+            {toggle(labels, setLabels, "Labels")}
+            {toggle(spin, setSpin, "Rotate")}
+          </div>
+          <span className="chip border-signal text-signal">{output.badge}</span>
+        </div>
+      </header>
+      <div className="panel-body relative min-h-0 flex-1">
+        <Suspense fallback={<div className="label grid h-full place-items-center">Loading scene…</div>}>
+          <SpeakerScene3D view={view} nonce={nonce} waves={waves} labels={labels} spin={spin} zoom={zoom} />
+        </Suspense>
+        {check !== "off" && (
+          <p className="pointer-events-none absolute left-3 top-3 m-0 rounded-[4px] border border-amber-dim bg-amber-tint px-2.5 py-1 text-[11.5px] text-amber" role="status">
+            Checking in {CHECK_LABEL[check].toLowerCase()}: what you hear is not the export
+          </p>
+        )}
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
+          <FieldFacts />
+          <div className="flex gap-1" role="group" aria-label="Camera distance">
+            <button type="button" className={key} onClick={() => { setZoom(1); go(view); }}>Fit</button>
+            <button type="button" className={key} aria-label="Zoom out" onClick={() => step(1.18)}><Minus size={12} aria-hidden /></button>
+            <button type="button" className={key} aria-label="Zoom in" onClick={() => step(1 / 1.18)}><Plus size={12} aria-hidden /></button>
+            <button type="button" className={key} aria-label="Reset the view" onClick={() => { setZoom(1); setSpin(false); go("perspective"); }}><RotateCcw size={12} aria-hidden /></button>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
 export default function SpatialLab() {
-  const kind = useStore((s) => s.mode.kind);
-  const layout = useStore((s) => s.track?.outputLayout ?? "stereo");
-  const objTarget = useStore((s) => (s.mode.kind === "objects" ? (s.mode.target === "headphones" ? "headphones" : s.mode.target) : ""));
-  const vlayout = useStore((s) => (s.mode.kind === "virtualSurround" ? s.mode.layout : "5.1"));
-  const hrtf = useStore((s) => s.hrtf);
-  const hrtfOk = hrtf?.available === true;
-  const hrtfHint = hrtfOk ? undefined : `Steam Audio SDK not loaded${hrtf?.error ? `: ${hrtf.error}` : ""}`;
-
-  const ctl = useInspector();
+  const mode = useStore((s) => s.mode);
+  const card = cardOf(mode);
+  const workspace = mode.kind === "objects";
+  const live = useLiveStereo();
+  const ctl = useInspector(true);
   const [tab, setTab] = useState<"params" | "array" | "presets">("params");
-  // the Mode section folds away in Objects mode, where the placement controls need the room
-  const [modeOpen, setModeOpen] = useState(true);
-  useEffect(() => { setModeOpen(kind !== "objects"); }, [kind]);
-  const shown = kind === "objects" && tab === "array" ? "params" : tab;
+  const shown = workspace && tab === "array" ? "params" : tab;
   const aside = (
     <>
-        <Panel
-          fig="Fig. 06" title="Mode" className="shrink-0" bodyClass={modeOpen ? "flex flex-col gap-2.5 p-3" : "hidden"}
-          aside={<button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" aria-expanded={modeOpen} aria-label={modeOpen ? "Fold the mode section" : "Open the mode section"} onClick={() => setModeOpen(!modeOpen)}>{modeOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>}
-        >
-          <div className="flex flex-col gap-2">
-            <span className="label">Speakers &amp; stereo</span>
-            <Segmented
-              id="mode-a" value={kind} onChange={(k) => actions.setModeKind(k)}
-              options={[
-                { value: "bypass", label: "Original" },
-                { value: "objects", label: "3D", hint: "Place every source in 3D, by direction and height" },
-                { value: "upmix", label: "5.1 / 7.1 upmix" },
-              ]}
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <span className="label flex items-center gap-2"><Headphones size={11} /> Headphones · HRTF</span>
-            <Segmented
-              id="mode-b" value={kind} onChange={(k) => actions.setModeKind(k)}
-              options={[
-                { value: "binauralOrbit", label: "HRTF orbit", disabled: !hrtfOk, hint: hrtfHint },
-                { value: "virtualSurround", label: "Virtual 5.1 / 7.1", disabled: !hrtfOk, hint: hrtfHint },
-              ]}
-            />
-            {!hrtfOk && hrtf && <p className="m-0 text-[11.5px] leading-[1.6] text-amber">HRTF modes unavailable — {hrtf.error ?? "Steam Audio SDK not loaded"}</p>}
-            {hrtfOk && <HrtfSource />}
-          </div>
-        </Panel>
-
-        <Panel
-          className="shrink-0" bodyClass="p-2"
-          aside={(
-            <Segmented
-              id="spatial-tab" value={shown} onChange={setTab}
-              options={[
-                { value: "params" as const, label: kind === "objects" ? "Sources" : "Parameters" },
-                ...(kind !== "objects" ? [{ value: "array" as const, label: "Array" }] : []),
-                { value: "presets" as const, label: "Presets" },
-              ]}
-            />
-          )}
-        >
-          {shown === "params" && <ModeControls />}
+      <ModePanel />
+      <section className="panel flex min-h-0 flex-1 flex-col" data-card={card}>
+        <header className="ph">
+          <Segmented
+            id="spatial-tab" value={shown} onChange={setTab}
+            options={[
+              { value: "params" as const, label: workspace ? "Sources" : "Parameters" },
+              ...(!workspace ? [{ value: "array" as const, label: "Array" }] : []),
+              { value: "presets" as const, label: "Presets" },
+            ]}
+          />
+          {workspace && <button type="button" className="btn btn-sm ml-auto" onClick={() => actions.setModeKind("space3d")}>Back to scenes</button>}
+        </header>
+        <div className="panel-body min-h-0 flex-1 overflow-y-auto p-3">
+          {shown === "params" && <ModeControls live={live} />}
           {shown === "array" && <LayoutEditor />}
           {shown === "presets" && <Presets />}
-        </Panel>
+        </div>
+      </section>
     </>
   );
 
   return (
     <InspectorPage ctl={ctl} aside={aside}>
-      <div className="flex min-h-0 min-w-0 flex-col gap-[10px]">
-      <Panel
-        fig="Fig. 05" title="Listening field" className="min-h-0 flex-1" bodyClass="relative p-0"
-        aside={<><InspectorToggle ctl={ctl} /><span className="chip">{kind === "virtualSurround" ? `virtual ${vlayout}` : kind === "objects" ? `objects · ${objTarget}` : layout} out</span></>}
-      >
-        <Suspense fallback={<div className="label grid h-full place-items-center">Loading scene…</div>}>
-          <SpeakerScene3D />
-        </Suspense>
-      </Panel>
-      <SpatialReadouts />
+      <div className="flex min-h-0 min-w-0 flex-col gap-2">
+        <Field ctl={ctl} />
+        <SpatialReadouts live={live} />
       </div>
     </InspectorPage>
   );

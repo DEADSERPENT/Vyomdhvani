@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 session-model.workspace = true
 audio-types.workspace = true
+audio-dsp.workspace = true
 audio-decode.workspace = true
 audio-resample.workspace = true
 

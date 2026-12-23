@@ -4,27 +4,37 @@
 //! rendering a span in one piece or in many blocks gives bit-identical output (RG-05, RG-11). Clips only read their media;
 //! nothing here writes to a source.
 //!
-//! Signal path: clip (gain, fades) -> track (gain, pan, mute and solo, automation) -> its output bus or the
-//! master, with sends to buses before or after the fader. Output is stereo.
+//! Signal path: clip (gain, fades) -> channel strip (input gain, gate, EQ, compressor, limiter, balance) -> track (gain, pan,
+//! mute and solo, automation) -> its output bus or the master, with sends to buses before or after the fader. Output is stereo.
+//!
+//! Strips remember: a filter or a compressor carries on from one block to the next. What they remember lives in a [`Memory`]
+//! that the caller keeps. After a jump it is cleared and the audio just before the new place is run through it unheard.
+//! A strip that holds its signal back (a limiter looks ahead) is made up for: every other path is delayed to match and
+//! the clips are read that much earlier, so tracks stay in time with each other and with the timeline (ENG-04, RG-12).
+
+mod strip;
 
 use session_model::{Clip, Curve, Lane, Session, Track, TrackKind};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use strip::{DelayLine, Reduction, StripState};
 
 /// The loudest sample each track has delivered since the levels were last taken, by track id (linear, after its fader and pan).
+/// `<id>:l` and `<id>:r` are its two sides.
+/// A track with a gate also has `<id>:gate`, and one with a compressor or limiter `<id>:gr`: the most it was turned down, in dB.
 pub type Levels = Mutex<HashMap<String, f32>>;
 
 /// Where clip audio comes from. Frames are at the session rate, as stereo pairs.
-pub trait MediaSource {
+pub trait MediaSource: Sync {
     /// Fill `out` with the media's frames from `from`; frames past its end are left as silence. Returns how many were real.
     fn read(&self, media: &str, from: u64, out: &mut [[f32; 2]]) -> usize;
 }
 
-/// Audio held in memory: used by tests and by files that have been loaded.
-#[derive(Default)]
+/// Audio held in memory: used by tests and by files that have been loaded. A clone shares the audio, so it costs nothing.
+#[derive(Default, Clone)]
 pub struct MemoryMedia {
-    audio: HashMap<String, Vec<[f32; 2]>>,
+    audio: HashMap<String, std::sync::Arc<Vec<[f32; 2]>>>,
 }
 
 impl MemoryMedia {
@@ -36,8 +46,12 @@ impl MemoryMedia {
     /// two channels play the first two.
     pub fn insert(&mut self, id: &str, channels: usize, interleaved: &[f32]) {
         let ch = channels.max(1);
-        let frames = interleaved.chunks_exact(ch).map(|f| if ch == 1 { [f[0], f[0]] } else { [f[0], f[1]] }).collect();
-        self.audio.insert(id.to_string(), frames);
+        let frames = interleaved
+            .chunks_exact(ch)
+            .map(|f| if ch == 1 { [f[0], f[0]] } else { [f[0], f[1]] })
+            .collect();
+        self.audio
+            .insert(id.to_string(), std::sync::Arc::new(frames));
     }
 
     pub fn frames(&self, id: &str) -> Option<u64> {
@@ -52,7 +66,9 @@ impl MemoryMedia {
     /// `min, max` pairs: what a waveform is drawn from. Frames past the end of the audio read as silence.
     pub fn peaks(&self, id: &str, from: u64, to: u64, buckets: usize) -> Vec<f32> {
         let mut out = vec![0.0f32; buckets * 2];
-        let Some(a) = self.audio.get(id) else { return out };
+        let Some(a) = self.audio.get(id) else {
+            return out;
+        };
         if to <= from || buckets == 0 {
             return out;
         }
@@ -84,7 +100,9 @@ impl MemoryMedia {
 impl MediaSource for MemoryMedia {
     fn read(&self, media: &str, from: u64, out: &mut [[f32; 2]]) -> usize {
         out.fill([0.0; 2]);
-        let Some(a) = self.audio.get(media) else { return 0 };
+        let Some(a) = self.audio.get(media) else {
+            return 0;
+        };
         let from = from as usize;
         if from >= a.len() {
             return 0;
@@ -100,7 +118,8 @@ impl MediaSource for MemoryMedia {
 pub fn load_media(s: &Session, base: Option<&Path>) -> (MemoryMedia, Vec<(String, String)>) {
     let mut mem = MemoryMedia::new();
     let mut failed = Vec::new();
-    let status: HashMap<String, session_model::media::Status> = session_model::media::check(s, base).into_iter().collect();
+    let status: HashMap<String, session_model::media::Status> =
+        session_model::media::check(s, base).into_iter().collect();
     for m in &s.media {
         let found = match status.get(&m.id) {
             Some(session_model::media::Status::Found) => Some(std::path::PathBuf::from(&m.path)),
@@ -108,9 +127,21 @@ pub fn load_media(s: &Session, base: Option<&Path>) -> (MemoryMedia, Vec<(String
             _ => None,
         };
         let result = found
-            .ok_or_else(|| "the file is missing or is not the one the session was made with".to_string())
-            .and_then(|p| audio_decode::decode_file(&p).map(|(b, _)| b).map_err(|e| e.to_string()))
-            .and_then(|b| if b.spec.sample_rate == s.sample_rate { Ok(b) } else { audio_resample::resample_buffer(&b, s.sample_rate) });
+            .ok_or_else(|| {
+                "the file is missing or is not the one the session was made with".to_string()
+            })
+            .and_then(|p| {
+                audio_decode::decode_file(&p)
+                    .map(|(b, _)| b)
+                    .map_err(|e| e.to_string())
+            })
+            .and_then(|b| {
+                if b.spec.sample_rate == s.sample_rate {
+                    Ok(b)
+                } else {
+                    audio_resample::resample_buffer(&b, s.sample_rate)
+                }
+            });
         match result {
             Ok(b) => mem.insert(&m.id, b.spec.channels, &b.samples),
             Err(e) => failed.push((m.id.clone(), e)),
@@ -146,7 +177,7 @@ fn lane_value(lane: &Lane, frame: u64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 struct Controls {
     gain: f32,
-    pan: f32,
+    pan: f64,
     muted: bool,
 }
 
@@ -159,9 +190,20 @@ struct TrackLanes<'a> {
 impl TrackLanes<'_> {
     fn at(&self, t: &Track, frame: u64) -> Controls {
         let db = self.gain.map(|l| lane_value(l, frame)).unwrap_or(t.gain_db);
-        let pan = self.pan.map(|l| lane_value(l, frame)).unwrap_or(t.pan).clamp(-1.0, 1.0);
-        let muted = self.mute.map(|l| lane_value(l, frame) >= 0.5).unwrap_or(t.mute);
-        Controls { gain: db_to_gain(db), pan: pan as f32, muted }
+        let pan = self
+            .pan
+            .map(|l| lane_value(l, frame))
+            .unwrap_or(t.pan)
+            .clamp(-1.0, 1.0);
+        let muted = self
+            .mute
+            .map(|l| lane_value(l, frame) >= 0.5)
+            .unwrap_or(t.mute);
+        Controls {
+            gain: db_to_gain(db),
+            pan,
+            muted,
+        }
     }
 }
 
@@ -173,10 +215,11 @@ fn db_to_gain(db: f64) -> f32 {
     }
 }
 
-/// Constant-power pan law, 3 dB down at the centre.
-fn pan_gains(pan: f32) -> (f32, f32) {
-    let a = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-    (a.cos(), a.sin())
+/// Constant-power pan law, scaled so the centre passes at unity: hard left or right is 3 dB up. Worked out in 64 bits, so that the
+/// centre is exactly 1 and a track nothing is done to comes out as it went in.
+fn pan_gains(pan: f64) -> [f32; 2] {
+    let a = (pan + 1.0) * std::f64::consts::FRAC_PI_4;
+    [a.cos(), a.sin()].map(|g| (g * std::f64::consts::SQRT_2) as f32)
 }
 
 /// Fade shape: 0 at the start of the fade, 1 at its end. Linear (equal gain), so a crossfade between two clips cut from the
@@ -187,6 +230,56 @@ fn fade(x: f32) -> f32 {
 
 // ------------------------------------------------------------------------------------------------ renderer
 
+/// What the channel strips and the delays between tracks remember from one block to the next.
+#[derive(Default)]
+pub struct Memory {
+    /// The output frame the next block must start at to follow on; anything else is a jump.
+    next: Option<i64>,
+    strips: HashMap<String, StripState>,
+    /// The delay on each connection that has one: from track, to track, and which connection (0 the output, then the sends).
+    lines: HashMap<Edge, DelayLine>,
+    delays: HashMap<Edge, usize>,
+    total: usize,
+}
+
+type Edge = (String, String, usize);
+
+impl Memory {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn clear(&mut self) {
+        self.next = None;
+        self.strips.clear();
+        self.lines.clear();
+    }
+
+    /// Take on the session as it is now. A changed setting keeps what the strips remember; changed timing starts afresh.
+    fn follow(&mut self, t: &Timeline) {
+        if self.total != t.total || self.delays != t.delays {
+            self.clear();
+            self.total = t.total;
+            self.delays = t.delays.clone();
+        }
+        self.strips.retain(|id, st| {
+            t.ids
+                .get(id.as_str())
+                .is_some_and(|&i| !t.s.tracks[i].strip.is_default() || st.sounding())
+        });
+        for tr in &t.s.tracks {
+            if let Some(st) = self.strips.get_mut(&tr.id) {
+                st.follow(&tr.strip);
+            }
+        }
+    }
+}
+
+/// How much of the audio before a new place is run through the strips, unheard, so they arrive there settled.
+const WARM_SECS: f64 = 0.4;
+/// It is run through in pieces this long, and the tracks of a piece this long are shared out over the processor's cores.
+const UNHEARD: usize = 8192;
+
 /// A session prepared for rendering. Building it indexes the tracks once; rendering then allocates only its buffers.
 pub struct Timeline<'a> {
     s: &'a Session,
@@ -195,22 +288,138 @@ pub struct Timeline<'a> {
     any_solo: bool,
     master: Option<usize>,
     meters: Option<&'a Levels>,
+    /// Every track after all the tracks that feed it: audio tracks first.
+    order: Vec<usize>,
+    /// How far behind the timeline each track's signal is when it leaves its strip, in frames.
+    behind: Vec<usize>,
+    /// The same at the master's output: how much earlier the clips are read.
+    total: usize,
+    /// How long the master goes on sounding after the last clip.
+    tail: usize,
+    delays: HashMap<Edge, usize>,
 }
 
 impl<'a> Timeline<'a> {
     pub fn new(s: &'a Session) -> Self {
-        let ids = s.tracks.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
+        let ids = s
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id.as_str(), i))
+            .collect();
         let lanes = s
             .tracks
             .iter()
             .map(|t| {
-                let find = |p: &str| s.automation.iter().find(|l| l.target.track == t.id && l.target.param == p);
-                TrackLanes { gain: find("gain"), pan: find("pan"), mute: find("mute") }
+                let find = |p: &str| {
+                    s.automation
+                        .iter()
+                        .find(|l| l.target.track == t.id && l.target.param == p)
+                };
+                TrackLanes {
+                    gain: find("gain"),
+                    pan: find("pan"),
+                    mute: find("mute"),
+                }
             })
             .collect();
-        let any_solo = s.tracks.iter().any(|t| t.solo && t.kind == TrackKind::Audio);
+        let any_solo = s
+            .tracks
+            .iter()
+            .any(|t| t.solo && t.kind == TrackKind::Audio);
         let master = s.tracks.iter().position(|t| t.kind == TrackKind::Master);
-        Self { s, ids, lanes, any_solo, master, meters: None }
+        let mut t = Self {
+            s,
+            ids,
+            lanes,
+            any_solo,
+            master,
+            meters: None,
+            order: Vec::new(),
+            behind: Vec::new(),
+            total: 0,
+            tail: 0,
+            delays: HashMap::new(),
+        };
+        t.plan();
+        t
+    }
+
+    /// The tracks a track feeds, with which connection it is: 0 its output, then its sends in order.
+    fn feeds(&self, i: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let sends = self.s.tracks[i]
+            .sends
+            .iter()
+            .enumerate()
+            .filter_map(|(k, s)| Some((*self.ids.get(s.target.as_str())?, k + 1)));
+        self.route_of(i).map(|d| (d, 0)).into_iter().chain(sends)
+    }
+
+    /// Put the tracks in order and work out the delay each connection needs so that everything meets in time.
+    fn plan(&mut self) {
+        let tracks = &self.s.tracks;
+        let mut done: Vec<bool> = tracks.iter().map(|t| t.kind == TrackKind::Audio).collect();
+        let mut order: Vec<usize> = (0..tracks.len()).filter(|&i| done[i]).collect();
+        let mut remaining: Vec<usize> = (0..tracks.len()).filter(|&i| !done[i]).collect();
+        while !remaining.is_empty() {
+            let before = remaining.len();
+            remaining.retain(|&i| {
+                let waiting =
+                    (0..tracks.len()).any(|j| !done[j] && self.feeds(j).any(|(d, _)| d == i));
+                if !waiting {
+                    done[i] = true;
+                    order.push(i);
+                }
+                waiting
+            });
+            // the model refuses loops, so there is always one that is ready
+            if remaining.len() == before {
+                break;
+            }
+        }
+        let mut arrival = vec![0usize; tracks.len()];
+        let mut behind = vec![0usize; tracks.len()];
+        for &i in &order {
+            behind[i] = arrival[i] + strip::latency(self.s.sample_rate, &tracks[i].strip);
+            for (d, _) in self.feeds(i) {
+                arrival[d] = arrival[d].max(behind[i]);
+            }
+        }
+        // tails add up along a path; a bus nothing reaches has none
+        let mut tails: Vec<Option<usize>> = tracks
+            .iter()
+            .map(|t| (!t.clips.is_empty()).then_some(0))
+            .collect();
+        for &i in &order {
+            if let Some(before) = tails[i] {
+                let after = before + strip::tail(self.s.sample_rate, &tracks[i].strip);
+                tails[i] = Some(after);
+                for (d, _) in self.feeds(i) {
+                    tails[d] = tails[d].max(Some(after));
+                }
+            }
+        }
+        self.tail = self.master.and_then(|m| tails[m]).unwrap_or(0);
+        let mut delays = HashMap::new();
+        for &i in &order {
+            for (d, k) in self.feeds(i) {
+                if arrival[d] > behind[i] {
+                    delays.insert(
+                        (tracks[i].id.clone(), tracks[d].id.clone(), k),
+                        arrival[d] - behind[i],
+                    );
+                }
+            }
+        }
+        self.total = self.master.map(|m| behind[m]).unwrap_or(0);
+        self.order = order;
+        self.behind = behind;
+        self.delays = delays;
+    }
+
+    /// How much earlier than it is heard the audio is read, in frames, to make up for the strips that look ahead.
+    pub fn latency(&self) -> usize {
+        self.total
     }
 
     /// Record each track's peak into `levels` as it is rendered.
@@ -222,22 +431,73 @@ impl<'a> Timeline<'a> {
     /// Note the peak of a track's output block.
     fn meter(&self, i: usize, buf: &[[f32; 2]]) {
         let Some(levels) = self.meters else { return };
-        let peak = buf.iter().fold(0f32, |a, f| a.max(f[0].abs()).max(f[1].abs()));
+        let [l, r] = buf.iter().fold([0f32; 2], |a, f| {
+            [a[0].max(f[0].abs()), a[1].max(f[1].abs())]
+        });
+        let id = &self.s.tracks[i].id;
         let mut g = levels.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = g.entry(self.s.tracks[i].id.clone()).or_insert(0.0);
-        if peak > *slot {
-            *slot = peak;
+        for (key, peak) in [
+            (id.clone(), l.max(r)),
+            (format!("{id}:l"), l),
+            (format!("{id}:r"), r),
+        ] {
+            let slot = g.entry(key).or_insert(0.0);
+            *slot = slot.max(peak);
         }
+    }
+
+    /// Note how much a strip turned its track down.
+    fn meter_strip(&self, i: usize, r: Reduction) {
+        let Some(levels) = self.meters else { return };
+        let t = &self.s.tracks[i];
+        let mut g = levels.lock().unwrap_or_else(|e| e.into_inner());
+        let mut note = |on: bool, what: &str, db: f32| {
+            if on {
+                let slot = g.entry(format!("{}:{what}", t.id)).or_insert(0.0);
+                *slot = slot.max(-db);
+            }
+        };
+        note(t.strip.gate.enabled, "gate", r.gate);
+        note(
+            t.strip.comp.enabled || t.strip.limiter.enabled,
+            "gr",
+            r.dynamics,
+        );
     }
 
     /// The length of the work: the end of the last clip.
     pub fn end(&self) -> u64 {
-        self.s.tracks.iter().flat_map(|t| &t.clips).map(|c| c.start + c.length).max().unwrap_or(0)
+        self.s
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .map(|c| c.start + c.length)
+            .max()
+            .unwrap_or(0)
     }
 
-    fn clip_into(&self, media: &dyn MediaSource, c: &Clip, start: u64, buf: &mut [[f32; 2]], scratch: &mut Vec<[f32; 2]>) {
+    /// Where the sound ends: the last clip, and after it what its repeats and reverbs still have to say.
+    pub fn sound_end(&self) -> u64 {
+        match self.end() {
+            0 => 0,
+            end => end + self.tail as u64,
+        }
+    }
+
+    fn clip_into(
+        &self,
+        media: &dyn MediaSource,
+        c: &Clip,
+        start: u64,
+        buf: &mut [[f32; 2]],
+        scratch: &mut Vec<[f32; 2]>,
+    ) {
         let end = start + buf.len() as u64;
-        let (c_end, lo, hi) = (c.start + c.length, start.max(c.start), end.min(c.start + c.length));
+        let (c_end, lo, hi) = (
+            c.start + c.length,
+            start.max(c.start),
+            end.min(c.start + c.length),
+        );
         if c.mute || lo >= hi || c.start >= end || c_end <= start {
             return;
         }
@@ -261,57 +521,126 @@ impl<'a> Timeline<'a> {
         }
     }
 
-    /// Mix the span `[start, start + out.len())` of the timeline into `out` (stereo frames).
+    /// Mix the span `[start, start + out.len())` of the timeline into `out` (stereo frames), on its own: strips start afresh.
+    /// Playing or exporting block after block uses [`Timeline::render_with`].
     pub fn render(&self, media: &dyn MediaSource, start: u64, out: &mut [[f32; 2]]) {
+        self.render_with(media, &mut Memory::new(), start, out);
+    }
+
+    /// Mix the next span. When it follows on from the last one rendered with this `memory`, the strips carry on; otherwise they
+    /// start again from the audio just before it.
+    pub fn render_with(
+        &self,
+        media: &dyn MediaSource,
+        memory: &mut Memory,
+        start: u64,
+        out: &mut [[f32; 2]],
+    ) {
+        let start = start as i64;
+        memory.follow(self);
+        let remembers = self.total > 0 || self.s.tracks.iter().any(|t| strip::has_memory(&t.strip));
+        if remembers && memory.next != Some(start) {
+            memory.clear();
+            let warm = self.total as i64 + (WARM_SECS * self.s.sample_rate as f64) as i64;
+            // clips are read `total` frames ahead, so this never reads before the start of the timeline
+            let mut at = (start - warm).max(-(self.total as i64));
+            let mut unheard = vec![[0.0f32; 2]; UNHEARD];
+            while at < start {
+                let n = ((start - at) as usize).min(unheard.len());
+                self.mix(media, memory, at, &mut unheard[..n], false);
+                at += n as i64;
+            }
+        }
+        self.mix(media, memory, start, out, true);
+        memory.next = Some(start + out.len() as i64);
+    }
+
+    /// A track's own signal up to its fader: its clips, on top of what already came in, through its strip.
+    fn source(
+        &self,
+        media: &dyn MediaSource,
+        i: usize,
+        read_at: u64,
+        buf: &mut [[f32; 2]],
+        strip: Option<&mut StripState>,
+    ) -> Reduction {
+        let mut scratch = Vec::new();
+        for c in &self.s.tracks[i].clips {
+            self.clip_into(media, c, read_at, buf, &mut scratch);
+        }
+        strip.map(|st| st.process(buf)).unwrap_or_default()
+    }
+
+    fn mix(
+        &self,
+        media: &dyn MediaSource,
+        memory: &mut Memory,
+        start: i64,
+        out: &mut [[f32; 2]],
+        heard: bool,
+    ) {
         out.fill([0.0; 2]);
         let n = out.len();
         let tracks = &self.s.tracks;
         let mut inputs: Vec<Vec<[f32; 2]>> = vec![vec![[0.0; 2]; n]; tracks.len()];
-        let mut done = vec![false; tracks.len()];
-        let mut scratch = Vec::new();
-
-        // audio tracks: their clips, then their fader and pan, then where they go
-        for (i, t) in tracks.iter().enumerate() {
-            if t.kind != TrackKind::Audio {
-                continue;
+        let read_at = (start + self.total as i64).max(0) as u64;
+        for t in tracks.iter().filter(|t| !t.strip.is_default()) {
+            if !memory.strips.contains_key(&t.id) {
+                memory
+                    .strips
+                    .insert(t.id.clone(), StripState::new(self.s.sample_rate, &t.strip));
             }
-            let mut buf = vec![[0.0f32; 2]; n];
-            for c in &t.clips {
-                self.clip_into(media, c, start, &mut buf, &mut scratch);
-            }
-            self.deliver(i, &mut buf, start, &mut inputs);
-            done[i] = true;
         }
-        // buses and the master, each after everything that feeds it (the model refuses loops, so this ends)
-        let mut remaining: Vec<usize> = (0..tracks.len()).filter(|&i| !done[i]).collect();
-        while !remaining.is_empty() {
-            let before = remaining.len();
-            remaining.retain(|&i| {
-                let feeders_done = tracks.iter().enumerate().all(|(j, t)| {
-                    done[j] || {
-                        let feeds = self.route_of(j) == Some(i) || t.sends.iter().any(|s| self.ids.get(s.target.as_str()) == Some(&i));
-                        !feeds
-                    }
-                });
-                if !feeders_done {
-                    return true;
+        // After a jump there is a lot to do before the next block is due. No audio track hears another, so they are done side by side.
+        let mut ready = vec![false; tracks.len()];
+        if !heard && n >= 1024 {
+            let mut jobs: Vec<_> = Vec::new();
+            for (i, buf) in inputs.iter_mut().enumerate() {
+                if tracks[i].kind == TrackKind::Audio {
+                    ready[i] = true;
+                    jobs.push((i, buf, memory.strips.remove(&tracks[i].id)));
                 }
-                let mut buf = std::mem::take(&mut inputs[i]);
-                if tracks[i].kind == TrackKind::Master {
-                    self.fader(i, &mut buf, start);
-                    self.meter(i, &buf);
-                    for (o, b) in out.iter_mut().zip(&buf) {
-                        o[0] += b[0];
-                        o[1] += b[1];
-                    }
-                } else {
-                    self.deliver(i, &mut buf, start, &mut inputs);
+            }
+            // half the cores: the interface and the audio device need theirs
+            let hands = std::thread::available_parallelism().map_or(1, |c| c.get() / 2);
+            let share = jobs.len().div_ceil(hands.clamp(1, 8)).max(1);
+            std::thread::scope(|s| {
+                for part in jobs.chunks_mut(share) {
+                    s.spawn(move || {
+                        for (i, buf, strip) in part {
+                            self.source(media, *i, read_at, buf, strip.as_mut());
+                        }
+                    });
                 }
-                done[i] = true;
-                false
             });
-            if remaining.len() == before {
-                break;
+            for (i, _, strip) in jobs {
+                if let Some(st) = strip {
+                    memory.strips.insert(tracks[i].id.clone(), st);
+                }
+            }
+        }
+        for &i in &self.order {
+            let t = &tracks[i];
+            let mut buf = std::mem::take(&mut inputs[i]);
+            if !ready[i] {
+                let r = self.source(media, i, read_at, &mut buf, memory.strips.get_mut(&t.id));
+                if heard && !t.strip.is_default() {
+                    self.meter_strip(i, r);
+                }
+            }
+            // the timeline frame the signal is at here, so automation lands on the audio it was drawn for
+            let at = start + self.total as i64 - self.behind[i] as i64;
+            if t.kind == TrackKind::Master {
+                self.fader(i, &mut buf, at);
+                if heard {
+                    self.meter(i, &buf);
+                }
+                for (o, b) in out.iter_mut().zip(&buf) {
+                    o[0] += b[0];
+                    o[1] += b[1];
+                }
+            } else {
+                self.deliver(i, &mut buf, at, &mut inputs, memory, heard);
             }
         }
     }
@@ -329,63 +658,127 @@ impl<'a> Timeline<'a> {
     }
 
     /// Apply a track's fader and pan to `buf`.
-    fn fader(&self, i: usize, buf: &mut [[f32; 2]], start: u64) {
+    fn fader(&self, i: usize, buf: &mut [[f32; 2]], start: i64) {
         let t = &self.s.tracks[i];
         let silenced = t.kind == TrackKind::Audio && self.any_solo && !t.solo;
+        let mut pan = (0.0, pan_gains(0.0));
         for (k, o) in buf.iter_mut().enumerate() {
-            let c = self.lanes[i].at(t, start + k as u64);
+            let c = self.lanes[i].at(t, (start + k as i64).max(0) as u64);
             if c.muted || silenced {
                 *o = [0.0; 2];
                 continue;
             }
-            let (l, r) = pan_gains(c.pan);
-            // a centred pan is 3 dB down in the law above; scale so the centre passes at unity
-            o[0] *= c.gain * l * std::f32::consts::SQRT_2;
-            o[1] *= c.gain * r * std::f32::consts::SQRT_2;
+            if pan.0 != c.pan {
+                pan = (c.pan, pan_gains(c.pan));
+            }
+            o[0] *= c.gain * pan.1[0];
+            o[1] *= c.gain * pan.1[1];
         }
     }
 
     /// Fader, then sends and the output route: add the result to the tracks it feeds.
-    fn deliver(&self, i: usize, buf: &mut [[f32; 2]], start: u64, inputs: &mut [Vec<[f32; 2]>]) {
+    fn deliver(
+        &self,
+        i: usize,
+        buf: &mut [[f32; 2]],
+        start: i64,
+        inputs: &mut [Vec<[f32; 2]>],
+        memory: &mut Memory,
+        heard: bool,
+    ) {
         let t = &self.s.tracks[i];
         // pre-fader sends see the signal before the fader
-        let pre: Vec<(usize, f32)> = t.sends.iter().filter(|s| s.pre_fader).filter_map(|s| Some((*self.ids.get(s.target.as_str())?, db_to_gain(s.gain_db)))).collect();
-        let pre_copy = if pre.is_empty() { None } else { Some(buf.to_vec()) };
+        let before = t.sends.iter().any(|s| s.pre_fader).then(|| buf.to_vec());
         self.fader(i, buf, start);
-        self.meter(i, buf);
-        if let Some(src) = pre_copy {
-            for (dest, g) in pre {
-                for (o, b) in inputs[dest].iter_mut().zip(&src) {
-                    o[0] += b[0] * g;
-                    o[1] += b[1] * g;
-                }
+        if heard {
+            self.meter(i, buf);
+        }
+        let taps = |pre: bool| {
+            t.sends
+                .iter()
+                .enumerate()
+                .filter(move |(_, s)| s.pre_fader == pre)
+        };
+        if let Some(src) = &before {
+            for (k, s) in taps(true) {
+                self.connect(
+                    i,
+                    &s.target,
+                    k + 1,
+                    db_to_gain(s.gain_db),
+                    src,
+                    inputs,
+                    memory,
+                );
             }
         }
-        for s in t.sends.iter().filter(|s| !s.pre_fader) {
-            if let Some(&dest) = self.ids.get(s.target.as_str()) {
-                let g = db_to_gain(s.gain_db);
-                for (o, b) in inputs[dest].iter_mut().zip(buf.iter()) {
-                    o[0] += b[0] * g;
-                    o[1] += b[1] * g;
-                }
-            }
+        for (k, s) in taps(false) {
+            self.connect(
+                i,
+                &s.target,
+                k + 1,
+                db_to_gain(s.gain_db),
+                buf,
+                inputs,
+                memory,
+            );
         }
-        if let Some(dest) = self.route_of(i) {
-            for (o, b) in inputs[dest].iter_mut().zip(buf.iter()) {
-                o[0] += b[0];
-                o[1] += b[1];
+        if let Some(d) = self.route_of(i) {
+            self.connect(i, &self.s.tracks[d].id, 0, 1.0, buf, inputs, memory);
+        }
+    }
+
+    /// Add a signal to the input of the track it goes to, delayed when that track waits for something slower.
+    #[allow(clippy::too_many_arguments)]
+    fn connect(
+        &self,
+        from: usize,
+        to: &str,
+        which: usize,
+        gain: f32,
+        src: &[[f32; 2]],
+        inputs: &mut [Vec<[f32; 2]>],
+        memory: &mut Memory,
+    ) {
+        let Some(&dest) = self.ids.get(to) else {
+            return;
+        };
+        let into = inputs[dest].iter_mut().zip(src);
+        if self.delays.is_empty() {
+            for (o, b) in into {
+                o[0] += b[0] * gain;
+                o[1] += b[1] * gain;
             }
+            return;
+        }
+        let edge = (self.s.tracks[from].id.clone(), to.to_string(), which);
+        let frames = self.delays.get(&edge).copied().unwrap_or(0);
+        let line = memory
+            .lines
+            .entry(edge)
+            .or_insert_with(|| DelayLine::new(frames));
+        for (o, b) in into {
+            let b = line.tick(*b);
+            o[0] += b[0] * gain;
+            o[1] += b[1] * gain;
         }
     }
 
     /// Render a whole span offline in blocks, as interleaved stereo.
-    pub fn render_offline(&self, media: &dyn MediaSource, from: u64, frames: u64, block: usize) -> Vec<f32> {
+    pub fn render_offline(
+        &self,
+        media: &dyn MediaSource,
+        from: u64,
+        frames: u64,
+        block: usize,
+    ) -> Vec<f32> {
+        let mut memory = Memory::new();
         let mut out = Vec::with_capacity(frames as usize * 2);
         let mut buf = vec![[0.0f32; 2]; block.max(1)];
         let mut at = from;
         while at < from + frames {
             let n = ((from + frames - at) as usize).min(buf.len());
-            self.render(media, at, &mut buf[..n]);
+            self.render_with(media, &mut memory, at, &mut buf[..n]);
             out.extend(buf[..n].iter().flat_map(|f| f.iter().copied()));
             at += n as u64;
         }
@@ -404,6 +797,7 @@ pub struct LiveState {
 
 pub struct Live {
     state: std::sync::Mutex<LiveState>,
+    memory: Mutex<Memory>,
     levels: Levels,
     /// The loop range in session frames; an end of 0 means no loop.
     loop_start: std::sync::atomic::AtomicU64,
@@ -414,6 +808,7 @@ impl Live {
     pub fn new(session: Session, media: MemoryMedia) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             state: std::sync::Mutex::new(LiveState { session, media }),
+            memory: Mutex::new(Memory::new()),
             levels: Mutex::new(HashMap::new()),
             loop_start: std::sync::atomic::AtomicU64::new(0),
             loop_end: std::sync::atomic::AtomicU64::new(0),
@@ -432,6 +827,9 @@ impl Live {
         // a loop belongs to the work it was set on: the one now held brings its own
         let r = a.session.loop_range;
         drop((a, b));
+        for l in [self, other] {
+            l.memory.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         self.set_loop(r);
     }
 
@@ -463,10 +861,20 @@ impl Live {
         Timeline::new(&self.lock().session).end()
     }
 
+    /// The end of the last clip, and where the sound after it ends.
+    pub fn ends(&self) -> (u64, u64) {
+        let g = self.lock();
+        let t = Timeline::new(&g.session);
+        (t.end(), t.sound_end())
+    }
+
     /// Render `out.len()` frames from timeline frame `start`.
     pub fn render(&self, start: u64, out: &mut [[f32; 2]]) {
         let g = self.lock();
-        Timeline::new(&g.session).with_meters(&self.levels).render(&g.media, start, out);
+        let mut memory = self.memory.lock().unwrap_or_else(|e| e.into_inner());
+        Timeline::new(&g.session)
+            .with_meters(&self.levels)
+            .render_with(&g.media, &mut memory, start, out);
     }
 
     /// The peak each track has reached since the last call, and start counting again.

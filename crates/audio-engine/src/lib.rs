@@ -29,7 +29,8 @@ enum Feed {
 
 pub use audio_graph::{
     current_hrtf, hrtf_availability, select_default_hrtf, select_sofa, BinauralOrbitParams,
-    EqSettings, GraphParams, HrtfAvailability, HrtfChoice, Mode as SpatialMode,
+    EqSettings, GraphParams, HrtfAvailability, HrtfChoice, Mode as SpatialMode, Monitor,
+    MonitorCheck, Motion, Room, Scene, SpaceParams,
 };
 
 const MAX_BLOCK: usize = 2048;
@@ -126,7 +127,7 @@ impl Pipeline {
     /// A timeline changes length as it is edited, so its duration is read live.
     fn duration_secs(&self) -> Option<f64> {
         match &self.feed {
-            Feed::Timeline(l) => Some(l.end() as f64 / l.rate() as f64),
+            Feed::Timeline(l) => Some(l.ends().1 as f64 / l.rate() as f64),
             Feed::File(_) => self.info.duration_secs,
         }
     }
@@ -182,6 +183,7 @@ fn needed_output(
         | Mode::VirtualSurround71(_) => ChannelLayout::Stereo,
         Mode::Upmix(_) => surround,
         Mode::Objects(p) => p.target,
+        Mode::Space3d(p) => p.target,
         Mode::Bypass => {
             if src_channels <= 2 {
                 ChannelLayout::Stereo
@@ -237,7 +239,9 @@ impl Engine {
 
     /// True when the loaded source is a timeline.
     pub fn is_timeline(&self) -> bool {
-        self.pipeline.as_ref().is_some_and(|p| matches!(p.feed, Feed::Timeline(_)))
+        self.pipeline
+            .as_ref()
+            .is_some_and(|p| matches!(p.feed, Feed::Timeline(_)))
     }
 
     fn build(&mut self, feed: &Feed, start_secs: f64) -> Result<TrackInfo, String> {
@@ -257,7 +261,7 @@ impl Engine {
                     channels: 2,
                     layout: Some(ChannelLayout::Stereo),
                     bits_per_sample: None,
-                    total_frames: Some(live.end()),
+                    total_frames: Some(live.ends().1),
                 };
                 (None, source)
             }
@@ -313,7 +317,11 @@ impl Engine {
         let (stages, stage_peaks) = (graph.stages(), graph.stage_peaks());
 
         let rs = StreamResampler::new(source.sample_rate, out_rate, in_ch)?;
-        let ring_ms = if matches!(feed, Feed::Timeline(_)) { TIMELINE_RING_MS } else { RING_MS };
+        let ring_ms = if matches!(feed, Feed::Timeline(_)) {
+            TIMELINE_RING_MS
+        } else {
+            RING_MS
+        };
         let ring_samples = (out_rate as usize * ring_ms as usize / 1000) * in_ch;
         let (prod, cons) = RingBuffer::<f32>::new(ring_samples);
         let (cmd_tx, cmd_rx) = RingBuffer::<Cmd>::new(32);
@@ -346,7 +354,9 @@ impl Engine {
                 .spawn(move || worker::run(dec, rs, prod, worker_shared, in_ch, out_rate)),
             (None, Feed::Timeline(live)) => {
                 let live = live.clone();
-                std::thread::Builder::new().name("timeline".into()).spawn(move || worker::run_timeline(live, rs, prod, worker_shared, out_rate))
+                std::thread::Builder::new()
+                    .name("timeline".into())
+                    .spawn(move || worker::run_timeline(live, rs, prod, worker_shared, out_rate))
             }
             (None, Feed::File(_)) => unreachable!("a file feed always has a decoder"),
         }
@@ -468,12 +478,30 @@ impl Engine {
     }
 
     /// Update real-time parameters (gain, EQ, limiter, bass management).
-    pub fn set_params(&mut self, params: GraphParams) -> Result<(), String> {
+    pub fn set_params(&mut self, mut params: GraphParams) -> Result<(), String> {
+        // the listening checks are set apart from the sound settings and survive them
+        params.monitor = self.params.monitor;
         self.params = params;
         if let Some(p) = &mut self.pipeline {
             p.cmd_tx
                 .push(Cmd::SetParams(params))
                 .map_err(|_| "command queue full".to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Mono / left / right / swap checks and solo / mute of speakers. Changes what is heard, never what is exported.
+    pub fn set_monitor(&mut self, monitor: Monitor) -> Result<(), String> {
+        let params = GraphParams {
+            monitor,
+            ..self.params
+        };
+        let previous = std::mem::replace(&mut self.params, params);
+        if let Some(p) = &mut self.pipeline {
+            if p.cmd_tx.push(Cmd::SetParams(params)).is_err() {
+                self.params = previous;
+                return Err("command queue full".to_string());
+            }
         }
         Ok(())
     }
@@ -573,6 +601,7 @@ impl Engine {
         let uses_hrtf = match self.mode {
             Mode::BinauralOrbit(_) | Mode::VirtualSurround(_) | Mode::VirtualSurround71(_) => true,
             Mode::Objects(p) => p.target == ChannelLayout::Stereo,
+            Mode::Space3d(p) => p.target == ChannelLayout::Stereo,
             _ => false,
         };
         if !uses_hrtf {

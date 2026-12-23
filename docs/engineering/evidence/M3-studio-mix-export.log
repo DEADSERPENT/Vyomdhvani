@@ -1,0 +1,15 @@
+Studio mix export in the real application, 23 Dec 2026 (frontend/scripts/mix-export-real.mjs; 20 s of two real songs, volume at 0, exported while playing and while a track was muted).
+pass  the Studio's export key opens the Export page with the mix in the queue
+pass  float32.wav is written and validated  (960000 frames, true peak 5.82 dBTP, -4.97 LUFS, limiter out)
+pass  pcm24.wav is written and validated  (960000 frames, true peak -1.20 dBTP, -8.44 LUFS, limiter in)
+pass  flac24.flac is written and validated  (960000 frames, true peak -1.20 dBTP, -8.44 LUFS, limiter in)
+pass  it kept playing without a dropout  (0)
+all checks passed
+
+The files judged with libsndfile, numpy and ffmpeg (tools/mix-export-check.py).
+pass  the mix is the exact sum of its tracks (to the last bit of 32-bit float), from the first frame to the last  (960000 frames, worst difference -240.0 dBFS, mix peak +5.82 dBFS)
+pass  WAV and FLAC at 24 bits have the same length as the mix
+pass  mix-pcm24.wav: true peak stays under -1 dBTP  (ffmpeg -1.2 dBTP, -8.4 LUFS)
+pass  mix-flac24.flac: true peak stays under -1 dBTP  (ffmpeg -1.2 dBTP, -8.4 LUFS)
+info  mix passes full scale: True
+all checks passed

@@ -108,7 +108,11 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<SofaInfo, SofaError> {
             Hdf5File::from_bytes(bytes).map_err(|e| SofaError::NotReadable(e.to_string()))?;
         inspect(&file)
     }))
-    .unwrap_or_else(|_| Err(SofaError::NotReadable("the file's structure is damaged".into())))
+    .unwrap_or_else(|_| {
+        Err(SofaError::NotReadable(
+            "the file's structure is damaged".into(),
+        ))
+    })
 }
 
 /// Read a SOFA file into memory: regular files only, and no larger than [`MAX_FILE_BYTES`].
@@ -648,12 +652,18 @@ mod tests {
 
     #[test]
     fn a_declared_shape_too_large_to_read_is_refused_before_reading() {
-        assert!(ir_shape_ok(11_950, 2, 2048), "the largest published sets fit");
+        assert!(
+            ir_shape_ok(11_950, 2, 2048),
+            "the largest published sets fit"
+        );
         assert!(ir_shape_ok(710, 2, 512));
         assert!(!ir_shape_ok(MAX_MEASUREMENTS + 1, 2, 1));
         assert!(!ir_shape_ok(1, 2, MAX_IR_SAMPLES + 1));
         assert!(!ir_shape_ok(50_000, 2, 50_000), "the product is bounded");
-        assert!(!ir_shape_ok(usize::MAX, usize::MAX, 2), "overflow is a refusal, not a wrap");
+        assert!(
+            !ir_shape_ok(usize::MAX, usize::MAX, 2),
+            "overflow is a refusal, not a wrap"
+        );
     }
 
     #[test]
@@ -662,9 +672,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("huge.sofa");
         // sparse: sets the length without writing the bytes
-        std::fs::File::create(&p).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
+        std::fs::File::create(&p)
+            .unwrap()
+            .set_len(MAX_FILE_BYTES + 1)
+            .unwrap();
         let e = inspect_file(&p).unwrap_err();
-        assert!(matches!(&e, SofaError::NotReadable(m) if m.contains("larger")), "{e}");
+        assert!(
+            matches!(&e, SofaError::NotReadable(m) if m.contains("larger")),
+            "{e}"
+        );
         assert!(read_file(&p).is_err());
         assert!(read_file(&dir).is_err(), "a folder is not a SOFA file");
         let _ = std::fs::remove_dir_all(dir);

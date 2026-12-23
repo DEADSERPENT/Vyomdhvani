@@ -66,13 +66,21 @@ pub fn parse(text: &str) -> Result<SessionFile, String> {
 /// The application's flat view of a session document: the playback workspace. A document with tracks is refused, not
 /// stripped, because this version of the application has no timeline and would drop them on the next save.
 pub fn flat_from_model(m: &session_model::Session) -> Result<SessionFile, String> {
-    if !(m.tracks.is_empty() && m.media.is_empty() && m.automation.is_empty() && m.markers.is_empty()) {
-        return Err("this session contains tracks, which this version of Vyomdhvani cannot open yet".into());
+    if !(m.tracks.is_empty()
+        && m.media.is_empty()
+        && m.automation.is_empty()
+        && m.markers.is_empty())
+    {
+        return Err(
+            "this session contains tracks, which this version of Vyomdhvani cannot open yet".into(),
+        );
     }
     session_model::validate(m)?;
     let p = &m.playback;
-    let mode: ModeDto = serde_json::from_value(p.mode.clone()).map_err(|e| format!("the session has an invalid spatial mode: {e}"))?;
-    let params: ParamsDto = serde_json::from_value(p.params.clone()).map_err(|e| format!("the session has invalid settings: {e}"))?;
+    let mode: ModeDto = serde_json::from_value(p.mode.clone())
+        .map_err(|e| format!("the session has an invalid spatial mode: {e}"))?;
+    let params: ParamsDto = serde_json::from_value(p.params.clone())
+        .map_err(|e| format!("the session has invalid settings: {e}"))?;
     let s = SessionFile {
         format: m.format.clone(),
         version: m.version,
@@ -91,7 +99,10 @@ pub fn flat_from_model(m: &session_model::Session) -> Result<SessionFile, String
     s.params
         .validate()
         .map_err(|e| format!("the session has invalid settings: {e}"))?;
-    if s.queue.len() > MAX_QUEUE || s.name.chars().count() > MAX_NAME_CHARS || s.saved_with.chars().count() > MAX_NAME_CHARS {
+    if s.queue.len() > MAX_QUEUE
+        || s.name.chars().count() > MAX_NAME_CHARS
+        || s.saved_with.chars().count() > MAX_NAME_CHARS
+    {
         return Err("the session name is too long or the queue is too long".into());
     }
     for p in &s.queue {
@@ -135,7 +146,11 @@ pub fn missing_files(s: &SessionFile) -> Vec<String> {
 
 /// Like `save`, but when it replaces an existing session file the file as it was is first kept as a new backup version.
 /// A backup that cannot be made does not stop the save; the reason is returned beside the text.
-pub fn save_with_backup(path: &Path, text: &str, backups: &session_model::backup::Backups) -> Result<(String, Option<String>), String> {
+pub fn save_with_backup(
+    path: &Path,
+    text: &str,
+    backups: &session_model::backup::Backups,
+) -> Result<(String, Option<String>), String> {
     let mut warning = None;
     if path.is_file() {
         match session_model::load(path) {
@@ -144,7 +159,11 @@ pub fn save_with_backup(path: &Path, text: &str, backups: &session_model::backup
                     warning = Some(format!("the previous version could not be backed up: {e}"));
                 }
             }
-            Err(e) => warning = Some(format!("the existing file could not be read, so it was not backed up: {e}")),
+            Err(e) => {
+                warning = Some(format!(
+                    "the existing file could not be read, so it was not backed up: {e}"
+                ))
+            }
         }
     }
     save(path, text).map(|t| (t, warning))
@@ -167,7 +186,11 @@ pub fn save(path: &Path, text: &str) -> Result<String, String> {
     let id = if !s.id.is_empty() && !s.id.starts_with("migrated-") {
         s.id.clone()
     } else {
-        session_model::load(path).ok().map(|old| old.id).filter(|i| !i.is_empty()).unwrap_or_else(new_id)
+        session_model::load(path)
+            .ok()
+            .map(|old| old.id)
+            .filter(|i| !i.is_empty())
+            .unwrap_or_else(new_id)
     };
     let mut m = to_model(&s, id)?;
     // files inside the session's own folder are also stored relative to it, so the folder can be moved
@@ -282,9 +305,18 @@ mod tests {
         let found = again.find().unwrap().expect("an autosave to recover");
         let back = flat_from_model(&found.session).unwrap();
         assert_eq!(back.id, "w-1");
-        assert_eq!(serde_json::to_value(&back.mode).unwrap(), serde_json::to_value(&flat.mode).unwrap());
-        assert_eq!(serde_json::to_value(&back.params).unwrap(), serde_json::to_value(&flat.params).unwrap());
-        assert_eq!((back.queue, back.queue_index, back.position_secs, back.hrtf), (flat.queue, flat.queue_index, flat.position_secs, flat.hrtf));
+        assert_eq!(
+            serde_json::to_value(&back.mode).unwrap(),
+            serde_json::to_value(&flat.mode).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&back.params).unwrap(),
+            serde_json::to_value(&flat.params).unwrap()
+        );
+        assert_eq!(
+            (back.queue, back.queue_index, back.position_secs, back.hrtf),
+            (flat.queue, flat.queue_index, flat.position_secs, flat.hrtf)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -294,7 +326,10 @@ mod tests {
         let backups = session_model::backup::Backups::new(dir.join("backups"));
         let path = dir.join("mix.vydsession");
         let first = save_with_backup(&path, &sample(), &backups).unwrap();
-        assert!(first.1.is_none() && backups.list(None).is_empty(), "nothing to back up the first time");
+        assert!(
+            first.1.is_none() && backups.list(None).is_empty(),
+            "nothing to back up the first time"
+        );
         let mut v: serde_json::Value = serde_json::from_str(&sample()).unwrap();
         v["name"] = serde_json::json!("Mix B");
         v["positionSecs"] = serde_json::json!(99.0);
@@ -304,13 +339,27 @@ mod tests {
         assert_eq!(list[0].name, "Mix A");
         // the backup is the first save exactly, and the file on disk is the second
         let old = flat_from_model(&backups.restore(&list[0].path).unwrap()).unwrap();
-        assert_eq!((old.name.as_str(), old.position_secs, old.queue.len()), ("Mix A", 12.5, 2));
+        assert_eq!(
+            (old.name.as_str(), old.position_secs, old.queue.len()),
+            ("Mix A", 12.5, 2)
+        );
         assert_eq!(load(&path).unwrap().name, "Mix B");
         // saving again keeps the file as it was (Mix B); saving once more with nothing changed adds no version
         save_with_backup(&path, &v.to_string(), &backups).unwrap();
-        assert_eq!(backups.list(None).iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Mix B", "Mix A"]);
+        assert_eq!(
+            backups
+                .list(None)
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Mix B", "Mix A"]
+        );
         save_with_backup(&path, &v.to_string(), &backups).unwrap();
-        assert_eq!(backups.list(None).len(), 2, "an identical file is not backed up twice");
+        assert_eq!(
+            backups.list(None).len(),
+            2,
+            "an identical file is not backed up twice"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -319,14 +368,27 @@ mod tests {
         let dir = scratch("templates");
         let templates = session_model::backup::Templates::new(&dir);
         let flat = parse(&sample()).unwrap();
-        templates.save("Club night", &to_model(&flat, "workspace".into()).unwrap(), false).unwrap();
+        templates
+            .save(
+                "Club night",
+                &to_model(&flat, "workspace".into()).unwrap(),
+                false,
+            )
+            .unwrap();
         let t = templates.load("Club night").unwrap();
-        let fresh = session_model::backup::new_from_template(&t, "Club night", "p-new", "Vyomdhvani 0.1.0");
+        let fresh =
+            session_model::backup::new_from_template(&t, "Club night", "p-new", "Vyomdhvani 0.1.0");
         let new = flat_from_model(&fresh).unwrap();
         assert_eq!(new.id, "p-new");
         assert!(new.queue.is_empty() && new.queue_index == -1 && new.position_secs == 0.0);
-        assert_eq!(serde_json::to_value(&new.mode).unwrap(), serde_json::to_value(&flat.mode).unwrap());
-        assert_eq!(serde_json::to_value(&new.params).unwrap(), serde_json::to_value(&flat.params).unwrap());
+        assert_eq!(
+            serde_json::to_value(&new.mode).unwrap(),
+            serde_json::to_value(&flat.mode).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&new.params).unwrap(),
+            serde_json::to_value(&flat.params).unwrap()
+        );
         assert_eq!(new.hrtf, flat.hrtf);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -349,15 +411,29 @@ mod tests {
         std::fs::rename(&home, &moved).unwrap();
         std::fs::remove_file(&b).unwrap();
         let opened = load(&moved.join("song.vydsession")).unwrap();
-        assert_eq!(opened.queue[0], moved.join("Media").join("a.flac").display().to_string());
-        assert_eq!(opened.queue[1], b.display().to_string(), "a file outside the folder keeps its path");
-        assert_eq!(missing_files(&opened).len(), 1, "and is reported missing, because it is");
+        assert_eq!(
+            opened.queue[0],
+            moved.join("Media").join("a.flac").display().to_string()
+        );
+        assert_eq!(
+            opened.queue[1],
+            b.display().to_string(),
+            "a file outside the folder keeps its path"
+        );
+        assert_eq!(
+            missing_files(&opened).len(),
+            1,
+            "and is reported missing, because it is"
+        );
         // saving it again records the new place
         // (the interface always sends the flat document, which it labels format 1)
         let mut again = serde_json::to_value(&opened).unwrap();
         again["version"] = serde_json::json!(1);
         save(&moved.join("song.vydsession"), &again.to_string()).unwrap();
-        assert_eq!(load(&moved.join("song.vydsession")).unwrap().queue[0], opened.queue[0]);
+        assert_eq!(
+            load(&moved.join("song.vydsession")).unwrap().queue[0],
+            opened.queue[0]
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -366,8 +442,20 @@ mod tests {
         let m = {
             let mut m = session_model::Session::new("t", "x");
             m.tracks.push(session_model::Track {
-                id: "t1".into(), name: "T1".into(), kind: session_model::TrackKind::Audio, channels: 2, gain_db: 0.0, pan: 0.0,
-                mute: false, solo: false, colour: None, folder: None, output: None, sends: vec![], clips: vec![],
+                id: "t1".into(),
+                name: "T1".into(),
+                kind: session_model::TrackKind::Audio,
+                channels: 2,
+                gain_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                solo: false,
+                colour: None,
+                folder: None,
+                output: None,
+                sends: vec![],
+                strip: Default::default(),
+                clips: vec![],
             });
             m.playback.mode = serde_json::json!({ "kind": "bypass" });
             m.playback.params = serde_json::to_value(params()).unwrap();

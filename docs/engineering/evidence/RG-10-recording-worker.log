@@ -1,0 +1,81 @@
+Recording disk worker (ENG-05, ENG-20), 22 December 2026, reference machine, Realtek speakers loopback.
+
+cargo test --release -p audio-record --test record
+test recovery_leaves_a_take_that_is_still_recording_and_a_file_it_does_not_understand ... ok
+test integer_formats_and_existing_files ... ok
+test a_stalled_disk_becomes_counted_silence_and_later_audio_stays_in_place ... ok
+test the_capture_side_does_not_allocate_or_free ... ok
+test a_take_cut_off_by_a_kill_recovers_every_whole_frame ... ok
+test every_frame_of_an_eight_channel_take_reaches_the_file_through_the_worker ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s
+
+cargo test --release -p audio-record --test device -- --ignored --nocapture --test-threads=1
+test input_the_device_loses_is_counted_and_keeps_its_place ... 48000 Hz, 2 ch, 32-bit float, mask 0x3 (stereo)
+8.000 s: 384000 frames (384015.1 expected), 384000 written, 72000 dropped, 1 glitches
+test loopback_of_a_real_device_records_without_gaps ... 48000 Hz, 2 ch, 32-bit float, mask 0x3 (stereo)
+10.000 s: 479520 frames (480005.2 expected), 479520 written, 0 dropped, 0 glitches
+peak 0.990082, worst step 1.9098206, limit 0.1555217
+tone continuity NOT CHECKED: something else is playing on this output
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.30s
+
+A spontaneous break in input during a repeat run, filled and counted (length kept):
+10.001 s: 479520 frames (480024.6 expected), 479520 written, 3840 dropped, 1 glitches
+
+Not shown here: a long recording (hours), several inputs at once, and recording inside the application.
+
+Thirty minutes, four tracks, Realtek loopback: NOT PASSED
+1800.029 s; 86396640 frames on each of the four tracks (identical lengths); 86401397 expected.
+Lost per track: 104160 samples (2.17 s), silent in the take, the same on all four. 36 separate loss reports,
+mostly 40 ms, some up to 360 ms, as reported by the device. Each take warns about it.
+Frontend tests and browser screenshots ran on the machine during part of the second half; 91680 samples
+had already been lost at 600 s, before they started.
+The pass bar is no lost samples. The cause is not yet known.
+
+Cause of most of the loss, found and fixed (22 December 2026)
+The capture thread waited with a 4 ms timed sleep. Under load Windows stretched it to 80-115 ms, once past a second,
+and the audio not collected in time was discarded (two loopback captures, 16 busy threads: waits up to 1424 ms).
+The thread is now woken by the device. Same load, 570 s: longest wait 22 ms, one 10 ms gap.
+
+A second run was void: the computer entered Modern Standby 279 s in, and the take ended short with no warning.
+Recording now holds off idle sleep and screen timeout, and warns when an input stops delivering.
+
+Thirty minutes, four tracks, Realtek loopback, with both changes: NOT PASSED
+1800.160 s; 86407680 frames on each track (86407695 expected). No sleep. 3840 samples (80 ms) lost per track,
+all at one moment, 918.8 s in; no loss in the rest of the run. The cause of this remaining gap is not yet known.
+
+CORRECTION (22 December 2026, later): the cause given above, a late capture thread, is not supported.
+At the gaps the first new packet was 0.1 to 4 ms old. A late thread would have found about 100 ms of audio waiting in the
+one-second buffer; the Windows audio engine had produced none. The timed and the device-woken capture were then run side by side
+for 520 s under full load and 90 s idle: neither lost anything, so the change is not shown to reduce losses. It is kept
+because it matches the playback path.
+Ruled out: sleep (third run); corrected PCIe errors of the SSD link (7 of 36 losses had one within a second, 21 % expected
+by chance). Seen but not linked: threads at priority 15 held off a core for up to 243 ms about every 10.5 s; 49 such
+bursts passed with no audio lost, and a later 50 s run had none.
+A fourth 30-minute run was stopped by hand after about 6 minutes to make these measurements. The cause of the gaps is not known.
+All of this is loopback of an output. A real input has not been tested.
+
+A real input, built-in Realtek microphone array, shared mode, timing only, no audio kept (23 December 2026): NOT PASSED
+Run 1, 600 s: 5 gaps, 4613 frames lost (96 ms), the largest 78 ms.
+Run 2, 600 s, a normal and a raw-mode stream at the same time: the same 22 gaps in both, 17941 frames lost (374 ms), three of
+about 90 ms. Stream effects that raw mode bypasses are therefore very unlikely to be the cause.
+Longest wait of the capture thread in either run: 14.1 ms.
+
+Cause of one gap, from a Windows performance trace of the CPU and audio (23 December 2026)
+The microphone lost 4123 frames (85.9 ms). Starting 4 ms into the gap, one deferred procedure call of dxgkrnl.sys held CPU 0 for
+103.9 ms. The next longest of about 702000 DPCs and ISRs in the 460 s trace took 1.6 ms. 103 of the 140 stacks sampled on CPU 0
+between 3 and 109 ms run through amdkmdag.sys, the AMD graphics driver (32.0.21045.35002, 10 December 2026). 1 ms after the call
+ended Windows logged the microphone stream as RTCAP_STREAM_POS_TOO_FAR_BEHIND.
+The app's tests were running on the machine at the time. One gap was traced; the earlier gaps are not shown to have the same cause.
+
+Exclusive input with a long device buffer (23 December 2026)
+Same microphone held exclusively, timing only, 600 s, buffer 2005 ms (16-bit): nothing lost. In that time cores 0 and 1 were held for more than 30 ms
+149 times (up to 213 ms), and the capture thread itself waited 108 ms and 102 ms; it caught up both times.
+Built into open_capture_stream for inputs: exclusive with the longest buffer the device takes, shared mode when refused. In shared
+mode the losses above can still happen.
+
+Thirty minutes, four tracks, built-in microphone, through the application's recorder: PASSED
+VYOM_RECORD_INPUT="Microphone Array" VYOM_RECORD_SECS=1800 cargo test --release -p vyomdhvani-app long_multitrack -- --ignored --nocapture
+Microphone Array (Realtek(R) Audio): 48000 Hz, 4 ch, 32-bit int, exclusive buffer 1002.7 ms
+1800.454 s recorded; warnings: []; lost per track [0, 0, 0, 0]
+take lengths in frames: [86422080, 86422080, 86422080, 86422080] (86421814 expected)
+The audio was deleted by the test. Not covered: inputs that refuse exclusive use, and several input devices at once.

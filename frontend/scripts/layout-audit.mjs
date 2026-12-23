@@ -30,7 +30,7 @@ const ALL_VIEWPORTS = [
 ];
 const MATRIX = [[1100, 620], [1280, 680], [1366, 700], [1536, 800], [1600, 900], [1920, 1000], [2560, 1300], [3440, 1300], [3840, 2060], [5120, 1300]];
 const VIEWPORTS = process.env.ALLVP ? ALL_VIEWPORTS : ALL_VIEWPORTS.filter(([w, h]) => MATRIX.some(([a, b]) => a === w && b === h));
-const PAGES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "04obj"];
+const PAGES = ["08", "03", "02", "01", "04", "05", "06", "09", "07", "10", "11", "01obj"];
 const NAMES = ["bench", "library", "studio", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings", "spatial-objects"];
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox"] });

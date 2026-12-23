@@ -97,7 +97,13 @@ pub(crate) fn run(
 
 /// The timeline's worker: the same job as the decoder's (keep the ring full, answer seeks by epoch) with the source being the
 /// timeline rendered a block at a time. It renders at the session rate and the resampler takes it to the endpoint's rate.
-pub(crate) fn run_timeline(live: Arc<Live>, mut rs: StreamResampler, mut prod: Producer<f32>, shared: Arc<Shared>, out_rate: u32) {
+pub(crate) fn run_timeline(
+    live: Arc<Live>,
+    mut rs: StreamResampler,
+    mut prod: Producer<f32>,
+    shared: Arc<Shared>,
+    out_rate: u32,
+) {
     const BLOCK: usize = 1024;
     let session_rate = live.rate() as f64;
     let mut my_epoch = 0u64;
@@ -120,7 +126,9 @@ pub(crate) fn run_timeline(live: Arc<Live>, mut rs: StreamResampler, mut prod: P
             eof = false;
             shared.eof.store(false, Ordering::Release);
             shared.ack_boundary.store(pushed_total, Ordering::Release);
-            shared.ack_start_frame.store((secs * out_rate as f64) as u64, Ordering::Release);
+            shared
+                .ack_start_frame
+                .store((secs * out_rate as f64) as u64, Ordering::Release);
             shared.ack_epoch.store(target, Ordering::Release);
             my_epoch = target;
             continue;
@@ -148,10 +156,13 @@ pub(crate) fn run_timeline(live: Arc<Live>, mut rs: StreamResampler, mut prod: P
         }
 
         // the end is read each block: an edit may have lengthened or shortened the work
-        let end = live.end();
+        let (end, sound_end) = live.ends();
         // a loop inside the work: the block stops exactly at the end of the range and the next one starts at its beginning
-        let lp = live.loop_range().filter(|&(s, e)| s < end && e > s).map(|(s, e)| (s, e.min(end)));
-        if at >= end {
+        let lp = live
+            .loop_range()
+            .filter(|&(s, e)| s < end && e > s)
+            .map(|(s, e)| (s, e.min(end)));
+        if at >= sound_end {
             if let Err(e) = rs.finish(&mut pending) {
                 shared.set_error(e);
             }
@@ -160,7 +171,7 @@ pub(crate) fn run_timeline(live: Arc<Live>, mut rs: StreamResampler, mut prod: P
         }
         let limit = match lp {
             Some((_, le)) if at < le => le,
-            _ => end,
+            _ => sound_end,
         };
         let n = ((limit - at) as usize).min(BLOCK);
         live.render(at, &mut block[..n]);

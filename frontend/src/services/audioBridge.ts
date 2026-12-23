@@ -5,11 +5,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Analysis, Band, ChannelTestEvent, MeasureKind, MeasureReport, ResumeStatus, DiagnosticsReport, Scope, Device, DevicesChanged, ExportFormat, ExportProgress, HrtfStatus, Mode, OutputSwitched, Params, PresetFile, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Spectrum, Status, SystemVolume, Track, Venue,
+  MonitorState,
 } from "./types";
 import type { LibraryItem, LibraryScan } from "../lib/library";
 import type { AbMatch, SessionLoad, StemImport, StemSet, RecoveryInfo, BackupItem, TemplateItem, RelinkMatch, Consolidated } from "../lib/session";
 import type { EngineHealth, GraphStatus } from "./types";
-import type { StudioDoc, StudioOp, StudioRecoveryInfo } from "../lib/studio";
+import type { ArmSetting, RecordInput, Recorded, RecordStatus, StudioDoc, StudioOp, StudioRecoveryInfo } from "../lib/studio";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -72,6 +73,8 @@ export const bridge = {
   setMode: (mode: Mode) => call<Track | null>("set_mode", { mode }),
   setOutput: (layout: string) => call<Track | null>("set_output", { layout }),
   setParams: (params: Params) => call<void>("set_params", { params }),
+  setMonitor: (m: MonitorState) => call<void>("set_monitor", { check: m.check, solo: m.solo, mute: m.mute }),
+  abModes: (path: string, mode: Mode, params: Params) => call<{ matchDb: number }>("ab_modes", { path, mode, params }),
   eqResponse: (bands: Band[], points: number, sampleRate: number) =>
     call<number[]>("eq_response", { bands, points, sampleRate }),
 
@@ -101,6 +104,11 @@ export const bridge = {
   sessionSave: (path: string, text: string) => call<void>("session_save", { path, text }),
   sessionLoad: (path: string) => call<SessionLoad>("session_load", { path }),
   studioState: () => call<StudioDoc>("studio_state"),
+  recordInputs: () => call<RecordInput[]>("record_inputs"),
+  recordStart: (arms: (ArmSetting & { track: string | null })[], at: number) => call<RecordStatus>("record_start", { arms, at }),
+  recordStatus: () => call<RecordStatus | null>("record_status"),
+  recordStop: () => call<Recorded>("record_stop"),
+  recordRecover: () => call<Recorded | null>("record_recover"),
   studioImport: (paths: string[], at?: number) => call<StudioDoc>("studio_import", { paths, at: at ?? null }),
   studioDo: (op: StudioOp) => call<StudioDoc>("studio_do", { op }),
   studioUndo: () => call<StudioDoc>("studio_undo"),

@@ -3,6 +3,7 @@
 // exact placement and live level; the view buttons move the camera to a plan, front or side view.
 
 import { ObjectMarkers } from "./scene/ObjectMarkers";
+import { SpaceParts } from "./scene/SpaceParts";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { useEffect, useRef, useState } from "react";
@@ -19,7 +20,19 @@ import { OverlayContext } from "./scene/overlay";
 import { Stage } from "./scene/Stage";
 import { SplitPanes } from "./SplitPanes";
 
-type View = "perspective" | "top" | "front" | "side" | "head" | "split";
+export type View = "perspective" | "top" | "front" | "side" | "head" | "split";
+
+/** What the panel header and the view keys ask of the scene. */
+export interface SceneOptions {
+  view: View;
+  /** Changes each time a view key is pressed, so the camera returns even to the view it is already on. */
+  nonce: number;
+  waves: boolean;
+  labels: boolean;
+  spin: boolean;
+  /** Camera distance against the preset: below 1 is closer. */
+  zoom: number;
+}
 
 const VIEWS: Record<View, [number, number, number]> = {
   perspective: [0, 6.4, 6.6],
@@ -36,22 +49,6 @@ const LOOK: Record<View, THREE.Vector3> = {
 };
 
 /** Glide the camera to a preset view; any drag by the user cancels the glide. */
-/** Keep the top of the view clear of the buttons: shift the picture down by the height of the button row. */
-function HudInset({ px }: { px: number }) {
-  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
-  const size = useThree((s) => s.size);
-  useEffect(() => {
-    const inset = Math.min(px, size.height * 0.2);
-    camera.setViewOffset(size.width, size.height, 0, -inset, size.width, size.height);
-    camera.updateProjectionMatrix();
-    return () => {
-      camera.clearViewOffset();
-      camera.updateProjectionMatrix();
-    };
-  }, [camera, size.width, size.height, px]);
-  return null;
-}
-
 function CameraRig({ view, nonce, scale }: { view: View; nonce: number; scale: number }) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as { update?: () => void; addEventListener?: (e: string, f: () => void) => void; removeEventListener?: (e: string, f: () => void) => void } | null;
@@ -59,7 +56,7 @@ function CameraRig({ view, nonce, scale }: { view: View; nonce: number; scale: n
   const look = useRef<THREE.Vector3 | null>(null);
 
   useEffect(() => {
-    goal.current = new THREE.Vector3(...VIEWS[view]).multiplyScalar(view === "head" ? 1 : scale);
+    goal.current = new THREE.Vector3(...VIEWS[view]).multiplyScalar(view === "head" ? Math.min(scale, 1.6) : scale);
     look.current = LOOK[view].clone();
   }, [view, nonce, scale]);
 
@@ -84,30 +81,7 @@ function CameraRig({ view, nonce, scale }: { view: View; nonce: number; scale: n
   return null;
 }
 
-function Hud({ view, onView, waves, onWaves, labels, onLabels, spin, onSpin }: {
-  view: View; onView: (v: View) => void; waves: boolean; onWaves: (v: boolean) => void;
-  labels: boolean; onLabels: (v: boolean) => void; spin: boolean; onSpin: (v: boolean) => void;
-}) {
-  const toggle = (on: boolean, set: (v: boolean) => void, text: string) => (
-    <button type="button" aria-pressed={on} onClick={() => set(!on)} className="btn h-[26px] px-3">{text}</button>
-  );
-  return (
-    <div className="pointer-events-none absolute inset-x-4 top-3 flex items-start justify-between gap-3">
-      <div className="pointer-events-auto flex gap-1" role="group" aria-label="Camera view">
-        {(["perspective", "top", "front", "side", "head", "split"] as View[]).map((v) => (
-          <button key={v} type="button" aria-pressed={view === v} onClick={() => onView(v)} className="btn h-[26px] px-3">{v === "perspective" ? "3D" : v}</button>
-        ))}
-      </div>
-      <div className="pointer-events-auto flex gap-1" role="group" aria-label="Scene options">
-        {toggle(waves, onWaves, "Waves")}
-        {toggle(labels, onLabels, "Labels")}
-        {toggle(spin, onSpin, "Rotate")}
-      </div>
-    </div>
-  );
-}
-
-export default function SpeakerScene3D() {
+export default function SpeakerScene3D({ view, nonce, waves, labels, spin, zoom }: SceneOptions) {
   const mode = useStore((s) => s.mode);
   const virtual = mode.kind === "virtualSurround";
   const outLayout = useStore((s) => s.track?.outputLayout ?? (s.mode.kind === "upmix" ? s.mode.layout : "stereo"));
@@ -121,7 +95,8 @@ export default function SpeakerScene3D() {
   const customInfos = custom?.speakers.map((sp) => customSpeakerInfo(sp));
   // How far the camera stands back so the whole array is in frame: the farthest or highest speaker sets it.
   const frameScale = customInfos ? Math.min(4, Math.max(1, Math.max(...customInfos.map((i) => Math.max(Math.hypot(i.position[0], i.position[2]), i.position[1] * 0.9))) / 3.2)) : 1;
-  const headphones = mode.kind === "virtualSurround" || mode.kind === "binauralOrbit" || objectsHp;
+  const headphones = mode.kind === "virtualSurround" || mode.kind === "binauralOrbit" || objectsHp || (mode.kind === "space3d" && mode.target === "headphones");
+  const rotating = mode.kind === "space3d" && mode.motion === "rotate";
 
   const overlay = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -134,18 +109,11 @@ export default function SpeakerScene3D() {
     return () => ro.disconnect();
   }, []);
   useEffect(() => (overlay.current ? startDeclutter(overlay.current) : undefined), []);
-  const [view, setView] = useState<View>("perspective");
-  const [nonce, setNonce] = useState(0);
+  const [recentre, setRecentre] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  const [waves, setWaves] = useState(true);
-  const [labels, setLabels] = useState(true);
-  const [spin, setSpin] = useState(false);
 
   const arrayOn = custom !== null;
-  useEffect(() => {
-    setView("perspective");
-    setNonce((n) => n + 1);
-  }, [arrayOn]);
+  useEffect(() => setRecentre((n) => n + 1), [arrayOn]);
 
   // A layout change can remove the selected speaker.
   useEffect(() => {
@@ -185,22 +153,18 @@ export default function SpeakerScene3D() {
                 onSelect={(name) => setSelected((cur) => (cur === name ? null : name))} onClose={() => setSelected(null)}
               />
             ))}
-        {(mode.kind === "orbit" || mode.kind === "binauralOrbit") && <OrbitSource binaural={mode.kind === "binauralOrbit"} />}
+        {(mode.kind === "orbit" || mode.kind === "binauralOrbit" || rotating) && <OrbitSource binaural={mode.kind !== "orbit"} />}
+        {mode.kind === "space3d" && !rotating && <SpaceParts mode={mode} labels={labels} />}
         <ObjectMarkers />
         <OrbitControls
           makeDefault enablePan={false} target={TARGET} minDistance={1.2} maxDistance={18}
           minPolarAngle={0.04} maxPolarAngle={1.5} enableDamping dampingFactor={0.08}
           autoRotate={spin} autoRotateSpeed={0.7}
         />
-        <CameraRig view={view} nonce={nonce} scale={frameScale} />
-        <HudInset px={48} />
+        <CameraRig view={view} nonce={nonce + recentre} scale={frameScale * zoom} />
         </OverlayContext.Provider>
       </Canvas>
       <div ref={overlay} data-compact={compact} className="scene-overlay pointer-events-none absolute inset-0 overflow-hidden" />
-      <Hud
-        view={view} onView={(v) => { setView(v); setNonce((n) => n + 1); }} waves={waves} onWaves={setWaves}
-        labels={labels} onLabels={setLabels} spin={spin} onSpin={setSpin}
-      />
       </div>
       {split && <SplitPanes speakers={flat} selected={custom ? (custom.speakers.find((x) => x.id === customSelected)?.name ?? null) : selected} onSelect={(n) => { if (custom) actions.layoutSelect(n ? custom.speakers.find((x) => x.name === n)?.id ?? null : null); else setSelected(n); }} />}
     </div>

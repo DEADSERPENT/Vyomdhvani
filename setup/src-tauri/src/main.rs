@@ -228,11 +228,11 @@ fn show_main(app: AppHandle) {
         Duration::ZERO
     } else {
         SPLASH_MIN.saturating_sub(
-        SPLASH_SEEN
-            .get()
-            .or(STARTED.get())
-            .map(|t| t.elapsed())
-            .unwrap_or_default(),
+            SPLASH_SEEN
+                .get()
+                .or(STARTED.get())
+                .map(|t| t.elapsed())
+                .unwrap_or_default(),
         )
     };
     std::thread::spawn(move || {
@@ -334,7 +334,10 @@ const TEMP_COPY_PREFIX: &str = "vyomdhvani-setup-";
 
 /// `exe` is a temporary copy of Setup made by [`relaunch_from_temp`]: directly in %TEMP%, under the name it gives.
 fn is_temp_copy(exe: &Path) -> bool {
-    let in_temp = match (exe.parent().map(Path::canonicalize), std::env::temp_dir().canonicalize()) {
+    let in_temp = match (
+        exe.parent().map(Path::canonicalize),
+        std::env::temp_dir().canonicalize(),
+    ) {
         (Some(Ok(a)), Ok(b)) => a == b,
         _ => false,
     };
@@ -485,19 +488,37 @@ mod tests {
     #[test]
     fn the_splash_opens_for_a_fresh_install_only() {
         assert!(splash_wanted("install"));
-        assert!(!splash_wanted("maintenance"), "modify, repair and update open the window directly");
-        assert!(!splash_wanted("uninstall"), "removal opens the window directly");
+        assert!(
+            !splash_wanted("maintenance"),
+            "modify, repair and update open the window directly"
+        );
+        assert!(
+            !splash_wanted("uninstall"),
+            "removal opens the window directly"
+        );
     }
 
     #[test]
     fn only_the_temporary_relaunch_copy_counts_as_one() {
         let temp = std::env::temp_dir();
         assert!(is_temp_copy(&temp.join("vyomdhvani-setup-4242.exe")));
-        assert!(!is_temp_copy(&temp.join("vyomdhvani-setup-.exe")), "needs a process id");
+        assert!(
+            !is_temp_copy(&temp.join("vyomdhvani-setup-.exe")),
+            "needs a process id"
+        );
         assert!(!is_temp_copy(&temp.join("vyomdhvani-setup-12x.exe")));
-        assert!(!is_temp_copy(&temp.join("Vyomdhvani Setup.exe")), "the installed name");
-        assert!(!is_temp_copy(&temp.join("sub").join("vyomdhvani-setup-1.exe")), "not directly in %TEMP%");
+        assert!(
+            !is_temp_copy(&temp.join("Vyomdhvani Setup.exe")),
+            "the installed name"
+        );
+        assert!(
+            !is_temp_copy(&temp.join("sub").join("vyomdhvani-setup-1.exe")),
+            "not directly in %TEMP%"
+        );
         let downloads = std::env::current_exe().unwrap();
-        assert!(!is_temp_copy(&downloads), "a Setup run from anywhere else never deletes itself");
+        assert!(
+            !is_temp_copy(&downloads),
+            "a Setup run from anywhere else never deletes itself"
+        );
     }
 }

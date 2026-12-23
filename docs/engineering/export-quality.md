@@ -28,6 +28,25 @@ Targets: keep source, 44.1, 48, 88.2, 96, 176.4 and 192 kHz. Formats: WAV 16, 24
 float; FLAC 16 and 24-bit. The true-peak limiter (default −1.0 dBTP) only reduces peaks above its ceiling;
 switched off, the render is unlimited and the reported true peak says whether it clipped.
 
+While nothing in the chain changes the audio and the ceiling is at its default, the limiter is left out, so loud songs
+are copied exactly too. It stays in for a whole-number format when the decoded source has samples past full scale, and
+whenever the user has set a ceiling. When it acts it aims 0.2 dB under the ceiling, so the true peak of the written file
+stays at or below it.
+
+## The Studio mix
+
+The mix is rendered from a copy of the session taken when the export starts, then goes through the same steps as a file. In
+32-bit float with nothing else on, it is sample for sample what the timeline plays, and an untouched track is bit-exact. A
+missing audio file or a target the session reads from stops the export. Evidence: `evidence/M3-studio-mix-export.log`, checked
+by `tools/mix-export-check.py`.
+
+## Independent reference check
+
+`tools/audio-reference-check.py` judges files the application wrote with libsndfile, ffmpeg, numpy and scipy: exact copies
+of 13 songs in four formats, loudness and true peak against ffmpeg, EQ against the RBJ formulas, compressor and gate
+against their curves, limiter at 16 times oversampling, pan and balance gains, dither level and rate conversion. Results:
+`evidence/export-reference-check.log`.
+
 ## What no export can do
 
 - Restore detail a lossy source (MP3, AAC, Opus, Vorbis) already discarded. The Quality readout says so.

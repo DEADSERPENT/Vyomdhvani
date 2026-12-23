@@ -34,13 +34,13 @@ if (process.env.INJECT_CSS) await page.addStyleTag({ content: process.env.INJECT
 await page.addStyleTag({ content: "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}" });
 
 const targets = [
-  { name: "dsp-compressor-knobs", nav: "06", css: ".param-group", index: 0 },
-  { name: "dsp-saturation-knobs", nav: "06", css: ".param-group", index: 2 },
-  { name: "dsp-reverb-knobs", nav: "06", css: ".param-group", index: 7 },
-  { name: "dsp-signal-chain-switches", nav: "06", css: "ol[aria-label='Effect order']", index: 0 },
-  { name: "eq-band-selector", nav: "05", css: "[role=radiogroup][aria-label='EQ band']", index: 0 },
-  { name: "eq-output-fader", nav: "05", css: ".fader", index: 0 },
-  { name: "spatial-orbit-knobs", nav: "04", css: ".param-group", index: 0, before: async () => { await page.evaluate(() => [...document.querySelectorAll("[role=radio]")].find((x) => /HRTF orbit/i.test(x.textContent))?.click()); await wait(900); } },
+  { name: "dsp-compressor-knobs", nav: "05", css: ".param-group", index: 0 },
+  { name: "dsp-saturation-knobs", nav: "05", css: ".param-group", index: 2 },
+  { name: "dsp-reverb-knobs", nav: "05", css: ".param-group", index: 7 },
+  { name: "dsp-signal-chain-switches", nav: "05", css: "ol[aria-label='Effect order']", index: 0 },
+  { name: "eq-band-selector", nav: "04", css: "[role=radiogroup][aria-label='EQ band']", index: 0 },
+  { name: "eq-output-fader", nav: "04", css: ".fader", index: 0 },
+  { name: "spatial-orbit-knobs", nav: "01", css: ".param-group", index: 0, before: async () => { await page.evaluate(() => [...document.querySelectorAll("[role=radio]")].find((x) => /HRTF orbit/i.test(x.textContent))?.click()); await wait(900); } },
 ];
 
 const compare = (a, b) =>

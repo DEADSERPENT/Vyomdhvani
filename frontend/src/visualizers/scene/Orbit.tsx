@@ -40,9 +40,9 @@ export function OrbitSource({ binaural }: { binaural: boolean }) {
   useFrame((state) => {
     const s = store.get();
     const m = s.mode;
-    if (m.kind !== "orbit" && m.kind !== "binauralOrbit") return;
+    if (m.kind !== "orbit" && m.kind !== "binauralOrbit" && m.kind !== "space3d") return;
     const theta = s.status?.orbitPhase ?? 0;
-    const elev = m.kind === "binauralOrbit" ? (m.elevationDeg * Math.PI) / 180 : 0;
+    const elev = m.kind === "binauralOrbit" ? (m.elevationDeg * Math.PI) / 180 : m.kind === "space3d" ? (m.height * Math.PI) / 180 : 0;
     const x = R * Math.sin(theta) * Math.cos(elev);
     const z = -R * Math.cos(theta) * Math.cos(elev);
     const y = EAR_HEIGHT_M + R * Math.sin(elev) * 0.8;

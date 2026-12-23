@@ -29,7 +29,11 @@ pub fn fingerprint(path: &Path) -> std::io::Result<String> {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     fnv(&mut h, &size.to_le_bytes());
     let mut buf = vec![0u8; SAMPLE as usize];
-    let starts: Vec<u64> = if size <= 3 * SAMPLE { vec![0] } else { vec![0, (size - SAMPLE) / 2, size - SAMPLE] };
+    let starts: Vec<u64> = if size <= 3 * SAMPLE {
+        vec![0]
+    } else {
+        vec![0, (size - SAMPLE) / 2, size - SAMPLE]
+    };
     for start in starts {
         f.seek(SeekFrom::Start(start))?;
         let want = SAMPLE.min(size - start) as usize;
@@ -46,16 +50,24 @@ fn size_of_fingerprint(fp: &str) -> Option<u64> {
 /// `file` relative to `base` with forward slashes, when it lies inside `base`.
 pub fn relative_to(file: &Path, base: &Path) -> Option<String> {
     let rel = file.strip_prefix(base).ok()?;
-    let parts: Vec<String> = rel.components().map(|c| match c {
-        Component::Normal(p) => Some(p.to_string_lossy().to_string()),
-        _ => None,
-    }).collect::<Option<_>>()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| match c {
+            Component::Normal(p) => Some(p.to_string_lossy().to_string()),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// `base` joined with a stored relative path, refusing anything that could leave it: absolute paths, drive letters, `..`.
 pub fn join_relative(base: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.is_empty() || rel.contains('\0') || rel.contains(':') || rel.starts_with('/') || rel.starts_with('\\') {
+    if rel.is_empty()
+        || rel.contains('\0')
+        || rel.contains(':')
+        || rel.starts_with('/')
+        || rel.starts_with('\\')
+    {
         return None;
     }
     let mut p = base.to_path_buf();
@@ -87,12 +99,17 @@ pub fn check(s: &Session, base: Option<&Path>) -> Vec<(String, Status)> {
             let found = if Path::new(&m.path).is_file() {
                 Some((PathBuf::from(&m.path), false))
             } else {
-                base.and_then(|b| m.relative.as_deref().and_then(|r| join_relative(b, r))).filter(|p| p.is_file()).map(|p| (p, true))
+                base.and_then(|b| m.relative.as_deref().and_then(|r| join_relative(b, r)))
+                    .filter(|p| p.is_file())
+                    .map(|p| (p, true))
             };
             let status = match found {
                 None => Status::Missing,
                 Some((p, via_relative)) => {
-                    let same = m.fingerprint.as_deref().is_none_or(|fp| fingerprint(&p).is_ok_and(|now| now == fp));
+                    let same = m
+                        .fingerprint
+                        .as_deref()
+                        .is_none_or(|fp| fingerprint(&p).is_ok_and(|now| now == fp));
                     if !same {
                         Status::Changed(p)
                     } else if via_relative {
@@ -109,14 +126,28 @@ pub fn check(s: &Session, base: Option<&Path>) -> Vec<(String, Status)> {
 
 /// The command that points media `id` at `new_path`. A file that does not match the recorded fingerprint is refused unless
 /// `force` is set (the user chose a different file on purpose). Undoable like any edit.
-pub fn relink_command(s: &Session, id: &str, new_path: &Path, base: Option<&Path>, force: bool) -> Result<Command, String> {
-    let m = s.media.iter().find(|m| m.id == id).ok_or_else(|| format!("there is no media {id}"))?;
+pub fn relink_command(
+    s: &Session,
+    id: &str,
+    new_path: &Path,
+    base: Option<&Path>,
+    force: bool,
+) -> Result<Command, String> {
+    let m = s
+        .media
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("there is no media {id}"))?;
     if !new_path.is_file() {
         return Err(format!("{} is not a file", new_path.display()));
     }
-    let fp = fingerprint(new_path).map_err(|e| format!("cannot read {}: {e}", new_path.display()))?;
+    let fp =
+        fingerprint(new_path).map_err(|e| format!("cannot read {}: {e}", new_path.display()))?;
     if !force && m.fingerprint.as_deref().is_some_and(|old| old != fp) {
-        return Err(format!("{} is not the same audio as the media {id} was made from", new_path.display()));
+        return Err(format!(
+            "{} is not the same audio as the media {id} was made from",
+            new_path.display()
+        ));
     }
     let mut next = m.clone();
     next.path = new_path.display().to_string();
@@ -139,7 +170,10 @@ pub struct Wanted {
 pub fn search(wanted: &[Wanted], folders: &[PathBuf]) -> HashMap<String, PathBuf> {
     let mut by_name: HashMap<String, Vec<&Wanted>> = HashMap::new();
     for w in wanted {
-        by_name.entry(w.file_name.to_lowercase()).or_default().push(w);
+        by_name
+            .entry(w.file_name.to_lowercase())
+            .or_default()
+            .push(w);
     }
     let mut found: HashMap<String, PathBuf> = HashMap::new();
     let mut seen = 0usize;
@@ -148,7 +182,9 @@ pub fn search(wanted: &[Wanted], folders: &[PathBuf]) -> HashMap<String, PathBuf
         if found.len() == wanted.len() {
             break;
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         let mut subdirs = Vec::new();
         for e in rd.flatten() {
             seen += 1;
@@ -162,14 +198,19 @@ pub fn search(wanted: &[Wanted], folders: &[PathBuf]) -> HashMap<String, PathBuf
                     subdirs.push((p, depth + 1));
                 }
             } else if ft.is_file() {
-                let Some(cands) = by_name.get(&e.file_name().to_string_lossy().to_lowercase()) else { continue };
+                let Some(cands) = by_name.get(&e.file_name().to_string_lossy().to_lowercase())
+                else {
+                    continue;
+                };
                 let size = e.metadata().map(|m| m.len()).ok();
                 let mut fp: Option<String> = None;
                 for w in cands {
                     if found.contains_key(&w.key) {
                         continue;
                     }
-                    let want_size = w.size.or_else(|| w.fingerprint.as_deref().and_then(size_of_fingerprint));
+                    let want_size = w
+                        .size
+                        .or_else(|| w.fingerprint.as_deref().and_then(size_of_fingerprint));
                     if want_size.is_some() && want_size != size {
                         continue;
                     }
@@ -190,14 +231,26 @@ pub fn search(wanted: &[Wanted], folders: &[PathBuf]) -> HashMap<String, PathBuf
 
 /// Look for the session's missing media in `folders`. Returns one batch command that relinks everything that was found
 /// (one undo step), or None when nothing was.
-pub fn relink_missing(s: &Session, base: Option<&Path>, folders: &[PathBuf]) -> Result<Option<Command>, String> {
+pub fn relink_missing(
+    s: &Session,
+    base: Option<&Path>,
+    folders: &[PathBuf],
+) -> Result<Option<Command>, String> {
     let wanted: Vec<Wanted> = check(s, base)
         .into_iter()
         .filter(|(_, st)| *st == Status::Missing)
         .filter_map(|(id, _)| {
             let m = s.media.iter().find(|m| m.id == id)?;
-            let name = Path::new(&m.path).file_name()?.to_string_lossy().to_string();
-            Some(Wanted { key: id, file_name: name, size: None, fingerprint: m.fingerprint.clone() })
+            let name = Path::new(&m.path)
+                .file_name()?
+                .to_string_lossy()
+                .to_string();
+            Some(Wanted {
+                key: id,
+                file_name: name,
+                size: None,
+                fingerprint: m.fingerprint.clone(),
+            })
         })
         .collect();
     let found = search(&wanted, folders);
@@ -226,7 +279,13 @@ pub fn resolve_queue(p: &Playback, base: &Path) -> (Vec<String>, usize) {
             if Path::new(abs).is_file() {
                 return abs.clone();
             }
-            if let Some(found) = p.queue_relative.get(i).and_then(|r| r.as_deref()).and_then(|r| join_relative(base, r)).filter(|f| f.is_file()) {
+            if let Some(found) = p
+                .queue_relative
+                .get(i)
+                .and_then(|r| r.as_deref())
+                .and_then(|r| join_relative(base, r))
+                .filter(|f| f.is_file())
+            {
                 return found.display().to_string();
             }
             missing += 1;
@@ -238,7 +297,10 @@ pub fn resolve_queue(p: &Playback, base: &Path) -> (Vec<String>, usize) {
 
 /// The relative paths to store beside a queue: only for files that lie inside `base`.
 pub fn relative_queue(queue: &[String], base: &Path) -> Vec<Option<String>> {
-    queue.iter().map(|q| relative_to(Path::new(q), base)).collect()
+    queue
+        .iter()
+        .map(|q| relative_to(Path::new(q), base))
+        .collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -268,13 +330,29 @@ fn unique_name(wanted: &str, taken: &mut Vec<String>) -> String {
 /// Copy `sources` into `dest_dir`, once each, giving different files with the same name different names. Every copy is
 /// written to a temporary file, checked against the source by fingerprint, and renamed into place; a file already there with
 /// the same fingerprint is not copied again. Returns where each source went.
-fn collect(sources: &[PathBuf], dest_dir: &Path) -> Result<(HashMap<PathBuf, PathBuf>, Report), String> {
-    std::fs::create_dir_all(dest_dir).map_err(|e| format!("cannot create {}: {e}", dest_dir.display()))?;
+fn collect(
+    sources: &[PathBuf],
+    dest_dir: &Path,
+) -> Result<(HashMap<PathBuf, PathBuf>, Report), String> {
+    std::fs::create_dir_all(dest_dir)
+        .map_err(|e| format!("cannot create {}: {e}", dest_dir.display()))?;
     let mut map: HashMap<PathBuf, PathBuf> = HashMap::new();
     let mut report = Report::default();
-    let mut taken: Vec<String> = std::fs::read_dir(dest_dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let mut taken: Vec<String> = std::fs::read_dir(dest_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
     // what is in the folder already, fingerprinted once, and added to as files are copied in
-    let mut in_folder: Vec<(PathBuf, String)> = std::fs::read_dir(dest_dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_none_or(|e| e != "part")).filter_map(|p| fingerprint(&p).ok().map(|f| (p, f))).collect();
+    let mut in_folder: Vec<(PathBuf, String)> = std::fs::read_dir(dest_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_none_or(|e| e != "part"))
+        .filter_map(|p| fingerprint(&p).ok().map(|f| (p, f)))
+        .collect();
     for src in sources {
         let key = src.canonicalize().unwrap_or_else(|_| src.clone());
         if map.contains_key(&key) {
@@ -285,7 +363,10 @@ fn collect(sources: &[PathBuf], dest_dir: &Path) -> Result<(HashMap<PathBuf, Pat
             continue;
         }
         let fp = fingerprint(src).map_err(|e| format!("cannot read {}: {e}", src.display()))?;
-        let file_name = src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "media".into());
+        let file_name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "media".into());
         // the same audio is already in the folder, under whatever name: use it
         if let Some((p, _)) = in_folder.iter().find(|(_, f)| *f == fp) {
             report.already_there += 1;
@@ -295,13 +376,15 @@ fn collect(sources: &[PathBuf], dest_dir: &Path) -> Result<(HashMap<PathBuf, Pat
         let name = unique_name(&file_name, &mut taken);
         let dst = dest_dir.join(&name);
         let tmp = dest_dir.join(format!("{name}.part"));
-        let r = std::fs::copy(src, &tmp).map_err(|e| e.to_string()).and_then(|bytes| {
-            if fingerprint(&tmp).map_err(|e| e.to_string())? != fp {
-                return Err("the copy does not match the original".to_string());
-            }
-            std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
-            Ok(bytes)
-        });
+        let r = std::fs::copy(src, &tmp)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                if fingerprint(&tmp).map_err(|e| e.to_string())? != fp {
+                    return Err("the copy does not match the original".to_string());
+                }
+                std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
+                Ok(bytes)
+            });
         match r {
             Ok(bytes) => {
                 report.copied += 1;
@@ -321,8 +404,20 @@ fn collect(sources: &[PathBuf], dest_dir: &Path) -> Result<(HashMap<PathBuf, Pat
 /// Make the project portable: copy every file it uses (the media pool and the playback queue) into `dest_dir/Media`, save a
 /// session file beside it that refers to the copies by relative path, and return that session and what was done. Sources that
 /// cannot be found are reported and left unchanged in the session. The original files and session are not touched.
-pub fn consolidate(s: &Session, dest_dir: &Path, file_stem: &str) -> Result<(PathBuf, Session, Report), String> {
-    if file_stem.is_empty() || file_stem.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0')) || file_stem.starts_with('.') {
+pub fn consolidate(
+    s: &Session,
+    dest_dir: &Path,
+    file_stem: &str,
+) -> Result<(PathBuf, Session, Report), String> {
+    if file_stem.is_empty()
+        || file_stem.chars().any(|c| {
+            matches!(
+                c,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+            )
+        })
+        || file_stem.starts_with('.')
+    {
         return Err("the project file name cannot contain path characters".into());
     }
     // absolute without resolving links, so the stored paths are the ordinary ones, not the verbatim `\?\` form

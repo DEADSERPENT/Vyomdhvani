@@ -37,7 +37,7 @@ const inv = (cmd, args) => page.evaluate((c, a) => window.__TAURI_INTERNALS__.in
 const op = (o) => inv("studio_do", { op: o });
 
 say(`Studio features in the real application, ${new Date().toDateString()}: ${path.basename(exe)} (Windows, WebView2), ${files.length} real tracks from Test Audio, volume 5 %.`);
-await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("03"))?.click());
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("02"))?.click());
 await wait(600);
 let d = await inv("studio_import", { paths: files, at: null });
 const audio = d.tracks.filter((t) => t.kind === "audio");
@@ -78,9 +78,9 @@ const rate = d.sampleRate;
 d = await inv("studio_set_loop", { range: [rate * 1, rate * 3] });
 check("a loop range is set on the work", d.loopRange && d.loopRange[0] === rate && d.loopRange[1] === rate * 3);
 // the interface reads the work again when the Studio opens; Play on the Studio hands the work to the engine and plays it from the start
-await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("01"))?.click());
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("08"))?.click());
 await wait(500);
-await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("03"))?.click());
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("02"))?.click());
 await wait(1200);
 await page.evaluate(() => document.querySelector('button[aria-label="Play"]')?.click());
 const positions = await page.evaluate(async () => {

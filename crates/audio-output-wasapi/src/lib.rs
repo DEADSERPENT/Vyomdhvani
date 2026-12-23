@@ -9,9 +9,13 @@ mod stream;
 mod volume;
 mod watch;
 
-pub use capture::{open_capture, qpc_now_100ns, CaptureData, CaptureHandle, CaptureSource};
+pub use capture::{
+    open_capture, open_capture_stream, qpc_now_100ns, CaptureData, CaptureHandle, CapturePacket,
+    CaptureSink, CaptureSource, SinkFactory,
+};
 pub use device::{
-    list_devices, probe_device, DeviceInfo, EnginePeriods, FormatProbe, ProbeReport, Support,
+    list_devices, list_inputs, probe_device, DeviceInfo, EnginePeriods, FormatProbe, InputInfo,
+    ProbeReport, Support,
 };
 pub use stream::{
     open_stream, ClockReading, RenderCallback, StreamHandle, StreamInfo, StreamOptions,
@@ -116,6 +120,7 @@ impl FormatInfo {
             ChannelLayout::Surround51Side,
             ChannelLayout::Surround71,
             ChannelLayout::Surround71Wide,
+            ChannelLayout::Surround714,
         ]
         .into_iter()
         .find(|l| {

@@ -28,6 +28,7 @@ export function channelNames(layout: string | null | undefined): string[] {
   switch (layout) {
     case "5.1": return ["FL", "FR", "FC", "LFE", "BL", "BR"];
     case "7.1": return ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"];
+    case "7.1.4": return ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR", "TFL", "TFR", "TBL", "TBR"];
     case "mono": return ["FC"];
     default: return ["FL", "FR"];
   }

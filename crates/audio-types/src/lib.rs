@@ -15,6 +15,10 @@ pub enum SpeakerPosition {
     SideRight,
     FrontLeftOfCenter,
     FrontRightOfCenter,
+    TopFrontLeft,
+    TopFrontRight,
+    TopBackLeft,
+    TopBackRight,
 }
 
 impl SpeakerPosition {
@@ -31,6 +35,10 @@ impl SpeakerPosition {
             Self::SideRight => 0x400,
             Self::FrontLeftOfCenter => 0x40,
             Self::FrontRightOfCenter => 0x80,
+            Self::TopFrontLeft => 0x1000,
+            Self::TopFrontRight => 0x4000,
+            Self::TopBackLeft => 0x8000,
+            Self::TopBackRight => 0x20000,
         }
     }
 
@@ -46,6 +54,10 @@ impl SpeakerPosition {
             Self::SideRight => "SR",
             Self::FrontLeftOfCenter => "FLC",
             Self::FrontRightOfCenter => "FRC",
+            Self::TopFrontLeft => "TFL",
+            Self::TopFrontRight => "TFR",
+            Self::TopBackLeft => "TBL",
+            Self::TopBackRight => "TBR",
         }
     }
 }
@@ -64,6 +76,8 @@ pub enum ChannelLayout {
     Surround71,
     /// Windows 7.1 wide `0xFF`: FL FR FC LFE BL BR FLC FRC.
     Surround71Wide,
+    /// 7.1 with four overhead speakers (`0x2D63F`): FL FR FC LFE BL BR SL SR TFL TFR TBL TBR.
+    Surround714,
 }
 
 impl ChannelLayout {
@@ -94,6 +108,20 @@ impl ChannelLayout {
                 FrontLeftOfCenter,
                 FrontRightOfCenter,
             ],
+            Self::Surround714 => &[
+                FrontLeft,
+                FrontRight,
+                FrontCenter,
+                Lfe,
+                BackLeft,
+                BackRight,
+                SideLeft,
+                SideRight,
+                TopFrontLeft,
+                TopFrontRight,
+                TopBackLeft,
+                TopBackRight,
+            ],
         }
     }
 
@@ -112,6 +140,7 @@ impl ChannelLayout {
             2 => Some(Self::Stereo),
             6 => Some(Self::Surround51),
             8 => Some(Self::Surround71),
+            12 => Some(Self::Surround714),
             _ => None,
         }
     }
@@ -126,6 +155,7 @@ impl fmt::Display for ChannelLayout {
             Self::Surround51Side => "5.1 (side)",
             Self::Surround71 => "7.1",
             Self::Surround71Wide => "7.1 (wide)",
+            Self::Surround714 => "7.1.4",
         };
         f.write_str(s)
     }
@@ -204,6 +234,7 @@ mod tests {
         assert_eq!(ChannelLayout::Surround51Side.win_channel_mask(), 0x60F);
         assert_eq!(ChannelLayout::Surround71.win_channel_mask(), 0x63F);
         assert_eq!(ChannelLayout::Surround71Wide.win_channel_mask(), 0xFF);
+        assert_eq!(ChannelLayout::Surround714.win_channel_mask(), 0x2D63F);
     }
 
     #[test]

@@ -459,6 +459,14 @@ pub fn standard_speakers(channels: usize) -> Option<Vec<VirtualSpeaker>> {
             s(-90.0),
             s(90.0),
         ]),
+        12 => {
+            let mut v = standard_speakers(8)?;
+            v.extend([-45.0, 45.0, -135.0, 135.0].map(|az| VirtualSpeaker {
+                elevation_deg: 45.0,
+                ..s(az)
+            }));
+            Some(v)
+        }
         _ => None,
     }
 }

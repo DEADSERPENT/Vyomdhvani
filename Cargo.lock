@@ -248,6 +248,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio-record"
+version = "0.1.0"
+dependencies = [
+ "audio-encode",
+ "audio-output-wasapi",
+ "audio-types",
+ "rtrb",
+]
+
+[[package]]
 name = "audio-resample"
 version = "0.1.0"
 dependencies = [
@@ -280,6 +290,7 @@ name = "audio-timeline"
 version = "0.1.0"
 dependencies = [
  "audio-decode",
+ "audio-dsp",
  "audio-resample",
  "audio-types",
  "session-model",
@@ -4265,12 +4276,14 @@ dependencies = [
  "audio-decode",
  "audio-diagnostics",
  "audio-dsp",
+ "audio-encode",
  "audio-engine",
  "audio-export",
  "audio-graph",
  "audio-hwtest",
  "audio-io",
  "audio-output-wasapi",
+ "audio-record",
  "audio-resample",
  "audio-sofa",
  "audio-spatial",

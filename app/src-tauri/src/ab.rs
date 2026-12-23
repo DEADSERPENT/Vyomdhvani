@@ -95,6 +95,46 @@ pub fn measure_match(
     })
 }
 
+/// The gain that makes the untouched programme as loud as `mode` makes it, so a spatial mode can be compared with the
+/// original by what it does rather than by how loud it is. The sound settings are the same in both.
+pub fn measure_mode_match(
+    src: &AudioBuffer,
+    mode: SpatialMode,
+    layout: ChannelLayout,
+    bypass_layout: ChannelLayout,
+    params: GraphParams,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<AbMatch, String> {
+    let win = window(src);
+    if win.samples.is_empty() {
+        return Err("there is no audio to measure".into());
+    }
+    let render = |mode: SpatialMode, layout: ChannelLayout| -> Result<f64, String> {
+        let mut cfg = GraphConfig::new(mode);
+        cfg.params = GraphParams {
+            limiter_enabled: false,
+            ..params
+        };
+        let out = audio_export::render_offline_ctl(&win, cfg, layout, cancel, &mut |_| {})
+            .map_err(|e| e.to_string())?;
+        audio_analysis::measure_loudness(&out)
+            .integrated
+            .ok_or_else(|| {
+                "the programme is too quiet or too short to measure loudness".to_string()
+            })
+    };
+    let processed_lufs = render(mode, layout)?;
+    let raw_lufs = render(SpatialMode::Bypass, bypass_layout)?;
+    Ok(AbMatch {
+        processed_lufs,
+        raw_lufs,
+        match_db: (processed_lufs - raw_lufs).clamp(-MAX_MATCH_DB, MAX_MATCH_DB),
+        measured_secs: win.samples.len() as f64
+            / win.spec.channels.max(1) as f64
+            / win.spec.sample_rate as f64,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

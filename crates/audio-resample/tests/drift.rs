@@ -40,8 +40,14 @@ fn without_a_controller_two_clocks_a_hundred_ppm_apart_run_the_buffer_empty_with
 fn the_controller_holds_the_buffer_at_its_target_for_offsets_either_way_over_two_hours() {
     for ppm in [-300.0, -100.0, -20.0, 20.0, 100.0, 300.0] {
         let (end, worst) = simulate(ppm, 7200.0, true);
-        assert!(worst < 2400.0, "{ppm} ppm: the level swung {worst} frames from target");
-        assert!(end.abs() < 24.0, "{ppm} ppm: ended {end} frames from target (half a millisecond is 24)");
+        assert!(
+            worst < 2400.0,
+            "{ppm} ppm: the level swung {worst} frames from target"
+        );
+        assert!(
+            end.abs() < 24.0,
+            "{ppm} ppm: ended {end} frames from target (half a millisecond is 24)"
+        );
     }
 }
 
@@ -86,8 +92,15 @@ fn trimming_the_ratio_while_streaming_changes_the_output_count_by_the_trim_and_a
     let trimmed_out = (out.len() - before) as f64;
     let expected = trimmed_in * 1.01;
     // the converter holds back up to one chunk (1024 frames) of input, so the count is right to within a chunk
-    assert!((trimmed_out - expected).abs() < 1100.0, "out {trimmed_out}, expected about {expected}");
+    assert!(
+        (trimmed_out - expected).abs() < 1100.0,
+        "out {trimmed_out}, expected about {expected}"
+    );
     // a 1 kHz tone at 0.5 changes by at most 0.5 * 2 pi 1000 / 48000 = 0.065 per frame; a click would be far larger
-    let worst = out.windows(2).skip(2000).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    let worst = out
+        .windows(2)
+        .skip(2000)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0f32, f32::max);
     assert!(worst < 0.07, "largest step {worst}");
 }

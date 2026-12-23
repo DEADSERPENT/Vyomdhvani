@@ -73,7 +73,7 @@ function ensureTicker() {
       error: null,
       latencyFrames: sim.params?.limiterEnabled === false ? 0 : 72,
       stream: `Speakers (Realtek(R) Audio) | 48000 Hz, ${n} ch, 32-bit float`,
-      orbitPhase: sim.mode.kind === "orbit" || sim.mode.kind === "binauralOrbit" ? (sim.t * 2 * Math.PI / (sim.mode.periodSecs || 20)) % (2 * Math.PI) : null,
+      orbitPhase: sim.mode.kind === "orbit" || sim.mode.kind === "binauralOrbit" ? (sim.t * 2 * Math.PI / (sim.mode.periodSecs || 20)) % (2 * Math.PI) : sim.mode.kind === "space3d" && sim.mode.motion === "rotate" ? (((sim.mode.turnDir === "left" ? -1 : 1) * sim.t * 2 * Math.PI / sim.mode.turnSecs) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) : null,
     };
     emit("engine-status", status);
   }, 33);
@@ -190,7 +190,7 @@ const MOCK_DEVICE_IDS = [
 
 export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   await sleep(30);
-  if (cmd.startsWith("studio_")) {
+  if (cmd.startsWith("studio_") || cmd.startsWith("record_")) {
     const r = studioMock(cmd, a);
     // the studio's timeline is what the engine plays once it is prepared
     if (cmd === "studio_prepare") { sim.track = r as Track; sim.pos = 0; sim.state = "paused"; }
@@ -473,6 +473,8 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
       if (sim.track) sim.track = { ...sim.track, outputLayout: sim.output };
       return sim.track;
     case "set_params": sim.params = a.params as Params; return null;
+    case "set_monitor": return null;
+    case "ab_modes": return { matchDb: -1.5 };
     case "eq_response": return mockEq(a.bands as Band[], Number(a.points), Number(a.sampleRate));
     case "waveform": {
       const bins = Number(a.bins);
@@ -512,10 +514,10 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
           }
           const bad = inputs[i].includes("Third");
           results.push(bad
-            ? { input: inputs[i], output: "", ok: false, error: "unsupported or unrecognised file: demo failure", channels: 0, sampleRate: 0, bits: 0, isFloat: false, channelMask: 0, frames: 0, durationSecs: 0, truePeakDb: -120, samplePeakDb: -120, integratedLufs: null, loudnessRangeLu: null }
+            ? { input: inputs[i], output: "", ok: false, error: "unsupported or unrecognised file: demo failure", channels: 0, sampleRate: 0, bits: 0, isFloat: false, channelMask: 0, frames: 0, durationSecs: 0, truePeakDb: -120, samplePeakDb: -120, integratedLufs: null, loudnessRangeLu: null , limited: true}
             : { input: inputs[i], output: String(a.outputFile ?? a.outputDir + "\\" + inputs[i].split(/[\\/]/).pop()), ok: true, error: null, channels: a.layout ? mockArrayChannels(String(a.layout)) : five ? 6 : 2,
                 sampleRate: (a.rate as number | null) ?? 44100, bits: format.endsWith("16") ? 16 : format.endsWith("24") ? 24 : 32, isFloat: format === "float32",
-                channelMask: a.layout ? 0 : five ? 0x3f : 0x3, frames: 8_262_840, durationSecs: 187.4, truePeakDb: -1.04 - i * 0.3, samplePeakDb: -1.3 - i * 0.3, integratedLufs: a.layout ? null : -13.6 - i * 0.4, loudnessRangeLu: a.layout ? null : 5.1 });
+                channelMask: a.layout ? 0 : five ? 0x3f : 0x3, frames: 8_262_840, durationSecs: 187.4, truePeakDb: -1.04 - i * 0.3, samplePeakDb: -1.3 - i * 0.3, integratedLufs: a.layout ? null : -13.6 - i * 0.4, loudnessRangeLu: a.layout ? null : 5.1 , limited: true});
         }
         emit("export-progress", { state: "done", jobIndex: inputs.length - 1, jobCount: inputs.length, file: "", fraction: 1, results });
       })();

@@ -15,11 +15,18 @@ pub const DEFAULT_KEEP: usize = 20;
 pub const TEMPLATE_EXTENSION: &str = "vydtemplate";
 
 fn safe_component(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-') && !s.starts_with('.')
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+        && !s.starts_with('.')
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +49,10 @@ pub struct Backups {
 
 impl Backups {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into(), keep: DEFAULT_KEEP }
+        Self {
+            dir: dir.into(),
+            keep: DEFAULT_KEEP,
+        }
     }
 
     pub fn with_keep(mut self, keep: usize) -> Self {
@@ -74,13 +84,23 @@ impl Backups {
     fn info(project: &str, version: u64, created: u64, path: PathBuf) -> Option<BackupInfo> {
         let s = crate::load(&path).ok()?;
         let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Some(BackupInfo { project: project.into(), name: s.name, version, created, path, bytes })
+        Some(BackupInfo {
+            project: project.into(),
+            name: s.name,
+            version,
+            created,
+            path,
+            bytes,
+        })
     }
 
     /// Back up a session. Returns the new backup, or None when the newest backup of this project is already identical.
     pub fn create(&self, s: &Session) -> Result<Option<BackupInfo>, String> {
         if !safe_component(&s.id) {
-            return Err("a session needs an id made of letters, digits, '.', '_' or '-' to be backed up".into());
+            return Err(
+                "a session needs an id made of letters, digits, '.', '_' or '-' to be backed up"
+                    .into(),
+            );
         }
         crate::to_text(s)?;
         let files = self.files(&s.id);
@@ -96,10 +116,13 @@ impl Backups {
                 return Ok(None);
             }
         }
-        std::fs::create_dir_all(self.project_dir(&s.id)).map_err(|e| format!("cannot create the backup folder: {e}"))?;
+        std::fs::create_dir_all(self.project_dir(&s.id))
+            .map_err(|e| format!("cannot create the backup folder: {e}"))?;
         let version = files.last().map_or(1, |(v, _, _)| v + 1);
         let created = now_secs();
-        let path = self.project_dir(&s.id).join(format!("backup-{version:06}-{created}.vydsession"));
+        let path = self
+            .project_dir(&s.id)
+            .join(format!("backup-{version:06}-{created}.vydsession"));
         crate::save(&path, s)?;
         self.prune(&s.id);
         Ok(Self::info(&s.id, version, created, path))
@@ -119,8 +142,20 @@ impl Backups {
                 .filter(|n| safe_component(n))
                 .collect(),
         };
-        let mut all: Vec<BackupInfo> = projects.iter().flat_map(|p| self.files(p).into_iter().filter_map(|(v, c, path)| Self::info(p, v, c, path))).collect();
-        all.sort_by(|a, b| b.created.cmp(&a.created).then(b.version.cmp(&a.version)).then(a.project.cmp(&b.project)));
+        let mut all: Vec<BackupInfo> = projects
+            .iter()
+            .flat_map(|p| {
+                self.files(p)
+                    .into_iter()
+                    .filter_map(|(v, c, path)| Self::info(p, v, c, path))
+            })
+            .collect();
+        all.sort_by(|a, b| {
+            b.created
+                .cmp(&a.created)
+                .then(b.version.cmp(&a.version))
+                .then(a.project.cmp(&b.project))
+        });
         all
     }
 
@@ -136,8 +171,13 @@ impl Backups {
     }
 
     fn inside(&self, path: &Path) -> Result<(), String> {
-        let root = self.dir.canonicalize().map_err(|_| "there are no backups".to_string())?;
-        let p = path.canonicalize().map_err(|_| "that backup is not there".to_string())?;
+        let root = self
+            .dir
+            .canonicalize()
+            .map_err(|_| "there are no backups".to_string())?;
+        let p = path
+            .canonicalize()
+            .map_err(|_| "that backup is not there".to_string())?;
         if p.starts_with(&root) && p.extension().is_some_and(|e| e == "vydsession") {
             Ok(())
         } else {
@@ -169,7 +209,12 @@ pub struct Templates {
 /// A template name becomes a file name, so it is limited to letters, digits, spaces, '.', '_' and '-'.
 fn template_name_ok(n: &str) -> bool {
     let t = n.trim();
-    !t.is_empty() && t.chars().count() <= 64 && t == n && !t.starts_with('.') && t.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '.' || c == '_' || c == '-')
+    !t.is_empty()
+        && t.chars().count() <= 64
+        && t == n
+        && !t.starts_with('.')
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || c == ' ' || c == '.' || c == '_' || c == '-')
 }
 
 /// The session with its content removed and its structure and settings kept.
@@ -215,11 +260,17 @@ impl Templates {
         if path.exists() && !overwrite {
             return Err(format!("a template called {name} already exists"));
         }
-        std::fs::create_dir_all(&self.dir).map_err(|e| format!("cannot create the templates folder: {e}"))?;
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("cannot create the templates folder: {e}"))?;
         let t = strip_to_template(s, name);
         validate(&t)?;
         crate::save(&path, &t)?;
-        Ok(TemplateInfo { name: name.into(), path, modified: now_secs(), tracks: t.tracks.len() })
+        Ok(TemplateInfo {
+            name: name.into(),
+            path,
+            modified: now_secs(),
+            tracks: t.tracks.len(),
+        })
     }
 
     pub fn load(&self, name: &str) -> Result<Session, String> {
@@ -239,8 +290,20 @@ impl Templates {
                 }
                 let name = p.file_stem()?.to_string_lossy().to_string();
                 let s = crate::load(&p).ok()?;
-                let modified = e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-                Some(TemplateInfo { name, path: p, modified, tracks: s.tracks.len() })
+                let modified = e
+                    .metadata()
+                    .ok()?
+                    .modified()
+                    .ok()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs();
+                Some(TemplateInfo {
+                    name,
+                    path: p,
+                    modified,
+                    tracks: s.tracks.len(),
+                })
             })
             .collect();
         v.sort_by_key(|a| a.name.to_lowercase());

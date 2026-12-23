@@ -35,6 +35,7 @@ function SignalPath() {
     mode.kind === "orbit" ? `Orbit ${mode.periodSecs.toFixed(0)} s · mix ${(mode.mix * 100).toFixed(0)}%` :
     mode.kind === "binauralOrbit" ? `HRTF orbit ${mode.periodSecs.toFixed(0)} s · mix ${(mode.mix * 100).toFixed(0)}% · elev ${mode.elevationDeg.toFixed(0)}°` :
     mode.kind === "virtualSurround" ? `Virtual ${mode.layout} (HRTF) · centre ${(mode.centreLevel * 100).toFixed(0)}%` :
+    mode.kind === "space3d" ? `3D · ${mode.scene} scene · ${mode.motion} · ${mode.target === "headphones" ? "HRTF" : `${mode.target} VBAP`}` :
     mode.kind === "objects" ? `3D · ${mode.objects.length} sources · ${mode.target === "headphones" ? "HRTF" : `${mode.target} VBAP`}` :
     `Upmix ${track.outputLayout} · centre ${(mode.centreLevel * 100).toFixed(0)}%`;
 

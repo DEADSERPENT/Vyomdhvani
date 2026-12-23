@@ -8,7 +8,7 @@ import { friendlyError, isDeviceUnavailable } from "./errors";
 import { applyPreset, type EqPreset } from "./eqPresets";
 import { cloneFx } from "./fxDefaults";
 import { emptyHistory, recordEdit, redoStep, undoStep, type History, type Snapshot } from "./history";
-import { findClip, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
+import { findClip, type ArmSetting, type RecordInput, type Recorded, type RecordStatus, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
 import { mergeItems, sanitiseItems, type LibraryItem } from "./library";
 import { formatDiagnostics } from "./diagnostics";
 import { defaultSessionName, type AbMatch, type BackupItem, type RecoveryInfo, type TemplateItem, SESSION_FORMAT, SESSION_VERSION, sessionFileName, type SessionDoc, type StemImport, type StemSet } from "./session";
@@ -17,10 +17,11 @@ import {
   addSpeaker, checkLayout, distanceDelays, domeLayout, layoutFromJson, layoutToJson, PRESETS, removeSpeaker, ringLayout, updateSpeaker,
   type CustomLayout, type LayoutSpeaker,
 } from "./layout";
+import { migrateMode, MONITOR_OFF, SPACE_DEFAULT, UPMIX_DEFAULT, VIRTUAL_DEFAULT, withListenOn, spaceParts } from "./spatial";
 import { useSyncExternalStore } from "react";
 import { bridge } from "../services/audioBridge";
 import type {
-  Analysis, Band, ChannelTestEvent, Device, ExportFormat, ExportProgress, ExportResult, Fx, HrtfStatus, Mode, ModeKind, Params, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Status, SystemVolume, Track, Venue,
+  Analysis, Band, ChannelTestEvent, Device, ExportFormat, ExportProgress, ExportResult, Fx, HrtfStatus, Mode, ModeKind, MonitorState, Params, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Status, SystemVolume, Track, Venue,
 } from "../services/types";
 
 export type PageId = "bench" | "library" | "studio" | "spatial" | "eq" | "dsp" | "mastering" | "devices" | "export" | "guide" | "settings";
@@ -44,9 +45,10 @@ export const DEFAULT_PARAMS: Params = {
 export const DEFAULT_MODES = {
   bypass: { kind: "bypass" } as Mode,
   orbit: { kind: "orbit", periodSecs: 20, mix: 0.5, depth: 0.5 } as Mode,
-  upmix: { kind: "upmix", centreLevel: 0.6, surroundLevel: 0.45, decorrelation: 0.35, lfe: false, layout: "5.1" } as Mode,
+  upmix: UPMIX_DEFAULT as Mode,
+  space3d: SPACE_DEFAULT as Mode,
   binauralOrbit: { kind: "binauralOrbit", periodSecs: 20, mix: 0.6, elevationDeg: 0 } as Mode,
-  virtualSurround: { kind: "virtualSurround", centreLevel: 0.6, surroundLevel: 0.45, decorrelation: 0.35, layout: "5.1" } as Mode,
+  virtualSurround: VIRTUAL_DEFAULT as Mode,
   objects: { kind: "objects", target: "headphones", listenerYaw: 0, objects: defaultObjects(2) } as Mode,
 };
 
@@ -57,6 +59,9 @@ export const DEFAULT_MODES = {
 export function activeCustomLayout<L>(s: { layoutActive: boolean; layout: L | null; mode: Mode }): L | null {
   return s.layoutActive && s.layout && s.mode.kind !== "objects" ? s.layout : null;
 }
+
+/** The queue entry that stands for the Studio's mix instead of a file (MIX_INPUT in app/src-tauri/src/studio.rs). */
+export const STUDIO_MIX = "studio:mix";
 
 export interface ExportJob {
   state: "idle" | "running" | "done" | "cancelled" | "error";
@@ -111,6 +116,12 @@ export interface State {
   track: Track | null;
   mode: Mode;
   modeMemory: Record<ModeKind, Mode>;
+  /** Listening checks in effect; not saved. */
+  monitor: MonitorState;
+  /** For Original, which has no output setting of its own: what the listener is using. */
+  listenOn: "speakers" | "headphones";
+  /** While comparing with Original at matched loudness: what to return to. */
+  modeAb: { mode: Mode; gainDb: number; matchDb: number } | null;
   params: Params;
   /** Windows volume of the selected output (the app has none of its own); null = no control. */
   systemVolume: SystemVolume | null;
@@ -180,6 +191,11 @@ export interface State {
   studioMarker: string | null;
   /** The track the Track panel shows, when no clip is selected. */
   studioTrack: string | null;
+  /** Tracks armed for recording, and the input each records from. */
+  armed: Record<string, ArmSetting>;
+  recordInputs: RecordInput[];
+  /** The recording in progress, or null. */
+  recording: RecordStatus | null;
   /** Folders (bus ids) whose member tracks are folded away in the arrangement. */
   foldedFolders: string[];
 }
@@ -209,7 +225,7 @@ function persist(s: State) {
 const saved = loadSaved();
 
 let state: State = {
-  page: "bench",
+  page: "spatial",
   guideTopic: "overview",
   queue: (saved as { queue?: string[] }).queue ?? [],
   queueIndex: -1,
@@ -221,8 +237,11 @@ let state: State = {
   layoutFuture: [],
   status: null,
   track: null,
-  mode: saved.mode ?? DEFAULT_MODES.bypass,
-  modeMemory: { ...DEFAULT_MODES, ...(saved.modeMemory ?? {}) },
+  mode: migrateMode(saved.mode ?? DEFAULT_MODES.bypass),
+  modeMemory: Object.fromEntries(Object.entries({ ...DEFAULT_MODES, ...(saved.modeMemory ?? {}) }).map(([k, m]) => [k, k === "orbit" || k === "binauralOrbit" ? m : migrateMode(m)])) as Record<ModeKind, Mode>,
+  monitor: MONITOR_OFF,
+  listenOn: "speakers",
+  modeAb: null,
   params: { ...DEFAULT_PARAMS, ...(saved.params ?? {}) },
   systemVolume: null,
   waveform: null,
@@ -270,6 +289,9 @@ let state: State = {
   studioCursor: 0,
   studioMarker: null,
   studioTrack: null,
+  armed: {},
+  recordInputs: [],
+  recording: null,
   foldedFolders: [],
 };
 
@@ -457,6 +479,43 @@ function wrapLoopPosition(status: Status): Status {
   const b = Math.min(r[1], s.studio.end) / rate;
   if (b <= a || loopOrigin >= b || raw < b) return status;
   return { ...status, positionSecs: a + ((raw - a) % (b - a)) };
+}
+
+// ---- recording
+
+let recordBusy = false;
+let recordTimer: ReturnType<typeof setInterval> | undefined;
+
+function showRecorded(done: Recorded, message: string) {
+  store.set({ studio: done.studio });
+  notify(done.warnings.length ? done.warnings.join(" · ") : message, done.warnings.length ? "error" : "info");
+}
+
+async function startRecording() {
+  const s = store.get();
+  const doc = s.studio;
+  if (!doc) return;
+  const arms = doc.tracks.filter((t) => t.kind === "audio" && s.armed[t.id]).map((t) => ({ track: t.id, ...s.armed[t.id] }));
+  if (!arms.length) return notify("Arm a track (R) before recording.", "error");
+  const at = Math.round(s.track?.path === "Timeline" && s.status ? s.status.positionSecs * doc.sampleRate : s.studioCursor);
+  // the engine holds the timeline, so the other tracks are heard while recording
+  if (doc.end > 0 && !(await actions.studioPrepare())) return;
+  const recording = await guarded("Recording", () => bridge.recordStart(arms, at));
+  if (!recording) return;
+  store.set({ recording, studioCursor: recording.at });
+  recordTimer = setInterval(async () => {
+    const next = await bridge.recordStatus().catch(() => null);
+    if (next && store.get().recording) store.set({ recording: next, studioCursor: next.at + next.frames });
+  }, 100);
+}
+
+async function stopRecording() {
+  clearInterval(recordTimer);
+  const done = await guarded("Could not finish the recording", () => bridge.recordStop());
+  store.set({ recording: null });
+  if (!done) return;
+  showRecorded(done, "Recording added to the timeline.");
+  if (store.get().track?.path === "Timeline") await bridge.studioPrepare().catch(() => {});
 }
 
 export const actions = {
@@ -702,7 +761,8 @@ export const actions = {
   /** Put a session's settings, speaker array, HRTF choice and queue into the engine and the interface. */
   async applySession(session: SessionDoc, missing: string[], message: string) {
     const s = store.get();
-    store.set({ mode: session.mode, modeMemory: { ...s.modeMemory, [session.mode.kind]: session.mode } });
+    const restored = migrateMode(session.mode);
+    store.set({ mode: restored, modeMemory: { ...s.modeMemory, [restored.kind]: restored } });
     pushMode(session.mode);
     actions.patchParams(session.params);
     actions.clearHistory();
@@ -734,6 +794,44 @@ export const actions = {
   async studioLoad() {
     const studio = await guarded(null, () => bridge.studioState());
     if (studio) store.set({ studio });
+  },
+
+  /** Arm a track for recording, or disarm it. */
+  toggleArm(id: string) {
+    if (store.get().recording) return;
+    const armed = { ...store.get().armed };
+    if (armed[id]) delete armed[id];
+    else armed[id] = { input: null, first: 0, channels: 0 };
+    store.set({ armed });
+  },
+
+  setArm(id: string, setting: ArmSetting) {
+    store.set({ armed: { ...store.get().armed, [id]: setting } });
+  },
+
+  async loadRecordInputs() {
+    const recordInputs = await guarded(null, () => bridge.recordInputs());
+    if (recordInputs) store.set({ recordInputs });
+  },
+
+  /** Record on the armed tracks from the playhead, or stop and put the takes on the timeline. */
+  async toggleRecord() {
+    if (recordBusy) return;
+    recordBusy = true;
+    try {
+      if (store.get().recording) await stopRecording();
+      else await startRecording();
+    } finally {
+      recordBusy = false;
+    }
+  },
+
+  /** Bring back the takes of a recording that a killed run never finished. */
+  async recoverRecording() {
+    const done = await guarded("Could not recover the last recording", () => bridge.recordRecover());
+    if (!done) return;
+    showRecorded(done, "The unfinished recording is back on the timeline.");
+    actions.setPage("studio");
   },
 
   /** Make the engine hold the studio's timeline so the transport plays it. Returns false when that failed. */
@@ -963,6 +1061,8 @@ export const actions = {
   async checkStudioRecovery() {
     const found = await guarded(null, () => bridge.studioRecoveryPending());
     if (found) store.set({ studioRecovery: found });
+    // the takes of an unfinished recording go on top of the recovered session, so they wait for that answer
+    else await actions.recoverRecording();
   },
 
   /** Bring the studio's unsaved work back (its audio is read again) and show it, or leave it behind for good. */
@@ -971,12 +1071,14 @@ export const actions = {
     if (restore) store.set({ busy: "Restoring" });
     try {
       const studio = await guarded(restore ? "Could not restore the studio work" : null, () => bridge.studioRecoveryResolve(restore));
-      if (!studio || !restore) return;
+      if (!studio) return;
+      if (!restore) return void (await actions.recoverRecording());
       store.set({ studio, studioSel: null });
       actions.setPage("studio");
       await bridge.studioPrepare().catch(() => {});
       const lost = studio.missing.length;
       notify(lost ? `Studio work restored. ${lost} audio file${lost === 1 ? " is" : "s are"} missing from disk.` : "Studio work restored", lost ? "error" : "info");
+      await actions.recoverRecording();
     } finally {
       if (restore) store.set({ busy: null });
     }
@@ -1308,9 +1410,27 @@ export const actions = {
     if (cur) await guarded(null, () => bridge.setSystemMute(!cur.muted));
   },
 
+  /** Carry the 3D scene into the object workspace: the front pair of a stereo file starts where the scene had it. */
+  openWorkspace() {
+    const s = store.get();
+    if (s.mode.kind !== "space3d") return;
+    const channels = s.track?.channels ?? 2;
+    const objects = defaultObjects(channels);
+    if (channels === 2) {
+      const parts = spaceParts(s.mode).filter((p) => p.kind === "front");
+      parts.forEach((p, i) => { objects[i] = { ...objects[i], azimuth: p.azimuth, elevation: p.elevation }; });
+    }
+    const target = s.mode.target === "7.1.4" ? "7.1" : s.mode.target;
+    const kept = s.modeMemory.objects as Extract<Mode, { kind: "objects" }>;
+    store.set({ modeMemory: { ...s.modeMemory, objects: { ...kept, objects, target } } });
+    actions.setModeKind("objects");
+  },
+
   setModeKind(kind: ModeKind) {
     actions.exitAb();
-    let mode = store.get().modeMemory[kind];
+    actions.exitModeAb();
+    actions.clearMonitor();
+    let mode = migrateMode(store.get().modeMemory[kind]);
     if (mode.kind === "objects") mode = { ...mode, objects: fitObjects(mode.objects, store.get().track?.channels ?? 2) };
     recorded(() => store.set({ mode, modeMemory: { ...store.get().modeMemory } }));
     persist(store.get());
@@ -1326,6 +1446,7 @@ export const actions = {
 
   patchMode(patch: Partial<Mode>) {
     actions.exitAb();
+    actions.exitModeAb();
     recorded(() => {
       const s = store.get();
       const mode = { ...s.mode, ...patch } as Mode;
@@ -1333,6 +1454,82 @@ export const actions = {
       persist(store.get());
       pushMode(mode);
     });
+  },
+
+  /** Put a whole mode in place (a change of kind, such as moving the upmix onto headphones). */
+  replaceMode(mode: Mode) {
+    actions.exitAb();
+    actions.exitModeAb();
+    actions.clearMonitor();
+    recorded(() => {
+      const s = store.get();
+      store.set({ mode, modeMemory: { ...s.modeMemory, [mode.kind]: mode } });
+      persist(store.get());
+    });
+    void serial(async () => {
+      store.set({ busy: "Rebuilding output" });
+      try {
+        applyTrack(await bridge.setMode(mode));
+      } finally {
+        store.set({ busy: null });
+      }
+    });
+  },
+
+  setListenOn(on: "speakers" | "headphones") {
+    const m = store.get().mode;
+    store.set({ listenOn: on });
+    if (m.kind === "upmix" || m.kind === "virtualSurround") {
+      const next = withListenOn(m, on);
+      if (next.kind !== m.kind) actions.replaceMode(next);
+    } else if (m.kind === "space3d") {
+      const target = on === "headphones" ? "headphones" : m.target === "headphones" ? "5.1" : m.target;
+      if (target !== m.target) actions.patchMode({ target });
+    }
+  },
+
+  // ---- listening checks: what is heard, never what is exported
+  setMonitor(patch: Partial<MonitorState>) {
+    const monitor = { ...store.get().monitor, ...patch };
+    store.set({ monitor });
+    void guarded("Could not change the listening check", () => bridge.setMonitor(monitor));
+  },
+  clearMonitor() {
+    const m = store.get().monitor;
+    if (m.check !== "off" || m.solo || m.mute) actions.setMonitor(MONITOR_OFF);
+  },
+  toggleSpeakerSolo: (channel: number) => actions.setMonitor({ solo: store.get().monitor.solo ^ (1 << channel) }),
+  toggleSpeakerMute: (channel: number) => actions.setMonitor({ mute: store.get().monitor.mute ^ (1 << channel) }),
+
+  // ---- compare the mode with Original at the same loudness
+  async toggleModeAb() {
+    if (store.get().modeAb) return actions.exitModeAb();
+    actions.exitAb();
+    const s = store.get();
+    if (!s.track) return notify("Load a track to compare", "error");
+    if (s.mode.kind === "bypass") return notify("Choose 3D or the upmix to compare it with the original");
+    store.set({ busy: "Measuring loudness" });
+    try {
+      const r = await guarded("Could not measure loudness for the comparison", () => bridge.abModes(s.track!.path, s.mode, s.params));
+      if (!r) return;
+      const now = store.get();
+      store.set({ modeAb: { mode: now.mode, gainDb: now.params.gainDb, matchDb: r.matchDb } });
+      const params = { ...now.params, gainDb: Math.max(-24, Math.min(24, now.params.gainDb + r.matchDb)) };
+      store.set({ params, mode: DEFAULT_MODES.bypass });
+      pushParams(params);
+      void serial(async () => applyTrack(await bridge.setMode(DEFAULT_MODES.bypass)));
+    } finally {
+      store.set({ busy: null });
+    }
+  },
+  exitModeAb() {
+    const s = store.get();
+    if (!s.modeAb) return;
+    const { mode, gainDb } = s.modeAb;
+    const params = { ...s.params, gainDb };
+    store.set({ modeAb: null, mode, params });
+    pushParams(params);
+    void serial(async () => applyTrack(await bridge.setMode(mode)));
   },
 
   // ---- object mode: one source per channel of the file
@@ -1633,14 +1830,15 @@ export const actions = {
     const file = await guarded("Loading preset", () => bridge.loadPreset(name));
     if (!file) return;
     const s = store.get();
-    recorded(() => store.set({ mode: file.mode, modeMemory: { ...s.modeMemory, [file.mode.kind]: file.mode }, params: file.params }), `preset:${file.name}`);
+    const loaded = migrateMode(file.mode);
+    recorded(() => store.set({ mode: loaded, modeMemory: { ...s.modeMemory, [loaded.kind]: loaded }, params: file.params }), `preset:${file.name}`);
     persist(store.get());
     // a slider nudge just before may still have a trailing send queued; it would land after the preset and undo it
     pushParams.cancel();
     pushMode.cancel();
     await serial(async () => {
       await bridge.setParams(file.params);
-      applyTrack(await bridge.setMode(file.mode));
+      applyTrack(await bridge.setMode(loaded));
     });
     notify(`Preset "${file.name}" loaded`);
   },
@@ -1656,6 +1854,21 @@ export const actions = {
     if (!files.length) return;
     const have = new Set(store.get().exportInputs);
     store.set({ exportInputs: [...store.get().exportInputs, ...files.filter((f) => !have.has(f))] });
+  },
+  /** Put the Studio's mix in the queue. */
+  queueStudioMix() {
+    const list = store.get().exportInputs;
+    if (!list.includes(STUDIO_MIX)) store.set({ exportInputs: [STUDIO_MIX, ...list] });
+  },
+  /** From the Studio: open the Export page on the mix. The song that was loaded steps aside; a queue of several files is kept. */
+  exportStudioMix() {
+    const s = store.get();
+    if (!s.studio?.end) return notify("Put a clip on the timeline first", "error");
+    if (s.exportJob.state !== "running") {
+      if (s.exportInputs.length < 2) store.set({ exportInputs: [STUDIO_MIX] });
+      else actions.queueStudioMix();
+    }
+    actions.setPage("export");
   },
   removeExportInput: (path: string) => store.set({ exportInputs: store.get().exportInputs.filter((p) => p !== path) }),
   clearExportInputs: () => store.set({ exportInputs: [] }),
@@ -1726,14 +1939,15 @@ export const actions = {
       if (opts.format.startsWith("flac")) return notify("FLAC cannot carry a custom speaker array. Choose a WAV format.", "error");
     }
     const m = opts.mode ?? s.mode;
-    const suffix = custom ? `_array-${custom.speakers.reduce((n, sp) => Math.max(n, sp.output + 1), 0)}ch` : m.kind === "upmix" ? `_${m.layout}` : m.kind === "virtualSurround" ? `_virtual-${m.layout}` : { orbit: "_orbit", binauralOrbit: "_hrtf-orbit", bypass: "_proc", objects: { headphones: "_objects-hp", "5.1": "_objects-5.1", "7.1": "_objects-7.1" }[(m as { target?: string }).target ?? "headphones"] }[m.kind];
+    const suffix = custom ? `_array-${custom.speakers.reduce((n, sp) => Math.max(n, sp.output + 1), 0)}ch` : m.kind === "upmix" ? `_${m.layout}` : m.kind === "virtualSurround" ? `_virtual-${m.layout}` : { orbit: "_orbit", binauralOrbit: "_hrtf-orbit", bypass: "_proc", space3d: `_3d-${(m as { target?: string }).target === "headphones" ? "hp" : (m as { target?: string }).target}`, objects: { headphones: "_objects-hp", "5.1": "_objects-5.1", "7.1": "_objects-7.1" }[(m as { target?: string }).target ?? "headphones"] }[m.kind];
     let outputFile: string | null = null;
     let outputDir: string | null = null;
     if (opts.outputDir) {
       outputDir = opts.outputDir;
     } else if (inputs.length === 1) {
-      const base = (inputs[0].split(/[\\/]/).pop() ?? "export").replace(/\.[^.]+$/, "");
-      outputFile = await bridge.pickSavePath(`${base}${suffix}.${ext}`);
+      const mix = inputs[0] === STUDIO_MIX;
+      const base = mix ? `${(s.studio?.name || "Untitled").replace(/[^\p{L}\p{N}\-_ ()]/gu, "_")} mix` : (inputs[0].split(/[\\/]/).pop() ?? "export").replace(/\.[^.]+$/, "");
+      outputFile = await bridge.pickSavePath(`${base}${mix && !custom && m.kind === "bypass" ? "" : suffix}.${ext}`);
       if (!outputFile) return;
     } else {
       outputDir = await bridge.pickFolder();

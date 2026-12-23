@@ -420,6 +420,10 @@ fn tp_kernels() -> [[f32; TP_WIDTH]; 3] {
     k
 }
 
+/// When the limiter acts it aims this far under its ceiling (0.2 dB). A moving gain reshapes the wave between samples a little, and
+/// four points between samples can miss the very top of a peak; measured on loud music, that came to 0.17 dB at the most.
+const AIM: f64 = 0.977_237_220_955_810_7;
+
 /// True-peak lookahead brickwall limiter.
 ///
 /// Detection runs on a 4x-oversampled signal, so inter-sample peaks are held to the ceiling, not
@@ -435,9 +439,12 @@ pub struct Limiter {
     delay_pos: usize,
     hist: Vec<f32>, // TP_WIDTH * channels, circular (frame-major)
     hist_pos: usize,
-    kernels: [[f32; TP_WIDTH]; 3],
-    win: Vec<f32>,  // scratch: one channel's TP_WIDTH window
-    req: Vec<f64>,  // n
+    /// For each place in the window, its weight in the three interpolated points (the fourth is unused).
+    kernels: [[f32; 4]; TP_WIDTH],
+    /// The requirements that can still become the window's minimum, oldest first and rising: (frame, gain). Its front is the
+    /// minimum of the last `n`, found without looking through them all.
+    req: std::collections::VecDeque<(u64, f64)>,
+    frame: u64,
     mins: Vec<f64>, // n
     pos: usize,
     sum_mins: f64,
@@ -466,9 +473,12 @@ impl Limiter {
             delay_pos: 0,
             hist: vec![0.0; TP_WIDTH * channels],
             hist_pos: 0,
-            kernels: tp_kernels(),
-            win: vec![0.0; TP_WIDTH],
-            req: vec![1.0; n],
+            kernels: {
+                let k = tp_kernels();
+                std::array::from_fn(|i| [k[0][i], k[1][i], k[2][i], 0.0])
+            },
+            req: std::collections::VecDeque::with_capacity(n + 1),
+            frame: 0,
             mins: vec![1.0; n],
             pos: 0,
             sum_mins: n as f64,
@@ -497,22 +507,31 @@ impl Limiter {
 
     /// True peak (over all channels) of the frame at the centre of the history window: the sample
     /// itself and the three interpolated points between it and the next sample.
-    fn centre_true_peak(&mut self) -> f64 {
+    fn centre_true_peak(&self) -> f64 {
         let ch = self.channels;
         let mut peak = 0.0f32;
+        // oldest frame first; the three points are summed side by side
+        let (new, old) = self.hist.split_at(self.hist_pos * ch);
         for c in 0..ch {
-            // Unroll the circular history into `win`, oldest first.
-            for i in 0..TP_WIDTH {
-                self.win[i] = self.hist[((self.hist_pos + i) % TP_WIDTH) * ch + c];
-            }
-            peak = peak.max(self.win[TP_TAPS - 1].abs());
-            for k in &self.kernels {
-                let mut acc = 0.0f32;
-                for i in 0..TP_WIDTH {
-                    acc += self.win[i] * k[i];
+            let mut acc = [0.0f32; 4];
+            let mut centre = 0.0f32;
+            let mut i = 0;
+            for part in [old, new] {
+                for frame in part.chunks_exact(ch) {
+                    let x = frame[c];
+                    if i == TP_TAPS - 1 {
+                        centre = x;
+                    }
+                    let k = &self.kernels[i];
+                    for (a, k) in acc.iter_mut().zip(k) {
+                        *a += x * k;
+                    }
+                    i += 1;
                 }
-                peak = peak.max(acc.abs());
             }
+            peak = acc
+                .iter()
+                .fold(peak.max(centre.abs()), |p, a| p.max(a.abs()));
         }
         peak as f64
     }
@@ -533,7 +552,7 @@ impl Limiter {
             // 2. true peak at the window centre (TP_TAPS frames behind the newest sample)
             let peak = self.centre_true_peak();
             let needed = if peak > self.ceiling {
-                self.ceiling / peak
+                self.ceiling * AIM / peak
             } else {
                 1.0
             };
@@ -541,10 +560,17 @@ impl Limiter {
             // 3. attack is instant in `req`; release recovers toward unity but never above `needed`
             self.held_gain =
                 needed.min(self.held_gain + (1.0 - self.held_gain) * (1.0 - self.release));
-            self.req[self.pos] = self.held_gain;
+            while self.req.back().is_some_and(|r| r.1 >= self.held_gain) {
+                self.req.pop_back();
+            }
+            self.req.push_back((self.frame, self.held_gain));
+            if self.req[0].0 + self.n as u64 <= self.frame {
+                self.req.pop_front();
+            }
+            self.frame += 1;
 
             // 4. window-minimum of the requirement over the lookahead, then a box average
-            let m = self.req.iter().fold(1.0f64, |a, &b| a.min(b));
+            let m = self.req[0].1;
             self.sum_mins += m - self.mins[self.pos];
             self.mins[self.pos] = m;
             let gain = (self.sum_mins / self.n as f64).min(1.0);
@@ -571,7 +597,8 @@ impl Limiter {
     pub fn reset(&mut self) {
         self.delay.fill(0.0);
         self.hist.fill(0.0);
-        self.req.fill(1.0);
+        self.req.clear();
+        self.frame = 0;
         self.mins.fill(1.0);
         self.sum_mins = self.n as f64;
         self.held_gain = 1.0;

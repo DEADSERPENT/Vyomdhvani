@@ -111,6 +111,15 @@ def("mode.binauralOrbit.elevationDeg", "Elevation", -60, 60, bin.elevationDeg, "
 def("mode.surround.centreLevel", "Centre extraction", 0, 1, up.centreLevel, "%");
 def("mode.surround.surroundLevel", "Surround level", 0, 1, up.surroundLevel, "%");
 def("mode.surround.decorrelation", "Decorrelation", 0, 1, up.decorrelation, "%", { hint: "All-pass blend on the surround feeds (max ~15 ms delay)" });
+def("mode.surround.rearDelayMs", "Rear delay", 0, 30, 12, "ms", { step: 1, hint: "Delays the surrounds so the front stays in front" });
+def("mode.surround.rearHighCutHz", "Rear tone", 4000, 20000, 7500, "Hz", { taper: "log", step: 100, hint: "Gentle high cut on the surrounds" });
+def("mode.surround.frontWidth", "Front width", 0.5, 1.5, 1, "%", { bipolar: true, hint: "Narrows or widens the front pair around the centre" });
+def("mode.space.width", "Width", 60, 180, 140, "°", { step: 1, hint: "How far apart left and right sit around you" });
+def("mode.space.height", "Height", 0, 45, 15, "°", { step: 1, hint: "Lifts the whole scene" });
+def("mode.space.distance", "Distance", 0.5, 2, 1, "", { step: 0.1, decimals: 1, bipolar: true, hint: "Pushes the scene away or pulls it close" });
+def("mode.space.focus", "Focus", 0, 1, 0.7, "%", { hint: "How much of the middle stays a solid centre in front" });
+def("mode.space.around", "Around", 0, 1, 0.45, "%", { hint: "Ambience sent to the sides and back" });
+def("mode.space.above", "Above", 0, 1, 0, "%", { hint: "Ambience sent to the ceiling, in the Dome scene" });
 def("object.azimuth", "Azimuth", OBJECT_LIMITS.azimuth[0], OBJECT_LIMITS.azimuth[1], 0, "°", { step: 1, signed: true, bipolar: true, hint: "0° is straight ahead, positive is to the right" });
 def("object.elevation", "Elevation", OBJECT_LIMITS.elevation[0], OBJECT_LIMITS.elevation[1], 0, "°", { step: 1, signed: true, bipolar: true });
 def("object.gainDb", "Gain", OBJECT_LIMITS.gainDb[0], OBJECT_LIMITS.gainDb[1], 0, "dB", { step: 0.5, signed: true, bipolar: true });

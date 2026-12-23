@@ -8,34 +8,85 @@
 //! Compound edits (delete a track together with its automation and the sends that point at it, split a clip) are a
 //! [`Command::Batch`]: one history step, all or nothing.
 
-use crate::{validate, Clip, Lane, Marker, Media, Playback, Playlist, Point, Session, Target, TempoPoint, Track};
+use crate::{
+    validate, Clip, Lane, Marker, Media, Playback, Playlist, Point, Session, Target, TempoPoint,
+    Track,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", tag = "do")]
 pub enum Command {
-    SetMeta { name: String, notes: String, sample_rate: u32 },
-    InsertMedia { index: usize, media: Media },
-    RemoveMedia { id: String },
+    SetMeta {
+        name: String,
+        notes: String,
+        sample_rate: u32,
+    },
+    InsertMedia {
+        index: usize,
+        media: Media,
+    },
+    RemoveMedia {
+        id: String,
+    },
     /// Replace a media record by id: a relink, or a refreshed length.
-    SetMedia { media: Media },
-    InsertTrack { index: usize, track: Track },
-    RemoveTrack { id: String },
-    /// Replace everything about a track except its clips: name, gain, pan, mute, solo, colour, folder, output, sends.
-    SetTrack { track: Track },
-    InsertClip { track: String, index: usize, clip: Clip },
-    RemoveClip { id: String },
-    SetClip { clip: Clip },
+    SetMedia {
+        media: Media,
+    },
+    InsertTrack {
+        index: usize,
+        track: Track,
+    },
+    RemoveTrack {
+        id: String,
+    },
+    /// Replace everything about a track except its clips: name, gain, pan, mute, solo, colour, folder, output, sends, strip.
+    SetTrack {
+        track: Track,
+    },
+    InsertClip {
+        track: String,
+        index: usize,
+        clip: Clip,
+    },
+    RemoveClip {
+        id: String,
+    },
+    SetClip {
+        clip: Clip,
+    },
     /// Take a clip off its track and put it at `index` of `track` (the index counts the clips left after it is taken off).
-    MoveClip { id: String, track: String, index: usize },
-    InsertLane { index: usize, lane: Lane },
-    RemoveLane { target: Target },
-    SetLanePoints { target: Target, points: Vec<Point> },
-    SetTempo { points: Vec<TempoPoint> },
-    SetMarkers { markers: Vec<Marker> },
-    SetPlaylists { playlists: Vec<Playlist> },
-    SetPlayback { playback: Playback },
-    Batch { commands: Vec<Command> },
+    MoveClip {
+        id: String,
+        track: String,
+        index: usize,
+    },
+    InsertLane {
+        index: usize,
+        lane: Lane,
+    },
+    RemoveLane {
+        target: Target,
+    },
+    SetLanePoints {
+        target: Target,
+        points: Vec<Point>,
+    },
+    SetTempo {
+        points: Vec<TempoPoint>,
+    },
+    SetMarkers {
+        markers: Vec<Marker>,
+    },
+    SetPlaylists {
+        playlists: Vec<Playlist>,
+    },
+    SetPlayback {
+        playback: Playback,
+    },
+    Batch {
+        commands: Vec<Command>,
+    },
 }
 
 impl Command {
@@ -65,8 +116,25 @@ impl Command {
     }
 
     pub const NAMES: [&'static str; 19] = [
-        "SetMeta", "InsertMedia", "RemoveMedia", "SetMedia", "InsertTrack", "RemoveTrack", "SetTrack", "InsertClip", "RemoveClip", "SetClip", "MoveClip",
-        "InsertLane", "RemoveLane", "SetLanePoints", "SetTempo", "SetMarkers", "SetPlaylists", "SetPlayback", "Batch",
+        "SetMeta",
+        "InsertMedia",
+        "RemoveMedia",
+        "SetMedia",
+        "InsertTrack",
+        "RemoveTrack",
+        "SetTrack",
+        "InsertClip",
+        "RemoveClip",
+        "SetClip",
+        "MoveClip",
+        "InsertLane",
+        "RemoveLane",
+        "SetLanePoints",
+        "SetTempo",
+        "SetMarkers",
+        "SetPlaylists",
+        "SetPlayback",
+        "Batch",
     ];
 
     /// A command that sets a value outright can be merged with the one before it when they edit the same thing: dragging a
@@ -74,13 +142,23 @@ impl Command {
     fn is_absolute(&self) -> bool {
         matches!(
             self,
-            Command::SetMeta { .. } | Command::SetMedia { .. } | Command::SetTrack { .. } | Command::SetClip { .. } | Command::SetLanePoints { .. } | Command::SetTempo { .. } | Command::SetMarkers { .. } | Command::SetPlayback { .. }
+            Command::SetMeta { .. }
+                | Command::SetMedia { .. }
+                | Command::SetTrack { .. }
+                | Command::SetClip { .. }
+                | Command::SetLanePoints { .. }
+                | Command::SetTempo { .. }
+                | Command::SetMarkers { .. }
+                | Command::SetPlayback { .. }
         )
     }
 }
 
 fn track_at(s: &Session, id: &str) -> Result<usize, String> {
-    s.tracks.iter().position(|t| t.id == id).ok_or_else(|| format!("there is no track {id}"))
+    s.tracks
+        .iter()
+        .position(|t| t.id == id)
+        .ok_or_else(|| format!("there is no track {id}"))
 }
 
 fn clip_at(s: &Session, id: &str) -> Result<(usize, usize), String> {
@@ -93,14 +171,30 @@ fn clip_at(s: &Session, id: &str) -> Result<(usize, usize), String> {
 }
 
 fn lane_at(s: &Session, target: &Target) -> Result<usize, String> {
-    s.automation.iter().position(|l| &l.target == target).ok_or_else(|| format!("there is no automation lane for {} {}", target.track, target.param))
+    s.automation
+        .iter()
+        .position(|l| &l.target == target)
+        .ok_or_else(|| {
+            format!(
+                "there is no automation lane for {} {}",
+                target.track, target.param
+            )
+        })
 }
 
 /// Apply `cmd` to `s` and return the command that undoes it. On error `s` is unchanged.
 pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
     match cmd {
-        Command::SetMeta { name, notes, sample_rate } => {
-            let inv = Command::SetMeta { name: std::mem::replace(&mut s.name, name.clone()), notes: std::mem::replace(&mut s.notes, notes.clone()), sample_rate: std::mem::replace(&mut s.sample_rate, *sample_rate) };
+        Command::SetMeta {
+            name,
+            notes,
+            sample_rate,
+        } => {
+            let inv = Command::SetMeta {
+                name: std::mem::replace(&mut s.name, name.clone()),
+                notes: std::mem::replace(&mut s.notes, notes.clone()),
+                sample_rate: std::mem::replace(&mut s.sample_rate, *sample_rate),
+            };
             Ok(inv)
         }
         Command::InsertMedia { index, media } => {
@@ -111,16 +205,28 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
                 return Err(format!("media {} is already in the session", media.id));
             }
             s.media.insert(*index, media.clone());
-            Ok(Command::RemoveMedia { id: media.id.clone() })
+            Ok(Command::RemoveMedia {
+                id: media.id.clone(),
+            })
         }
         Command::RemoveMedia { id } => {
-            let i = s.media.iter().position(|m| &m.id == id).ok_or_else(|| format!("there is no media {id}"))?;
+            let i = s
+                .media
+                .iter()
+                .position(|m| &m.id == id)
+                .ok_or_else(|| format!("there is no media {id}"))?;
             let media = s.media.remove(i);
             Ok(Command::InsertMedia { index: i, media })
         }
         Command::SetMedia { media } => {
-            let i = s.media.iter().position(|m| m.id == media.id).ok_or_else(|| format!("there is no media {}", media.id))?;
-            Ok(Command::SetMedia { media: std::mem::replace(&mut s.media[i], media.clone()) })
+            let i = s
+                .media
+                .iter()
+                .position(|m| m.id == media.id)
+                .ok_or_else(|| format!("there is no media {}", media.id))?;
+            Ok(Command::SetMedia {
+                media: std::mem::replace(&mut s.media[i], media.clone()),
+            })
         }
         Command::InsertTrack { index, track } => {
             if *index > s.tracks.len() {
@@ -130,7 +236,9 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
                 return Err(format!("track {} is already in the session", track.id));
             }
             s.tracks.insert(*index, track.clone());
-            Ok(Command::RemoveTrack { id: track.id.clone() })
+            Ok(Command::RemoveTrack {
+                id: track.id.clone(),
+            })
         }
         Command::RemoveTrack { id } => {
             let i = track_at(s, id)?;
@@ -154,16 +262,24 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
                 return Err(format!("clip {} is already in the session", clip.id));
             }
             s.tracks[t].clips.insert(*index, clip.clone());
-            Ok(Command::RemoveClip { id: clip.id.clone() })
+            Ok(Command::RemoveClip {
+                id: clip.id.clone(),
+            })
         }
         Command::RemoveClip { id } => {
             let (t, c) = clip_at(s, id)?;
             let clip = s.tracks[t].clips.remove(c);
-            Ok(Command::InsertClip { track: s.tracks[t].id.clone(), index: c, clip })
+            Ok(Command::InsertClip {
+                track: s.tracks[t].id.clone(),
+                index: c,
+                clip,
+            })
         }
         Command::SetClip { clip } => {
             let (t, c) = clip_at(s, &clip.id)?;
-            Ok(Command::SetClip { clip: std::mem::replace(&mut s.tracks[t].clips[c], clip.clone()) })
+            Ok(Command::SetClip {
+                clip: std::mem::replace(&mut s.tracks[t].clips[c], clip.clone()),
+            })
         }
         Command::MoveClip { id, track, index } => {
             let (t, c) = clip_at(s, id)?;
@@ -175,17 +291,26 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
             let clip = s.tracks[t].clips.remove(c);
             let from = s.tracks[t].id.clone();
             s.tracks[dest].clips.insert(*index, clip);
-            Ok(Command::MoveClip { id: id.clone(), track: from, index: c })
+            Ok(Command::MoveClip {
+                id: id.clone(),
+                track: from,
+                index: c,
+            })
         }
         Command::InsertLane { index, lane } => {
             if *index > s.automation.len() {
                 return Err("the lane position is past the end of the list".into());
             }
             if lane_at(s, &lane.target).is_ok() {
-                return Err(format!("{} {} already has an automation lane", lane.target.track, lane.target.param));
+                return Err(format!(
+                    "{} {} already has an automation lane",
+                    lane.target.track, lane.target.param
+                ));
             }
             s.automation.insert(*index, lane.clone());
-            Ok(Command::RemoveLane { target: lane.target.clone() })
+            Ok(Command::RemoveLane {
+                target: lane.target.clone(),
+            })
         }
         Command::RemoveLane { target } => {
             let i = lane_at(s, target)?;
@@ -194,12 +319,23 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
         }
         Command::SetLanePoints { target, points } => {
             let i = lane_at(s, target)?;
-            Ok(Command::SetLanePoints { target: target.clone(), points: std::mem::replace(&mut s.automation[i].points, points.clone()) })
+            Ok(Command::SetLanePoints {
+                target: target.clone(),
+                points: std::mem::replace(&mut s.automation[i].points, points.clone()),
+            })
         }
-        Command::SetTempo { points } => Ok(Command::SetTempo { points: std::mem::replace(&mut s.tempo, points.clone()) }),
-        Command::SetMarkers { markers } => Ok(Command::SetMarkers { markers: std::mem::replace(&mut s.markers, markers.clone()) }),
-        Command::SetPlaylists { playlists } => Ok(Command::SetPlaylists { playlists: std::mem::replace(&mut s.playlists, playlists.clone()) }),
-        Command::SetPlayback { playback } => Ok(Command::SetPlayback { playback: std::mem::replace(&mut s.playback, playback.clone()) }),
+        Command::SetTempo { points } => Ok(Command::SetTempo {
+            points: std::mem::replace(&mut s.tempo, points.clone()),
+        }),
+        Command::SetMarkers { markers } => Ok(Command::SetMarkers {
+            markers: std::mem::replace(&mut s.markers, markers.clone()),
+        }),
+        Command::SetPlaylists { playlists } => Ok(Command::SetPlaylists {
+            playlists: std::mem::replace(&mut s.playlists, playlists.clone()),
+        }),
+        Command::SetPlayback { playback } => Ok(Command::SetPlayback {
+            playback: std::mem::replace(&mut s.playback, playback.clone()),
+        }),
         Command::Batch { commands } => {
             let mut inverses: Vec<Command> = Vec::with_capacity(commands.len());
             for c in commands {
@@ -208,7 +344,8 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
                     Err(e) => {
                         // undo what was done, newest first, so a failing batch changes nothing
                         for inv in inverses.iter().rev() {
-                            apply(s, inv).map_err(|e2| format!("{e}; and rolling back failed: {e2}"))?;
+                            apply(s, inv)
+                                .map_err(|e2| format!("{e}; and rolling back failed: {e2}"))?;
                         }
                         return Err(e);
                     }
@@ -255,7 +392,13 @@ impl Default for History {
 impl History {
     /// `limit` is how many steps are kept; the oldest are forgotten beyond it.
     pub fn new(limit: usize) -> Self {
-        Self { undo: Vec::new(), redo: Vec::new(), limit: limit.max(1), next_id: 1, saved: Some(0) }
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            limit: limit.max(1),
+            next_id: 1,
+            saved: Some(0),
+        }
     }
 
     fn top(&self) -> u64 {
@@ -268,11 +411,23 @@ impl History {
     }
 
     /// Like `exec`, but successive absolute edits with the same `key` (the same value being dragged) share one undo step.
-    pub fn exec_merged(&mut self, s: &mut Session, key: &str, label: &str, cmd: Command) -> Result<(), String> {
+    pub fn exec_merged(
+        &mut self,
+        s: &mut Session,
+        key: &str,
+        label: &str,
+        cmd: Command,
+    ) -> Result<(), String> {
         self.run(s, label, Some(key), cmd)
     }
 
-    fn run(&mut self, s: &mut Session, label: &str, key: Option<&str>, cmd: Command) -> Result<(), String> {
+    fn run(
+        &mut self,
+        s: &mut Session,
+        label: &str,
+        key: Option<&str>,
+        cmd: Command,
+    ) -> Result<(), String> {
         let inverse = apply(s, &cmd)?;
         if let Err(e) = validate(s) {
             apply(s, &inverse).map_err(|e2| format!("{e}; and rolling back failed: {e2}"))?;
@@ -280,7 +435,11 @@ impl History {
         }
         // the same gesture as the step on top: keep its original inverse, replace what it does
         if let (Some(k), Some(top)) = (key, self.undo.last_mut()) {
-            if cmd.is_absolute() && top.key.as_deref() == Some(k) && std::mem::discriminant(&top.forward) == std::mem::discriminant(&cmd) && self.redo.is_empty() {
+            if cmd.is_absolute()
+                && top.key.as_deref() == Some(k)
+                && std::mem::discriminant(&top.forward) == std::mem::discriminant(&cmd)
+                && self.redo.is_empty()
+            {
                 top.forward = cmd;
                 // the state is no longer the one that was saved, even though this is still the top step
                 top.id = self.next_id;
@@ -297,7 +456,13 @@ impl History {
         self.redo.clear();
         let id = self.next_id;
         self.next_id += 1;
-        self.undo.push(Entry { id, label: label.to_string(), key: key.map(str::to_string), forward: cmd, inverse });
+        self.undo.push(Entry {
+            id,
+            label: label.to_string(),
+            key: key.map(str::to_string),
+            forward: cmd,
+            inverse,
+        });
         if self.undo.len() > self.limit {
             self.undo.remove(0);
         }
@@ -314,7 +479,9 @@ impl History {
 
     /// Undo the last step; returns its label, or None when there is nothing to undo.
     pub fn undo(&mut self, s: &mut Session) -> Result<Option<String>, String> {
-        let Some(e) = self.undo.pop() else { return Ok(None) };
+        let Some(e) = self.undo.pop() else {
+            return Ok(None);
+        };
         match apply(s, &e.inverse) {
             Ok(_) => {
                 let label = e.label.clone();
@@ -329,7 +496,9 @@ impl History {
     }
 
     pub fn redo(&mut self, s: &mut Session) -> Result<Option<String>, String> {
-        let Some(e) = self.redo.pop() else { return Ok(None) };
+        let Some(e) = self.redo.pop() else {
+            return Ok(None);
+        };
         match apply(s, &e.forward) {
             Ok(_) => {
                 let label = e.label.clone();
@@ -347,8 +516,14 @@ impl History {
     pub fn items(&self) -> Vec<HistoryItem> {
         self.undo
             .iter()
-            .map(|e| HistoryItem { label: e.label.clone(), done: true })
-            .chain(self.redo.iter().rev().map(|e| HistoryItem { label: e.label.clone(), done: false }))
+            .map(|e| HistoryItem {
+                label: e.label.clone(),
+                done: true,
+            })
+            .chain(self.redo.iter().rev().map(|e| HistoryItem {
+                label: e.label.clone(),
+                done: false,
+            }))
             .collect()
     }
 

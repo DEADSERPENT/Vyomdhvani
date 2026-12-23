@@ -28,8 +28,60 @@ export interface StudioTrack {
   /** The bus whose folder this track is in; the audio still goes where its output says. */
   folder?: string | null;
   sends: StudioSend[];
+  /** What happens before the fader; left out while it is at its defaults. */
+  strip?: StudioStrip;
   clips: StudioClip[];
 }
+
+export interface StripBand { shape: "bell" | "lowShelf" | "highShelf"; freq: number; gainDb: number; q: number }
+
+/** A channel strip, in the order the signal takes. */
+export interface StudioStrip {
+  inputGainDb: number;
+  balance: number;
+  gate: { enabled: boolean; thresholdDb: number; rangeDb: number; attackMs: number; holdMs: number; releaseMs: number };
+  eq: { enabled: boolean; lowCut: boolean; lowCutHz: number; bands: StripBand[] };
+  comp: { enabled: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupDb: number; mix: number };
+  delay: { enabled: boolean; timeMs: number; feedback: number; pingPong: boolean; mix: number };
+  reverb: { enabled: boolean; decaySecs: number; damping: number; predelayMs: number; early: number; mix: number };
+  limiter: { enabled: boolean; ceilingDb: number; releaseMs: number };
+}
+
+/** The same defaults as the host's `Strip`. */
+export const defaultStrip = (): StudioStrip => ({
+  inputGainDb: 0,
+  balance: 0,
+  gate: { enabled: false, thresholdDb: -50, rangeDb: -40, attackMs: 1, holdMs: 50, releaseMs: 150 },
+  eq: {
+    enabled: false, lowCut: false, lowCutHz: 80,
+    bands: [
+      { shape: "lowShelf", freq: 100, gainDb: 0, q: 0.7 }, { shape: "bell", freq: 400, gainDb: 0, q: 1 },
+      { shape: "bell", freq: 2500, gainDb: 0, q: 1 }, { shape: "highShelf", freq: 8000, gainDb: 0, q: 0.7 },
+    ],
+  },
+  comp: { enabled: false, thresholdDb: -18, ratio: 3, attackMs: 10, releaseMs: 120, kneeDb: 6, makeupDb: 0, mix: 1 },
+  delay: { enabled: false, timeMs: 375, feedback: 0.35, pingPong: false, mix: 0.25 },
+  reverb: { enabled: false, decaySecs: 1.8, damping: 0.5, predelayMs: 20, early: 0.5, mix: 0.25 },
+  limiter: { enabled: false, ceilingDb: -1, releaseMs: 100 },
+});
+
+/** Switch a section of a strip. A delay or reverb first switched on on a bus gives only its effect: the tracks bring the dry sound. */
+export const switchSection = (s: StudioStrip, id: "gate" | "eq" | "comp" | "delay" | "reverb" | "limiter", on: boolean, bus: boolean): StudioStrip => {
+  const first = on && bus && (id === "delay" || id === "reverb") && JSON.stringify(s[id]) === JSON.stringify(defaultStrip()[id]);
+  return { ...s, [id]: { ...s[id], enabled: on, ...(first ? { mix: 1 } : {}) } };
+};
+
+/** Drop the last bits a drag leaves behind, so a value put back to its default is the default. */
+export const cleanStrip = (s: StudioStrip): StudioStrip => JSON.parse(JSON.stringify(s), (_, v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v));
+
+/** An effect a new bus comes with; it returns only the effect. */
+export type BusFx = "reverb" | "delay" | "parallel";
+export const BUS_KINDS: { fx: BusFx | null; name: string; hint: string }[] = [
+  { fx: null, name: "Empty bus", hint: "Send tracks to it or through it" },
+  { fx: "reverb", name: "Reverb", hint: "A room that tracks send to" },
+  { fx: "delay", name: "Delay", hint: "Repeats that tracks send to" },
+  { fx: "parallel", name: "Parallel compression", hint: "Heavy compression to blend in under the tracks" },
+];
 
 export interface StudioSend {
   target: string;
@@ -113,9 +165,10 @@ export type StudioOp =
   | { op: "crossfade"; first: string; second: string; length: number }
   | { op: "addTrack"; name?: string | null }
   | { op: "setTrack"; id: string; name?: string; gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }
+  | { op: "setStrip"; id: string; strip: StudioStrip }
   | { op: "removeTrack"; id: string }
   | { op: "tempo"; bpm: number; numerator: number; denominator: number }
-  | { op: "addBus"; name?: string | null }
+  | { op: "addBus"; name?: string | null; fx?: BusFx | null }
   | { op: "removeBus"; id: string }
   | { op: "setRoute"; id: string; output: string | null }
   | { op: "setSend"; id: string; target: string; gainDb?: number; preFader?: boolean }
@@ -144,6 +197,42 @@ export interface StudioRecoveryInfo {
   path: string | null;
   /** Audio files the session refers to that are no longer where it says. */
   missing: number;
+}
+
+/** A microphone or line input that can be recorded from. */
+export interface RecordInput {
+  id: string;
+  name: string;
+  channels: number;
+  isDefault: boolean;
+}
+
+/** What an armed track records: an input (null is the default one), its first channel and how many (0 is the first two). */
+export interface ArmSetting {
+  input: string | null;
+  first: number;
+  channels: number;
+}
+
+export interface RecordStatus {
+  /** The frame recording started at, and how long it is so far. */
+  at: number;
+  frames: number;
+  takes: { track: string | null; peak: number; dropped: number; error: string | null }[];
+}
+
+export interface Recorded {
+  studio: StudioDoc;
+  warnings: string[];
+}
+
+/** The channel choices an input offers: the default, each channel alone, then each adjacent pair. */
+export function channelChoices(channels: number): { first: number; channels: number; label: string }[] {
+  const out = [{ first: 0, channels: 0, label: channels < 2 ? "Mono" : "Channels 1+2" }];
+  if (channels < 2) return out;
+  for (let i = 0; i < channels; i++) out.push({ first: i, channels: 1, label: `Channel ${i + 1}` });
+  for (let i = 2; i + 1 < channels; i += 2) out.push({ first: i, channels: 2, label: `Channels ${i + 1}+${i + 2}` });
+  return out;
 }
 
 export const audioTracks = (d: StudioDoc) => d.tracks.filter((t) => t.kind === "audio");

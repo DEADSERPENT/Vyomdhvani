@@ -9,7 +9,9 @@
 //! switching modes never comb-filters during the crossfade.
 
 pub mod objects;
+pub mod space;
 pub use objects::{ObjectPos, ObjectsParams, ObjectsProc, MAX_OBJECTS};
+pub use space::{Motion, Room, Scene, SpaceParams};
 
 pub use audio_hrtf::{
     availability as hrtf_availability, current_hrtf, select_default_hrtf, select_sofa,
@@ -22,7 +24,7 @@ mod legacy;
 pub use engine::{Graph, StageInfo};
 pub use legacy::{
     prepare_chain, prepare_chain_padded, Chain, EqSettings, GraphConfig, GraphParams, Mode,
-    CROSSFADE_MS, HRTF_BLOCK_LATENCY,
+    Monitor, MonitorCheck, CROSSFADE_MS, HRTF_BLOCK_LATENCY,
 };
 
 /// The serial engine the graph engine replaced, kept as the reference it is compared against.

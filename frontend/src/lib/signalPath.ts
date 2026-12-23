@@ -24,6 +24,7 @@ const MODE_LABEL: Record<Mode["kind"], string> = {
   upmix: "Speaker upmix",
   binauralOrbit: "HRTF orbit",
   virtualSurround: "Virtual surround",
+  space3d: "3D",
   objects: "3D",
 };
 

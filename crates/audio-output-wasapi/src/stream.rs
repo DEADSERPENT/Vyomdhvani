@@ -141,7 +141,15 @@ impl Drop for StreamHandle {
     }
 }
 
-struct EventHandle(HANDLE);
+pub(crate) struct EventHandle(pub(crate) HANDLE);
+impl EventHandle {
+    /// An auto-reset event for the device to signal when it wants the thread.
+    pub(crate) fn new() -> windows::core::Result<Self> {
+        Ok(Self(unsafe {
+            CreateEventW(None, false, false, PCWSTR::null())?
+        }))
+    }
+}
 impl Drop for EventHandle {
     fn drop(&mut self) {
         unsafe {
@@ -150,7 +158,14 @@ impl Drop for EventHandle {
     }
 }
 
-struct Mmcss(Option<HANDLE>);
+pub(crate) struct Mmcss(Option<HANDLE>);
+impl Mmcss {
+    /// Register the calling thread as a "Pro Audio" thread until this is dropped.
+    pub(crate) fn pro_audio() -> Self {
+        let mut idx = 0u32;
+        Mmcss(unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut idx).ok() })
+    }
+}
 impl Drop for Mmcss {
     fn drop(&mut self) {
         if let Some(h) = self.0 {
@@ -359,16 +374,13 @@ fn run(
         unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, period, 0, fmt_ptr, None)? };
     }
 
-    let event = EventHandle(unsafe { CreateEventW(None, false, false, PCWSTR::null())? });
+    let event = EventHandle::new()?;
     unsafe { client.SetEventHandle(event.0)? };
     let render: IAudioRenderClient = unsafe { client.GetService()? };
     let buffer_frames = unsafe { client.GetBufferSize()? };
     let channels = opts.layout.channel_count();
 
-    let _mmcss = {
-        let mut idx = 0u32;
-        Mmcss(unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut idx).ok() })
-    };
+    let _mmcss = Mmcss::pro_audio();
 
     let clock: Option<IAudioClock> = unsafe { client.GetService() }.ok();
     let clock_freq = clock

@@ -24,6 +24,7 @@ members = [
   "crates/audio-encode",
   "crates/session-model",
   "crates/audio-timeline",
+  "crates/audio-record",
   "tools/audio-lab",
   "app/src-tauri",
   "setup/src-tauri",
@@ -75,5 +76,6 @@ audio-core = { path = "crates/audio-core" }
 audio-encode = { path = "crates/audio-encode" }
 session-model = { path = "crates/session-model" }
 audio-timeline = { path = "crates/audio-timeline" }
+audio-record = { path = "crates/audio-record" }
 windows = "0.101.0"
 windows-core = "0.101.0"

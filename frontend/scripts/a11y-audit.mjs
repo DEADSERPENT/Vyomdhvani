@@ -22,8 +22,8 @@ const chrome = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Applic
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const PAGES = [
-  ["01", "Bench"], ["02", "Library"], ["03", "Studio"], ["04", "Spatial"], ["05", "EQ"], ["06", "DSP"],
-  ["07", "Mastering"], ["08", "Devices"], ["09", "Export"], ["10", "Guide"], ["11", "Settings"], ["04o", "Spatial (objects)"],
+  ["08", "Bench"], ["03", "Library"], ["02", "Studio"], ["01", "Spatial"], ["04", "EQ"], ["05", "DSP"],
+  ["06", "Mastering"], ["09", "Devices"], ["07", "Export"], ["10", "Guide"], ["11", "Settings"], ["01o", "Spatial (objects)"],
 ];
 
 const realApp = process.env.REAL_APP;
@@ -45,7 +45,7 @@ if (!realApp) {
   await sleep(2500);
 }
 const go = (no) => click((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), no);
-await go("02");
+await go("03");
 await sleep(500);
 if (!realApp) {
   await click(() => [...document.querySelectorAll("button")].find((b) => /Add folder/i.test(b.textContent))?.click());
@@ -56,17 +56,17 @@ const report = [];
 const all = [];
 for (const [no, name] of PAGES) {
   await go(no.slice(0, 2));
-  await sleep(no === "04" ? 6000 : 1800);
-  if (no === "03o") {
+  await sleep(no === "01" ? 6000 : 1800);
+  if (no === "02o") {
     await click(() => [...document.querySelectorAll("button")].filter((x) => /^\s*3D\s*$/.test(x.textContent)).pop()?.click());
     await sleep(2500);
   }
-  if (no === "03") {
+  if (no === "02") {
     // the speaker-array editor only exists with a custom array: switch it on so it is audited too
     await click(() => { const b = [...document.querySelectorAll("button")].find((x) => /Custom speaker array/i.test(x.textContent)); if (b && b.getAttribute("aria-checked") !== "true") b.click(); });
     await sleep(2500);
   }
-  if (no === "08" && !realApp) await click(() => [...document.querySelectorAll("button")].find((b) => /Export stems/.test(b.textContent))?.click());
+  if (no === "09" && !realApp) await click(() => [...document.querySelectorAll("button")].find((b) => /Export stems/.test(b.textContent))?.click());
   const result = await page.evaluate(async () => {
     // eslint-disable-next-line no-undef
     const r = await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] } });

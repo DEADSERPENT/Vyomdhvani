@@ -85,8 +85,9 @@ describe("processing state", () => {
 
 describe("presets", () => {
   it("saves, refuses silent overwrite, overwrites on request, loads and deletes", async () => {
-    actions.setModeKind("binauralOrbit");
-    await waitFor(() => store.get().mode.kind === "binauralOrbit");
+    actions.setModeKind("space3d");
+    await waitFor(() => store.get().mode.kind === "space3d");
+    actions.patchMode({ motion: "rotate" });
     actions.patchParams({ gainDb: -4 });
     expect(await actions.savePreset("Warm Headphones")).toBe(true);
     expect(store.get().presets.map((p) => p.name)).toContain("Warm Headphones");
@@ -96,7 +97,7 @@ describe("presets", () => {
     actions.setModeKind("bypass");
     actions.patchParams({ gainDb: 0 });
     await actions.loadPreset("Warm Headphones");
-    expect(store.get().mode.kind).toBe("binauralOrbit");
+    expect(store.get().mode).toMatchObject({ kind: "space3d", motion: "rotate" });
     expect(store.get().params.gainDb).toBe(-4);
 
     await actions.deletePreset("Warm Headphones");

@@ -1,0 +1,17 @@
+Recording in the real application, Wed Dec 23 2026: Vyomdhvani.exe, 55 s, input "Microphone Array".
+pass  the window opens maximised  (1659 x 960)
+pass  it starts on Spatial with the mode panel open and nothing folded  (pages: Spatial, Studio, Library, EQ, DSP, Mastering, Export, Bench)
+pass  the input is chosen on both armed tracks  (it is the default input)
+pass  two takes are on their tracks
+pass  the takes are as long as the recording  (54.78 s)
+pass  no audio was lost  (0 samples)
+pass  the input delivered a signal  (peak -30.3 dBFS)
+pass  the takes are edited: split, faded, moved, trimmed, gain, pan
+pass  reopened: the same tracks, clips and edits, nothing missing
+pass  reopened: the same audio
+pass  the recorded files were not changed by any of it
+all checks passed
+2869440 frames, identical, peak 0.074327596
+test record::tests::sessions_of_a_real_recording_render_identically ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 101 filtered out; finished in 0.47s
+The recording was deleted straight after the comparison.

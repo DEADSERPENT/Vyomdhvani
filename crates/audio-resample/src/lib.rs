@@ -268,7 +268,8 @@ impl DriftController {
     /// One control step; `dt_secs` is the time since the previous call. Returns the relative ratio, 1.0 = no trim.
     pub fn update(&mut self, fill_frames: f64, dt_secs: f64) -> f64 {
         let err = fill_frames - self.target;
-        self.integral = (self.integral + err * dt_secs).clamp(-self.max_trim / self.ki, self.max_trim / self.ki);
+        self.integral = (self.integral + err * dt_secs)
+            .clamp(-self.max_trim / self.ki, self.max_trim / self.ki);
         let trim = (self.kp * err + self.ki * self.integral).clamp(-self.max_trim, self.max_trim);
         1.0 - trim
     }

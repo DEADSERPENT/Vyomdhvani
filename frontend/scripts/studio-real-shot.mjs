@@ -21,13 +21,13 @@ await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "no
 await wait(800);
 const nav = (n) => page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), n);
 
-await nav("03"); await wait(800);
+await nav("02"); await wait(800);
 if (process.env.SKIP_IMPORT) { await wait(1500); await page.screenshot({ path: out }); console.log("->", out); await browser.disconnect(); process.exit(0); }
 console.log("importing", files.length, "files");
 const t0 = Date.now();
 await page.evaluate((paths) => window.__TAURI_INTERNALS__.invoke("studio_import", { paths, at: null }), files);
 console.log("imported in", Date.now() - t0, "ms");
-await nav("01"); await wait(600); await nav("03"); await wait(2500);
+await nav("08"); await wait(600); await nav("02"); await wait(2500);
 await page.screenshot({ path: out });
 console.log("tracks drawn:", await page.evaluate(() => document.querySelectorAll("canvas").length), "->", out);
 await browser.disconnect();

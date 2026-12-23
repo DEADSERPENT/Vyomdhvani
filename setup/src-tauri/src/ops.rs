@@ -228,12 +228,7 @@ fn make_shortcut(lnk: &Path, target: &Path, work: &Path) -> Result<(), String> {
     if let Some(p) = lnk.parent() {
         let _ = fs::create_dir_all(p);
     }
-    crate::win32::create_shortcut(
-        lnk,
-        target,
-        work,
-        "Vyomdhvani - spatial audio workstation",
-    )?;
+    crate::win32::create_shortcut(lnk, target, work, "Vyomdhvani - spatial audio workstation")?;
     lnk.exists()
         .then_some(())
         .ok_or_else(|| format!("could not create the shortcut {}", lnk.display()))
@@ -306,11 +301,8 @@ fn register_capabilities() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     cap.set_value("ApplicationName", &PRODUCT)
         .map_err(|e| e.to_string())?;
-    cap.set_value(
-        "ApplicationDescription",
-        &"Spatial audio workstation",
-    )
-    .map_err(|e| e.to_string())?;
+    cap.set_value("ApplicationDescription", &"Spatial audio workstation")
+        .map_err(|e| e.to_string())?;
     let (types, _) = cap
         .create_subkey("FileAssociations")
         .map_err(|e| e.to_string())?;

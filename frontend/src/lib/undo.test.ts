@@ -153,11 +153,11 @@ describe("spatial mode history and graph rebuilds", () => {
   });
 
   it("keeps the remembered per-mode settings in step with an undo", async () => {
-    actions.setModeKind("orbit");
-    await waitFor(() => store.get().mode.kind === "orbit");
+    actions.setModeKind("upmix");
+    await waitFor(() => store.get().mode.kind === "upmix" && store.get().busy === null);
     actions.clearHistory();
-    actions.patchMode({ mix: 0.9 }); tick(3000);
+    actions.patchMode({ centreLevel: 0.9 }); tick(3000);
     actions.undo();
-    expect((store.get().modeMemory.orbit as { mix: number }).mix).toBe(0.5);
+    expect((store.get().modeMemory.upmix as { centreLevel: number }).centreLevel).toBe(0.6);
   });
 });

@@ -9,6 +9,7 @@ mod library;
 mod logging;
 mod output_policy;
 mod presets;
+mod record;
 mod session;
 mod state;
 mod stems;
@@ -158,7 +159,9 @@ fn show_main(app: AppHandle) {
         std::thread::sleep(wait);
         // the splash finishes its bar and says so; if it cannot (it failed to load), do not hold the interface back for long
         let limit = std::time::Instant::now() + Duration::from_millis(3000);
-        while !SPLASH_DONE.load(std::sync::atomic::Ordering::SeqCst) && std::time::Instant::now() < limit {
+        while !SPLASH_DONE.load(std::sync::atomic::Ordering::SeqCst)
+            && std::time::Instant::now() < limit
+        {
             std::thread::sleep(Duration::from_millis(20));
         }
         reveal(&app);
@@ -169,7 +172,17 @@ fn reveal(app: &AppHandle) {
     // one swap: the splash is hidden the instant the main window is shown, then closed for good
     let splash = app.get_webview_window("splash");
     if let Some(w) = app.get_webview_window("main") {
+        // always opens maximised, also from a shortcut set to start minimised; a later call leaves the user's size alone.
+        // Maximising comes after showing: Windows drops it on a window that is still hidden.
+        let opening = !w.is_visible().unwrap_or(false);
         let _ = w.show();
+        let minimised = w.is_minimized().unwrap_or(false);
+        if minimised {
+            let _ = w.unminimize();
+        }
+        if opening || minimised {
+            let _ = w.maximize();
+        }
         if let Some(s) = &splash {
             let _ = s.hide();
         }
@@ -287,6 +300,7 @@ fn main() {
             commands::layout_save,
             commands::layout_load,
             commands::ab_match,
+            commands::ab_modes,
             commands::scope,
             commands::resampler_info,
             commands::library_scan,
@@ -317,6 +331,11 @@ fn main() {
             studio::studio_new,
             studio::studio_save,
             studio::studio_open,
+            record::record_inputs,
+            record::record_start,
+            record::record_status,
+            record::record_stop,
+            record::record_recover,
             commands::media_relink_search,
             commands::session_consolidate,
             commands::backup_list,
@@ -349,6 +368,7 @@ fn main() {
             commands::set_mode,
             commands::set_output,
             commands::set_params,
+            commands::set_monitor,
             commands::eq_response,
             commands::waveform,
             commands::analyze_file,
@@ -362,6 +382,7 @@ fn main() {
         .run(|handle, event| {
             // a normal exit leaves nothing to recover; a crash or a kill never reaches here, so the next start finds the autosave
             if let tauri::RunEvent::Exit = event {
+                record::finish_on_exit(&handle.state::<state::AppState>());
                 commands::end_recovery(handle);
                 if let Ok(mut s) = handle.state::<state::AppState>().studio.lock() {
                     s.end_recovery();

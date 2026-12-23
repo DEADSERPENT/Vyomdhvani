@@ -36,6 +36,8 @@ audio-output-wasapi.workspace = true
 audio-hwtest.workspace = true
 session-model.workspace = true
 audio-timeline.workspace = true
+audio-record.workspace = true
+audio-encode.workspace = true
 
 [lints]
 workspace = true

@@ -41,7 +41,15 @@ struct Segment {
 fn segments(s: &Session) -> Vec<Segment> {
     let mut pts: Vec<TempoPoint> = s.tempo.clone();
     if pts.first().map(|p| p.frame != 0).unwrap_or(true) {
-        pts.insert(0, TempoPoint { frame: 0, bpm: 120.0, numerator: 4, denominator: 4 });
+        pts.insert(
+            0,
+            TempoPoint {
+                frame: 0,
+                bpm: 120.0,
+                numerator: 4,
+                denominator: 4,
+            },
+        );
     }
     pts.sort_by_key(|p| p.frame);
     let mut out: Vec<Segment> = Vec::with_capacity(pts.len());
@@ -52,13 +60,21 @@ fn segments(s: &Session) -> Vec<Segment> {
             bars += (p.frame - last.start) as f64 / bar_frames;
         }
         let beat = s.sample_rate as f64 * 60.0 / p.bpm * 4.0 / p.denominator.max(1) as f64;
-        out.push(Segment { start: p.frame, beat, beats_per_bar: p.numerator.max(1) as u32, bars_before: bars });
+        out.push(Segment {
+            start: p.frame,
+            beat,
+            beats_per_bar: p.numerator.max(1) as u32,
+            bars_before: bars,
+        });
     }
     out
 }
 
 fn segment_at(seg: &[Segment], frame: u64) -> &Segment {
-    seg.iter().rev().find(|g| g.start <= frame).unwrap_or(&seg[0])
+    seg.iter()
+        .rev()
+        .find(|g| g.start <= frame)
+        .unwrap_or(&seg[0])
 }
 
 /// Bars and beats at a frame.
@@ -70,15 +86,25 @@ pub fn frame_to_bbt(s: &Session, frame: u64) -> Bbt {
     let tick = (((beats - whole) * TICKS as f64).round() as u32).min(TICKS - 1);
     let bar_in_seg = (whole as u64) / g.beats_per_bar as u64;
     let beat = (whole as u64 % g.beats_per_bar as u64) as u32 + 1;
-    Bbt { bar: g.bars_before.round() as u32 + bar_in_seg as u32 + 1, beat, tick }
+    Bbt {
+        bar: g.bars_before.round() as u32 + bar_in_seg as u32 + 1,
+        beat,
+        tick,
+    }
 }
 
 /// The frame at which a bar, beat and tick begin.
 pub fn bbt_to_frame(s: &Session, at: Bbt) -> u64 {
     let seg = segments(s);
     let bar0 = at.bar.saturating_sub(1) as f64;
-    let g = seg.iter().rev().find(|g| g.bars_before <= bar0 + 1e-9).unwrap_or(&seg[0]);
-    let beats = (bar0 - g.bars_before) * g.beats_per_bar as f64 + at.beat.saturating_sub(1) as f64 + at.tick as f64 / TICKS as f64;
+    let g = seg
+        .iter()
+        .rev()
+        .find(|g| g.bars_before <= bar0 + 1e-9)
+        .unwrap_or(&seg[0]);
+    let beats = (bar0 - g.bars_before) * g.beats_per_bar as f64
+        + at.beat.saturating_sub(1) as f64
+        + at.tick as f64 / TICKS as f64;
     g.start + (beats * g.beat).round() as u64
 }
 
@@ -105,7 +131,10 @@ pub fn snap(s: &Session, frame: u64, grid: Grid) -> u64 {
             };
             let snapped = step_in(g.start, step);
             // a position nearer the next tempo point than the last line before it snaps to that point
-            seg.iter().find(|n| n.start > g.start && n.start.abs_diff(frame) < snapped.abs_diff(frame)).map(|n| n.start).unwrap_or(snapped)
+            seg.iter()
+                .find(|n| n.start > g.start && n.start.abs_diff(frame) < snapped.abs_diff(frame))
+                .map(|n| n.start)
+                .unwrap_or(snapped)
         }
     }
 }

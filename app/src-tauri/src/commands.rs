@@ -850,6 +850,29 @@ pub async fn ab_match(
     .map_err(|e| e.to_string())?
 }
 
+/// The level match for comparing a spatial mode with the original. See `ab.rs`.
+#[tauri::command]
+pub async fn ab_modes(
+    state: State<'_, AppState>,
+    path: String,
+    mode: ModeDto,
+    params: ParamsDto,
+) -> CmdResult<crate::ab::AbMatch> {
+    let gp = params.to_params()?;
+    let surround = mode.surround_layout().unwrap_or(ChannelLayout::Surround51);
+    mode.validate()?;
+    let mode = mode.to_mode();
+    let cancel = state.export_cancel.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (src, _) = audio_decode::decode_file(Path::new(&path)).map_err(|e| e.to_string())?;
+        let layout = output_layout(&mode, &src, surround)?;
+        let bypass = output_layout(&audio_engine::SpatialMode::Bypass, &src, surround)?;
+        crate::ab::measure_mode_match(&src, mode, layout, bypass, gp, &cancel)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ---------------------------------------------------------------- sessions
 
 #[derive(serde::Serialize)]
@@ -892,14 +915,22 @@ pub async fn session_load(path: String) -> CmdResult<SessionLoadDto> {
 /// Which of these files are not on disk.
 #[tauri::command]
 pub async fn queue_missing(paths: Vec<String>) -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(move || paths.into_iter().filter(|p| !Path::new(p).is_file()).collect())
-        .await
-        .unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter(|p| !Path::new(p).is_file())
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Look for the missing files of a queue in some folders, by file name, searching below them. Returns what was found.
 #[tauri::command]
-pub async fn media_relink_search(queue: Vec<String>, folders: Vec<String>) -> CmdResult<Vec<crate::dto::RelinkDto>> {
+pub async fn media_relink_search(
+    queue: Vec<String>,
+    folders: Vec<String>,
+) -> CmdResult<Vec<crate::dto::RelinkDto>> {
     tauri::async_runtime::spawn_blocking(move || {
         let wanted: Vec<session_model::media::Wanted> = queue
             .iter()
@@ -907,7 +938,12 @@ pub async fn media_relink_search(queue: Vec<String>, folders: Vec<String>) -> Cm
             .filter(|(_, p)| !Path::new(p).is_file())
             .filter_map(|(i, p)| {
                 let name = Path::new(p).file_name()?.to_string_lossy().to_string();
-                Some(session_model::media::Wanted { key: i.to_string(), file_name: name, size: None, fingerprint: None })
+                Some(session_model::media::Wanted {
+                    key: i.to_string(),
+                    file_name: name,
+                    size: None,
+                    fingerprint: None,
+                })
             })
             .collect();
         let folders: Vec<PathBuf> = folders.into_iter().map(PathBuf::from).collect();
@@ -916,7 +952,11 @@ pub async fn media_relink_search(queue: Vec<String>, folders: Vec<String>) -> Cm
             .into_iter()
             .filter_map(|(k, to)| {
                 let index: usize = k.parse().ok()?;
-                Some(crate::dto::RelinkDto { index, from: queue.get(index)?.clone(), to: to.display().to_string() })
+                Some(crate::dto::RelinkDto {
+                    index,
+                    from: queue.get(index)?.clone(),
+                    to: to.display().to_string(),
+                })
             })
             .collect();
         out.sort_by_key(|r| r.index);
@@ -931,27 +971,56 @@ pub async fn media_relink_search(queue: Vec<String>, folders: Vec<String>) -> Cm
 /// Refuse to copy a file that is not audio. A session names its media by path, and a session someone else wrote can name any
 /// file; collecting a project for carrying elsewhere copies only what a project can actually contain.
 pub(crate) fn ensure_audio(path: &Path) -> CmdResult<()> {
-    audio_decode::inspect(path)
-        .map(|_| ())
-        .map_err(|_| format!("{} is not an audio file, so it is not copied into the project", path.display()))
+    audio_decode::inspect(path).map(|_| ()).map_err(|_| {
+        format!(
+            "{} is not an audio file, so it is not copied into the project",
+            path.display()
+        )
+    })
 }
 
 #[tauri::command]
-pub async fn session_consolidate(text: String, dest: String, name: String) -> CmdResult<crate::dto::ConsolidateDto> {
+pub async fn session_consolidate(
+    text: String,
+    dest: String,
+    name: String,
+) -> CmdResult<crate::dto::ConsolidateDto> {
     tauri::async_runtime::spawn_blocking(move || {
         let flat = crate::session::parse(&text)?;
         let model = crate::session::to_model(&flat, "consolidated".into())?;
-        for src in model.media.iter().map(|m| m.path.as_str()).chain(model.playback.queue.iter().map(String::as_str)) {
+        for src in model
+            .media
+            .iter()
+            .map(|m| m.path.as_str())
+            .chain(model.playback.queue.iter().map(String::as_str))
+        {
             let p = Path::new(src);
             // a file that is not there is reported as missing by the consolidation itself
             if p.is_file() {
                 ensure_audio(p)?;
             }
         }
-        let stem: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0') { '_' } else { c }).collect();
+        let stem: String = name
+            .chars()
+            .map(|c| {
+                if matches!(
+                    c,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+                ) {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
         let stem = stem.trim().trim_start_matches('.').to_string();
-        let stem = if stem.is_empty() { "Session".to_string() } else { stem };
-        let (file, out, report) = session_model::media::consolidate(&model, Path::new(&dest), &stem)?;
+        let stem = if stem.is_empty() {
+            "Session".to_string()
+        } else {
+            stem
+        };
+        let (file, out, report) =
+            session_model::media::consolidate(&model, Path::new(&dest), &stem)?;
         let session = crate::session::flat_from_model(&out)?;
         Ok(crate::dto::ConsolidateDto {
             session_path: file.display().to_string(),
@@ -969,19 +1038,34 @@ pub async fn session_consolidate(text: String, dest: String, name: String) -> Cm
 // ---------------------------------------------------------------- backups and templates
 
 fn data_subdir(app: &AppHandle, name: &str) -> CmdResult<PathBuf> {
-    app.path().app_data_dir().map(|d| d.join(name)).map_err(|e| e.to_string())
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join(name))
+        .map_err(|e| e.to_string())
 }
 
 fn backups_store(app: &AppHandle) -> CmdResult<session_model::backup::Backups> {
-    Ok(session_model::backup::Backups::new(data_subdir(app, "backups")?))
+    Ok(session_model::backup::Backups::new(data_subdir(
+        app, "backups",
+    )?))
 }
 
 fn templates_store(app: &AppHandle) -> CmdResult<session_model::backup::Templates> {
-    Ok(session_model::backup::Templates::new(data_subdir(app, "templates")?))
+    Ok(session_model::backup::Templates::new(data_subdir(
+        app,
+        "templates",
+    )?))
 }
 
 fn backup_dto(i: session_model::backup::BackupInfo) -> crate::dto::BackupDto {
-    crate::dto::BackupDto { project: i.project, name: i.name, version: i.version, created: i.created, bytes: i.bytes, path: i.path.display().to_string() }
+    crate::dto::BackupDto {
+        project: i.project,
+        name: i.name,
+        version: i.version,
+        created: i.created,
+        bytes: i.bytes,
+        path: i.path.display().to_string(),
+    }
 }
 
 /// The identity under which "Back up now" keeps versions of the work in the window.
@@ -991,9 +1075,11 @@ const WORKSPACE_PROJECT: &str = "workspace";
 #[tauri::command]
 pub async fn backup_list(app: AppHandle) -> CmdResult<Vec<crate::dto::BackupDto>> {
     let b = backups_store(&app)?;
-    tauri::async_runtime::spawn_blocking(move || Ok(b.list(None).into_iter().map(backup_dto).collect()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(b.list(None).into_iter().map(backup_dto).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Keep a version of the work as it is now. Returns None when the newest version is already identical.
@@ -1034,20 +1120,38 @@ pub async fn backup_delete(app: AppHandle, path: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn template_list(app: AppHandle) -> CmdResult<Vec<crate::dto::TemplateDto>> {
     let t = templates_store(&app)?;
-    tauri::async_runtime::spawn_blocking(move || Ok(t.list().into_iter().map(|i| crate::dto::TemplateDto { name: i.name, modified: i.modified, tracks: i.tracks }).collect()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(t.list()
+            .into_iter()
+            .map(|i| crate::dto::TemplateDto {
+                name: i.name,
+                modified: i.modified,
+                tracks: i.tracks,
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Save the work in the window as a template: its mode, processing, speaker array and HRTF choice, without the queue.
 #[tauri::command]
-pub async fn template_save(app: AppHandle, name: String, text: String, overwrite: bool) -> CmdResult<crate::dto::TemplateDto> {
+pub async fn template_save(
+    app: AppHandle,
+    name: String,
+    text: String,
+    overwrite: bool,
+) -> CmdResult<crate::dto::TemplateDto> {
     let t = templates_store(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let flat = crate::session::parse(&text)?;
         let model = crate::session::to_model(&flat, WORKSPACE_PROJECT.into())?;
         let i = t.save(&name, &model, overwrite)?;
-        Ok(crate::dto::TemplateDto { name: i.name, modified: i.modified, tracks: i.tracks })
+        Ok(crate::dto::TemplateDto {
+            name: i.name,
+            modified: i.modified,
+            tracks: i.tracks,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1059,10 +1163,21 @@ pub async fn template_new_project(app: AppHandle, name: String) -> CmdResult<Ses
     let t = templates_store(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let template = t.load(&name)?;
-        let id = format!("p-{:x}-{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0), std::process::id());
-        let fresh = session_model::backup::new_from_template(&template, &name, &id, "Vyomdhvani 0.1.0");
+        let id = format!(
+            "p-{:x}-{:x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+            std::process::id()
+        );
+        let fresh =
+            session_model::backup::new_from_template(&template, &name, &id, "Vyomdhvani 0.1.0");
         let session = crate::session::flat_from_model(&fresh)?;
-        Ok(SessionLoadDto { session, missing: Vec::new() })
+        Ok(SessionLoadDto {
+            session,
+            missing: Vec::new(),
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1081,17 +1196,28 @@ pub async fn template_delete(app: AppHandle, name: String) -> CmdResult<()> {
 /// Look at what a previous run left behind, and start watching this run. Called once at start-up.
 pub fn start_recovery(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let Ok(dir) = app.path().app_data_dir().map(|d| d.join("recovery")) else { return };
+    let Ok(dir) = app.path().app_data_dir().map(|d| d.join("recovery")) else {
+        return;
+    };
     let r = session_model::recovery::Recovery::new(dir);
     let pending = match r.find() {
         Ok(Some(found)) => match crate::session::flat_from_model(&found.session) {
             Ok(session) => {
                 let missing = crate::session::missing_files(&session);
-                crate::logging::log(&format!("recovery: found an autosave from {} (skipped {} damaged)", found.saved_at, found.skipped));
-                Some(crate::dto::RecoveryDto { session, missing, saved_at: found.saved_at })
+                crate::logging::log(&format!(
+                    "recovery: found an autosave from {} (skipped {} damaged)",
+                    found.saved_at, found.skipped
+                ));
+                Some(crate::dto::RecoveryDto {
+                    session,
+                    missing,
+                    saved_at: found.saved_at,
+                })
             }
             Err(e) => {
-                crate::logging::log(&format!("recovery: the autosave cannot be opened by this version: {e}"));
+                crate::logging::log(&format!(
+                    "recovery: the autosave cannot be opened by this version: {e}"
+                ));
                 None
             }
         },
@@ -1151,10 +1277,18 @@ pub async fn autosave_write(text: String, state: State<'_, AppState>) -> CmdResu
     let flat = crate::session::parse(&text)?;
     let model = crate::session::to_model(&flat, state.autosave_id.clone())?;
     // the recovered work stays on disk until the user has dealt with it
-    if state.pending_recovery.lock().map(|p| p.is_some()).unwrap_or(false) {
+    if state
+        .pending_recovery
+        .lock()
+        .map(|p| p.is_some())
+        .unwrap_or(false)
+    {
         return Ok(());
     }
-    let slot = state.recovery.lock().map_err(|_| "recovery is busy".to_string())?;
+    let slot = state
+        .recovery
+        .lock()
+        .map_err(|_| "recovery is busy".to_string())?;
     let r = slot.as_ref().ok_or("recovery is not running")?;
     r.autosave(&model).map(|_| ())
 }
@@ -1165,16 +1299,16 @@ pub async fn autosave_write(text: String, state: State<'_, AppState>) -> CmdResu
 /// same one playback and the normal export use; a custom array is rendered the way `export_custom` does.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_for_stems(
-    input: &Path,
+    mut src: AudioBuffer,
     mode: audio_engine::SpatialMode,
     surround: ChannelLayout,
     params: audio_engine::GraphParams,
     custom: Option<&audio_spatial::layout_file::LayoutFile>,
     bass_management: bool,
+    wav: WavFormat,
     rate: Option<u32>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(AudioBuffer, Vec<crate::stems::ChannelInfo>), String> {
-    let (mut src, _) = audio_decode::decode_file(input).map_err(|e| e.to_string())?;
     if let Some(r) = rate {
         src = audio_resample::resample_buffer(&src, r)?;
     }
@@ -1183,6 +1317,8 @@ pub(crate) fn render_for_stems(
             let layout = output_layout(&mode, &src, surround)?;
             let mut cfg = GraphConfig::new(mode);
             cfg.params = params;
+            cfg.params.limiter_enabled =
+                limiter_has_a_part(&mode, &params, &src, matches!(wav, WavFormat::Float32));
             let out = audio_export::render_offline_ctl(&src, cfg, layout, cancel, &mut |_| {})
                 .map_err(|e| e.to_string())?;
             Ok((out, crate::stems::standard_channels(layout)))
@@ -1267,6 +1403,7 @@ pub async fn export_stems(
         .to_string();
     mode.validate()?;
     let mode = mode.to_mode();
+    let mix = studio_mix(&state, std::iter::once(&input))?;
     if state.export_running.swap(true, Ordering::AcqRel) {
         return Err("an export is already running".into());
     }
@@ -1275,22 +1412,34 @@ pub async fn export_stems(
     let running = state.export_running.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let inp = PathBuf::from(&input);
-        let base = inp
-            .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "export".into());
+        let base = match &mix {
+            Some(m) => m.file_name(),
+            None => inp
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "export".into()),
+        };
+        let src = match &mix {
+            Some(m) => m.render(&cancel, &mut |_| {})?,
+            None => {
+                audio_decode::decode_file(&inp)
+                    .map_err(|e| e.to_string())?
+                    .0
+            }
+        };
         let dir = PathBuf::from(&output_dir).join(format!(
             "{}_stems",
             crate::stems::file_safe(&base, "export")
         ));
         let ceiling = gp.limiter_enabled.then_some(gp.limiter_ceiling_db);
         let (rendered, channels) = render_for_stems(
-            &inp,
+            src,
             mode,
             surround,
             gp,
             custom.as_ref(),
             layout_bass_management.unwrap_or(false),
+            wav,
             rate,
             &cancel,
         )?;
@@ -1445,6 +1594,28 @@ pub async fn set_output(state: State<'_, AppState>, layout: String) -> CmdResult
 pub async fn set_params(state: State<'_, AppState>, params: ParamsDto) -> CmdResult<()> {
     let p = params.to_params()?;
     with_engine(&state, |e| e.set_params(p))
+}
+
+/// Listening checks: `check` is "off", "mono", "left", "right" or "swap"; `solo` and `mute` have bit `n` for channel `n`.
+#[tauri::command]
+pub async fn set_monitor(
+    state: State<'_, AppState>,
+    check: String,
+    solo: u16,
+    mute: u16,
+) -> CmdResult<()> {
+    use audio_engine::MonitorCheck as C;
+    let check = match check.as_str() {
+        "off" => C::Off,
+        "mono" => C::Mono,
+        "left" => C::Left,
+        "right" => C::Right,
+        "swap" => C::Swap,
+        o => return Err(format!("unknown check '{o}'")),
+    };
+    with_engine(&state, |e| {
+        e.set_monitor(audio_engine::Monitor { check, solo, mute })
+    })
 }
 
 /// Magnitude response (dB) of the EQ at `points` log-spaced frequencies from 20 Hz to 20 kHz.
@@ -1639,6 +1810,12 @@ fn mode_suffix(m: &audio_engine::SpatialMode, surround: ChannelLayout) -> &'stat
         M::BinauralOrbit(_) => "_hrtf-orbit",
         M::VirtualSurround(_) => "_virtual-5.1",
         M::VirtualSurround71(_) => "_virtual-7.1",
+        M::Space3d(p) => match p.target {
+            ChannelLayout::Stereo => "_3d-hp",
+            ChannelLayout::Surround71 => "_3d-7.1",
+            ChannelLayout::Surround714 => "_3d-7.1.4",
+            _ => "_3d-5.1",
+        },
         M::Objects(p) => match p.target {
             ChannelLayout::Stereo => "_objects-hp",
             ChannelLayout::Surround71 => "_objects-7.1",
@@ -1668,7 +1845,36 @@ fn output_layout(
         }
         M::Upmix(_) => surround,
         M::Objects(p) => p.target,
+        M::Space3d(p) => p.target,
     })
+}
+
+/// Nothing in the chain changes the audio: no spatial mode, gain, EQ or effect, and the limiter is where it stands by default.
+/// Such an export is a copy, so the limiter that guards processed audio is left out of it. A ceiling the user chose is kept.
+fn chain_is_untouched(mode: &audio_engine::SpatialMode, p: &audio_engine::GraphParams) -> bool {
+    let default = audio_engine::GraphParams::default();
+    matches!(mode, audio_engine::SpatialMode::Bypass)
+        && p.gain_db == 0.0
+        && p.eq
+            .bands
+            .iter()
+            .take(p.eq.count)
+            .all(|b| b.gain_db.abs() < 1e-6 && b.kind != audio_dsp::BandKind::BandPass)
+        && !p.fx.any_enabled()
+        && !p.bass_management
+        && p.limiter_ceiling_db == default.limiter_ceiling_db
+}
+
+/// Whether the limiter runs. An untouched copy goes without it, unless a whole-number format would clip: those cannot hold a sample
+/// past full scale, and a lossy file can decode to one or a mix add up to one.
+fn limiter_has_a_part(
+    mode: &audio_engine::SpatialMode,
+    params: &audio_engine::GraphParams,
+    src: &AudioBuffer,
+    float: bool,
+) -> bool {
+    let fits = || float || src.samples.iter().all(|s| s.abs() <= 1.0);
+    params.limiter_enabled && !(chain_is_untouched(mode, params) && fits())
 }
 
 /// Render and write one file. `progress` receives 0..1 for this file.
@@ -1688,8 +1894,29 @@ fn export_one(
     if input == output {
         return Err("refusing to write over the source file".to_string());
     }
-    let (mut src, _) = audio_decode::decode_file(input).map_err(|e| e.to_string())?;
+    let (src, _) = audio_decode::decode_file(input).map_err(|e| e.to_string())?;
     progress(0.05);
+    let named = input.display().to_string();
+    export_audio(
+        src, named, output, mode, surround, params, format, rate, overwrite, cancel, progress,
+    )
+}
+
+/// Render audio that is already in memory, a decoded file or the Studio's mix, and write one file.
+#[allow(clippy::too_many_arguments)]
+fn export_audio(
+    mut src: AudioBuffer,
+    named: String,
+    output: &Path,
+    mode: audio_engine::SpatialMode,
+    surround: ChannelLayout,
+    params: audio_engine::GraphParams,
+    format: OutFormat,
+    rate: Option<u32>,
+    overwrite: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<ExportResultDto, String> {
     if let Some(r) = rate {
         src = audio_resample::resample_buffer(&src, r)?;
     }
@@ -1697,6 +1924,13 @@ fn export_one(
     let layout = output_layout(&mode, &src, surround)?;
     let mut cfg = GraphConfig::new(mode);
     cfg.params = params;
+    cfg.params.limiter_enabled = limiter_has_a_part(
+        &mode,
+        &params,
+        &src,
+        matches!(format, OutFormat::Wav(WavFormat::Float32)),
+    );
+    let limited = cfg.params.limiter_enabled;
     let out = audio_export::render_offline_ctl(&src, cfg, layout, cancel, &mut |p| {
         progress(0.10 + p * 0.80)
     })
@@ -1730,7 +1964,7 @@ fn export_one(
     };
     progress(1.0);
     Ok(ExportResultDto {
-        input: input.display().to_string(),
+        input: named,
         output: output.display().to_string(),
         ok: true,
         error: None,
@@ -1745,6 +1979,7 @@ fn export_one(
         sample_peak_db: loud.sample_peak_dbfs.max(-120.0),
         integrated_lufs: loud.integrated,
         loudness_range_lu: loud.range_lu,
+        limited,
     })
 }
 
@@ -1766,15 +2001,45 @@ fn export_custom(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<ExportResultDto, String> {
-    use audio_spatial::vbap::{limit_true_peak_in_place, render_layout, RenderOptions};
     if input == output {
         return Err("refusing to write over the source file".to_string());
     }
     let OutFormat::Wav(wav) = format else {
         return Err("FLAC cannot carry a custom speaker array (8 channels, standard layouts only); choose WAV".to_string());
     };
-    let (mut src, _) = audio_decode::decode_file(input).map_err(|e| e.to_string())?;
+    let (src, _) = audio_decode::decode_file(input).map_err(|e| e.to_string())?;
     progress(0.05);
+    let named = input.display().to_string();
+    export_audio_custom(
+        src,
+        named,
+        output,
+        layout,
+        bass_management,
+        params,
+        wav,
+        rate,
+        overwrite,
+        cancel,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_audio_custom(
+    mut src: AudioBuffer,
+    named: String,
+    output: &Path,
+    layout: &audio_spatial::layout_file::LayoutFile,
+    bass_management: bool,
+    params: audio_engine::GraphParams,
+    wav: WavFormat,
+    rate: Option<u32>,
+    overwrite: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<ExportResultDto, String> {
+    use audio_spatial::vbap::{limit_true_peak_in_place, render_layout, RenderOptions};
     if let Some(r) = rate {
         src = audio_resample::resample_buffer(&src, r)?;
     }
@@ -1821,7 +2086,7 @@ fn export_custom(
         .map_err(|e| e.to_string())?;
     progress(1.0);
     Ok(ExportResultDto {
-        input: input.display().to_string(),
+        input: named,
         output: output.display().to_string(),
         ok: true,
         error: None,
@@ -1836,7 +2101,51 @@ fn export_custom(
         sample_peak_db: diag::dbfs(sample_peak).max(-120.0),
         integrated_lufs: None,
         loudness_range_lu: None,
+        limited: ceiling.is_some(),
     })
+}
+
+/// Render the Studio's mix and write it, through the same steps as a file. A mix has no name on disk: the report shows the session's.
+#[allow(clippy::too_many_arguments)]
+fn export_mix(
+    mix: &crate::studio::Mix,
+    output: &Path,
+    custom: Option<&audio_spatial::layout_file::LayoutFile>,
+    bass_management: bool,
+    mode: audio_engine::SpatialMode,
+    surround: ChannelLayout,
+    params: audio_engine::GraphParams,
+    format: OutFormat,
+    rate: Option<u32>,
+    overwrite: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(f32),
+) -> Result<ExportResultDto, String> {
+    if mix.reads(output) {
+        return Err("refusing to write over a file the session uses".to_string());
+    }
+    let src = mix.render(cancel, &mut |p| progress(p * 0.5))?;
+    let named = mix.file_name();
+    let rest = &mut |p: f32| progress(0.5 + p * 0.5);
+    match (custom, format) {
+        (None, _) => export_audio(
+            src, named, output, mode, surround, params, format, rate, overwrite, cancel, rest,
+        ),
+        (Some(l), OutFormat::Wav(wav)) => export_audio_custom(
+            src,
+            named,
+            output,
+            l,
+            bass_management,
+            params,
+            wav,
+            rate,
+            overwrite,
+            cancel,
+            rest,
+        ),
+        _ => Err("FLAC cannot carry a custom speaker array; choose WAV".to_string()),
+    }
 }
 
 /// Export one or many files. With a single input and `output_file` the exact path is used;
@@ -1889,6 +2198,8 @@ pub async fn export_batch(
     let surround = mode.surround_layout().unwrap_or(ChannelLayout::Surround51);
     mode.validate()?;
     let mode = mode.to_mode();
+    // the mix is taken now, as it is heard at this moment; what is edited after this is not in it
+    let mix = studio_mix(&state, inputs.iter())?;
     if state.export_running.swap(true, Ordering::AcqRel) {
         return Err("an export is already running".into());
     }
@@ -1903,10 +2214,14 @@ pub async fn export_batch(
         let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
         for (i, input) in inputs.iter().enumerate() {
             let inp = PathBuf::from(input);
-            let name = inp
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "export".into());
+            let mix = mix.as_ref().filter(|_| input == crate::studio::MIX_INPUT);
+            let name = match mix {
+                Some(m) => m.file_name(),
+                None => inp
+                    .file_stem()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "export".into()),
+            };
             let out = match (&output_file, &output_dir) {
                 (Some(f), _) if count == 1 => PathBuf::from(f),
                 (_, Some(d)) => match &custom {
@@ -1921,7 +2236,10 @@ pub async fn export_batch(
                     )),
                     None => PathBuf::from(d).join(format!(
                         "{name}{}.{}",
-                        mode_suffix(&mode, surround),
+                        match (mix, &mode) {
+                            (Some(_), audio_engine::SpatialMode::Bypass) => "",
+                            _ => mode_suffix(&mode, surround),
+                        },
                         fmt.extension()
                     )),
                 },
@@ -1949,8 +2267,22 @@ pub async fn export_batch(
                     emit(&app, p, "running", &results);
                 }
             };
-            let r = match &custom {
-                Some(l) => export_custom(
+            let r = match (mix, &custom) {
+                (Some(m), l) => export_mix(
+                    m,
+                    &out,
+                    l.as_ref(),
+                    custom_bass,
+                    mode,
+                    surround,
+                    gp,
+                    fmt,
+                    rate,
+                    overwrite,
+                    &cancel,
+                    &mut on_progress,
+                ),
+                (None, Some(l)) => export_custom(
                     &inp,
                     &out,
                     l,
@@ -1962,7 +2294,7 @@ pub async fn export_batch(
                     &cancel,
                     &mut on_progress,
                 ),
-                None => export_one(
+                (None, None) => export_one(
                     &inp,
                     &out,
                     mode,
@@ -1983,7 +2315,8 @@ pub async fn export_batch(
                 }
                 Err(e) => {
                     crate::logging::log(&format!("export failed: {e}"));
-                    results.push(ExportResultDto::failed(input, &out, e))
+                    let named = if mix.is_some() { &name } else { input };
+                    results.push(ExportResultDto::failed(named, &out, e))
                 }
             }
             emit(&app, 1.0, "running", &results);
@@ -2006,6 +2339,18 @@ pub async fn export_batch(
         );
     });
     Ok(())
+}
+
+/// The Studio's mix, when an export asks for it.
+fn studio_mix<'a>(
+    state: &AppState,
+    mut inputs: impl Iterator<Item = &'a String>,
+) -> CmdResult<Option<crate::studio::Mix>> {
+    if !inputs.any(|i| i == crate::studio::MIX_INPUT) {
+        return Ok(None);
+    }
+    let studio = state.studio.lock().unwrap_or_else(|e| e.into_inner());
+    studio.mix().map(Some)
 }
 
 #[tauri::command]
@@ -2841,8 +3186,18 @@ mod tests {
             .unwrap();
             let (whole_buf, _) = audio_decode::decode_file(&whole).unwrap();
             // the stems of the same settings
-            let (rendered, names) =
-                render_for_stems(&src, mode, layout, params(), None, false, None, &cancel).unwrap();
+            let (rendered, names) = render_for_stems(
+                audio_decode::decode_file(&src).unwrap().0,
+                mode,
+                layout,
+                params(),
+                None,
+                false,
+                WavFormat::Float32,
+                None,
+                &cancel,
+            )
+            .unwrap();
             assert_eq!(rendered.spec.channels, n);
             assert_eq!(names.len(), n);
             let dir =
@@ -2946,21 +3301,48 @@ mod tests {
             (mode, params)
         };
         let old = settings(raw["mode"].clone(), raw["params"].clone());
-        let new = settings(migrated.playback.mode.clone(), migrated.playback.params.clone());
+        let new = settings(
+            migrated.playback.mode.clone(),
+            migrated.playback.params.clone(),
+        );
         let render = |(mode, params): (ModeDto, ParamsDto), name: &str| {
             let out = tmp(name);
-            export_one(&src, &out, mode.to_mode(), mode.surround_layout().unwrap_or(ChannelLayout::Stereo), params.to_params().unwrap(), OutFormat::parse("float32").unwrap(), None, true, &cancel, &mut |_| {}).unwrap();
+            export_one(
+                &src,
+                &out,
+                mode.to_mode(),
+                mode.surround_layout().unwrap_or(ChannelLayout::Stereo),
+                params.to_params().unwrap(),
+                OutFormat::parse("float32").unwrap(),
+                None,
+                true,
+                &cancel,
+                &mut |_| {},
+            )
+            .unwrap();
             audio_decode::decode_file(&out).unwrap().0
         };
         let before = render(old, "rg09_old.wav");
         let after = render(new, "rg09_new.wav");
-        assert_eq!(before.spec.channels, 6, "the 5.1 upmix of the old file is six channels");
+        assert_eq!(
+            before.spec.channels, 6,
+            "the 5.1 upmix of the old file is six channels"
+        );
         assert_eq!(before.samples.len(), after.samples.len());
-        assert!(before.samples.iter().any(|v| v.abs() > 0.01), "there is sound to compare");
-        assert!(before.samples == after.samples, "the migrated session renders sample for sample the same as the old file's settings");
+        assert!(
+            before.samples.iter().any(|v| v.abs() > 0.01),
+            "there is sound to compare"
+        );
+        assert!(
+            before.samples == after.samples,
+            "the migrated session renders sample for sample the same as the old file's settings"
+        );
         // and the migrated file is stable: written and read again it gives the same render
         let again = session_model::parse(&session_model::to_text(&migrated).unwrap()).unwrap();
-        let third = render(settings(again.playback.mode.clone(), again.playback.params.clone()), "rg09_again.wav");
+        let third = render(
+            settings(again.playback.mode.clone(), again.playback.params.clone()),
+            "rg09_again.wav",
+        );
         assert!(third.samples == before.samples);
     }
 
@@ -2980,12 +3362,13 @@ mod tests {
         };
         // 1. render a 7.1 upmix and keep it as the reference
         let (rendered, names) = render_for_stems(
-            &src,
+            audio_decode::decode_file(&src).unwrap().0,
             SpatialMode::Upmix(Default::default()),
             ChannelLayout::Surround71,
             params(),
             None,
             false,
+            WavFormat::Float32,
             None,
             &cancel,
         )
@@ -3032,6 +3415,237 @@ mod tests {
         let _ = std::fs::remove_file(src);
     }
 
+    /// A Studio with two loud tracks whose sum passes full scale, one of them with a working channel strip.
+    fn loud_studio() -> crate::studio::Studio {
+        let take = |name: &str, secs: f64| {
+            let mut b = diag::pink_noise(48_000, secs, 0.3, 2);
+            let top = b.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            b.samples.iter_mut().for_each(|v| *v *= 0.9 / top);
+            crate::studio::Prepared {
+                name: name.into(),
+                path: tmp(&format!("mix_{name}.wav")).display().to_string(),
+                rate: 48_000,
+                channels: b.spec.channels,
+                frames: (b.samples.len() / b.spec.channels) as u64,
+                fingerprint: None,
+                samples: b.samples,
+            }
+        };
+        let mut s = crate::studio::Studio::new();
+        s.import(vec![take("one", 3.0), take("two", 2.3)], None)
+            .unwrap();
+        let op = serde_json::json!({ "op": "setStrip", "id": s.dto().tracks[1].id, "strip": {
+            "inputGainDb": 12.0, "balance": 0.2, "limiter": { "enabled": true, "ceilingDb": -0.5, "releaseMs": 80.0 } } });
+        s.do_op(serde_json::from_value(op).unwrap()).unwrap();
+        s
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mix_to(
+        mix: &crate::studio::Mix,
+        out: &Path,
+        fmt: &str,
+        rate: Option<u32>,
+        mode: SpatialMode,
+        cancel: bool,
+    ) -> Result<ExportResultDto, String> {
+        let stop = std::sync::atomic::AtomicBool::new(cancel);
+        let params = GraphParams {
+            limiter_enabled: true,
+            ..GraphParams::default()
+        };
+        let mut last = 0.0f32;
+        export_mix(
+            mix,
+            out,
+            None,
+            false,
+            mode,
+            ChannelLayout::Surround51,
+            params,
+            OutFormat::parse(fmt).unwrap(),
+            rate,
+            true,
+            &stop,
+            &mut |p| {
+                assert!(p >= last && p <= 1.0, "progress went from {last} to {p}");
+                last = p;
+            },
+        )
+    }
+
+    #[test]
+    fn the_studio_mix_exports_exactly_what_the_timeline_plays() {
+        let mut s = loud_studio();
+        let mix = s.mix().unwrap();
+        // what the engine is given while it plays, in blocks of another size
+        let end = s.dto().end as usize;
+        let mut played = vec![[0.0f32; 2]; end];
+        for (k, b) in played.chunks_mut(480).enumerate() {
+            s.live().render(k as u64 * 480, b);
+        }
+        let played: Vec<f32> = played.into_iter().flatten().collect();
+        assert!(
+            played.iter().any(|v| v.abs() > 1.0),
+            "the two tracks add up past full scale"
+        );
+        // an edit made after the export was asked for is not in it
+        let track = s.dto().tracks[0].id.clone();
+        s.do_op(
+            serde_json::from_value(
+                serde_json::json!({ "op": "setTrack", "id": track, "mute": true }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        let out = tmp("studio_mix.wav");
+        let r = mix_to(&mix, &out, "float32", None, SpatialMode::Bypass, false).unwrap();
+        assert_eq!(
+            (r.frames, r.sample_rate, r.channels, r.limited),
+            (end as u64, 48_000, 2, false)
+        );
+        assert!(r.input.ends_with(" mix"), "{}", r.input);
+        let (back, _) = audio_decode::decode_file(&out).unwrap();
+        assert!(
+            back.samples == played,
+            "sample for sample what is played, peaks past full scale included"
+        );
+
+        // a whole-number format cannot hold those peaks: the true-peak limiter does its work there and it is reported
+        for fmt in ["pcm24", "flac24", "pcm16"] {
+            let r = mix_to(&mix, &out, fmt, None, SpatialMode::Bypass, false).unwrap();
+            assert!(
+                r.limited && r.true_peak_db <= -0.99,
+                "{fmt}: {}",
+                r.true_peak_db
+            );
+            assert_eq!(r.frames, end as u64);
+        }
+        // and it goes through the same modes and rates as a song
+        let r = mix_to(
+            &mix,
+            &out,
+            "pcm24",
+            Some(96_000),
+            SpatialMode::Upmix(Default::default()),
+            false,
+        )
+        .unwrap();
+        assert_eq!((r.channels, r.sample_rate), (6, 96_000));
+        assert!((r.duration_secs - end as f64 / 48_000.0).abs() < 1e-3);
+        let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn a_studio_mix_keeps_the_whole_tail_of_its_effects() {
+        let mut s = loud_studio();
+        let op = |s: &mut crate::studio::Studio, v: serde_json::Value| {
+            s.do_op(serde_json::from_value(v).unwrap()).unwrap()
+        };
+        for fx in ["reverb", "delay", "parallel", "reverb"] {
+            op(&mut s, serde_json::json!({ "op": "addBus", "fx": fx }));
+        }
+        op(&mut s, serde_json::json!({ "op": "addBus" }));
+        let d = s.dto();
+        let bus = |n: &str| d.tracks.iter().find(|t| t.name == n).unwrap().clone();
+        assert!(bus("Reverb").strip.reverb.enabled && bus("Reverb").strip.reverb.mix == 1.0);
+        assert!(bus("Delay").strip.delay.enabled && bus("Parallel").strip.comp.enabled);
+        assert!(bus("Reverb 2").strip.reverb.enabled && bus("Bus 5").strip.is_default());
+        // nothing is sent anywhere yet, so the mix ends with its last clip
+        let out = tmp("studio_tail.wav");
+        let go = |s: &crate::studio::Studio| {
+            let mix = s.mix().unwrap();
+            mix_to(&mix, &out, "float32", None, SpatialMode::Bypass, false).unwrap()
+        };
+        assert_eq!(go(&s).frames, d.end);
+
+        let send = serde_json::json!({ "op": "setSend", "id": d.tracks[0].id, "target": bus("Reverb").id, "gainDb": -6.0 });
+        op(&mut s, send);
+        let r = go(&s);
+        // 1.8 s to fall 60 dB: well over a second more, and it stops when it can no longer be heard
+        let extra = (r.frames - d.end) as f64 / 48_000.0;
+        assert!((1.5..3.1).contains(&extra), "{extra} s of tail");
+        let (back, _) = audio_decode::decode_file(&out).unwrap();
+        let mut played = vec![[0.0f32; 2]; r.frames as usize];
+        for (k, b) in played.chunks_mut(480).enumerate() {
+            s.live().render(k as u64 * 480, b);
+        }
+        let same = (r.frames as usize - 960) * 2;
+        assert!(back.samples[..same] == played.as_flattened()[..same]);
+        assert!(back.samples[back.samples.len() - 2..]
+            .iter()
+            .all(|v| v.abs() < 1e-5));
+        let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn a_studio_mix_that_would_be_wrong_is_refused() {
+        let empty = crate::studio::Studio::new();
+        assert!(empty.mix().err().unwrap().contains("no clips"));
+
+        let mut s = loud_studio();
+        // it never writes over a file the session reads
+        let source = PathBuf::from(&s.dto().media[0].path);
+        std::fs::write(&source, b"the recording").unwrap();
+        let mix = s.mix().unwrap();
+        let e = mix_to(&mix, &source, "pcm24", None, SpatialMode::Bypass, false).unwrap_err();
+        assert!(e.contains("session uses"), "{e}");
+        assert_eq!(std::fs::read(&source).unwrap(), b"the recording");
+        let _ = std::fs::remove_file(source);
+        // cancelled: no file is left
+        let out = tmp("mix_cancelled.wav");
+        let _ = std::fs::remove_file(&out);
+        let e = mix_to(&mix, &out, "pcm24", None, SpatialMode::Bypass, true).unwrap_err();
+        assert!(e.contains("cancelled") && !out.exists());
+
+        // audio that is not there stops the export, unless nothing of it would be heard
+        s.live().lock().media = Default::default();
+        assert!(s.mix().err().unwrap().contains("missing"));
+        for id in [0, 1].map(|i| s.dto().tracks[i].id.clone()) {
+            s.do_op(
+                serde_json::from_value(
+                    serde_json::json!({ "op": "setTrack", "id": id, "mute": true }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        assert!(s.mix().is_ok());
+    }
+
+    #[test]
+    fn stems_of_untouched_audio_are_the_audio_and_the_limiter_only_steps_in_where_it_must() {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let params = GraphParams {
+            limiter_enabled: true,
+            ..GraphParams::default()
+        };
+        let stems = |src: &AudioBuffer, wav| {
+            render_for_stems(
+                src.clone(),
+                SpatialMode::Bypass,
+                ChannelLayout::Stereo,
+                params,
+                None,
+                false,
+                wav,
+                None,
+                &cancel,
+            )
+            .unwrap()
+            .0
+            .samples
+        };
+        let mut loud = diag::pink_noise(48_000, 1.0, 0.3, 2);
+        let top = loud.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        loud.samples.iter_mut().for_each(|v| *v *= 0.999 / top);
+        assert!(stems(&loud, WavFormat::Pcm24) == loud.samples);
+        loud.samples.iter_mut().for_each(|v| *v *= 1.2);
+        assert!(stems(&loud, WavFormat::Float32) == loud.samples);
+        assert!(stems(&loud, WavFormat::Pcm24).iter().all(|v| v.abs() < 0.9));
+    }
+
     #[test]
     fn exporting_untouched_audio_gives_an_exact_copy_at_every_depth_with_the_limiter_on() {
         let cancel = AtomicBool::new(false);
@@ -3039,12 +3653,18 @@ mod tests {
             (24u32, WavFormat::Pcm24, "pcm24", "flac24"),
             (16, WavFormat::Pcm16, "pcm16", "flac16"),
         ] {
-            // A source that really is `bits` deep: pink noise snapped to the grid, plus a stretch of digital silence.
+            // A source that really is `bits` deep, as loud as records are (well over the limiter's ceiling): pink noise snapped to the
+            // grid, plus a stretch of digital silence.
             let scale = (1i64 << (bits - 1)) as f32;
             let mut buf = diag::pink_noise(44100, 3.0, 0.3, 2);
+            let top = buf.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
             for v in buf.samples.iter_mut() {
-                *v = (*v * scale).round() / scale;
+                *v = ((*v * 1.2 / top).clamp(-1.0, 1.0) * scale)
+                    .round()
+                    .min(scale - 1.0)
+                    / scale;
             }
+            assert!(buf.samples.iter().any(|v| v.abs() > 0.99));
             let n = buf.samples.len();
             buf.samples[n / 2..n / 2 + 20000]
                 .iter_mut()
@@ -3120,5 +3740,169 @@ mod tests {
             let _ = std::fs::remove_file(out);
             let _ = std::fs::remove_file(src);
         }
+    }
+
+    /// Files for `tools/audio-reference-check.py`, which judges them with tools that share no code with this one. Every WAV in
+    /// `VYOM_REF_DIR/in` is exported untouched in every format; `probe_*.wav` files also go through channel strips.
+    #[test]
+    #[ignore = "writes files for tools/audio-reference-check.py"]
+    fn reference_files() {
+        use session_model::{Session, Strip, Track, TrackKind};
+        let dir = PathBuf::from(std::env::var("VYOM_REF_DIR").expect("VYOM_REF_DIR"));
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut report = serde_json::Map::new();
+        let mut inputs: Vec<PathBuf> = std::fs::read_dir(dir.join("in"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        inputs.sort();
+        for input in &inputs {
+            let stem = input.file_stem().unwrap().to_string_lossy().to_string();
+            let mut jobs = vec![
+                ("pcm24", None),
+                ("flac24", None),
+                ("float32", None),
+                ("pcm32", None),
+                ("pcm16", None),
+            ];
+            if stem.starts_with("probe_") {
+                jobs.push(("float32", Some(44_100)));
+                jobs.push(("float32", Some(96_000)));
+            }
+            for (fmt, rate) in jobs {
+                let f = OutFormat::parse(fmt).unwrap();
+                let name = format!("{stem}.{fmt}.{}.{}", rate.unwrap_or(0), f.extension());
+                let r = export_one(
+                    input,
+                    &out.join(&name),
+                    SpatialMode::Bypass,
+                    ChannelLayout::Stereo,
+                    GraphParams {
+                        limiter_enabled: true,
+                        ..GraphParams::default()
+                    },
+                    f,
+                    rate,
+                    true,
+                    &cancel,
+                    &mut |_| {},
+                )
+                .unwrap();
+                report.insert(
+                    name,
+                    serde_json::json!({ "lufs": r.integrated_lufs, "lra": r.loudness_range_lu, "truePeak": r.true_peak_db, "samplePeak": r.sample_peak_db }),
+                );
+            }
+            // the same audio through a track (a song only through the limiter, driven hard): pan, fader, balance, and one section of the strip at a time
+            let (src, _) = audio_decode::decode_file(input).unwrap();
+            let mut mem = audio_timeline::MemoryMedia::new();
+            mem.insert("m", 2, &src.samples);
+            let frames = src.frames() as u64;
+            let track = |id: &str, kind| Track {
+                id: id.into(),
+                name: id.into(),
+                kind,
+                channels: 2,
+                gain_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                solo: false,
+                colour: None,
+                folder: None,
+                output: None,
+                sends: vec![],
+                strip: Strip::default(),
+                clips: vec![],
+            };
+            let mut s = Session::new("ref", "test");
+            s.id = "p".into();
+            s.media.push(session_model::Media {
+                id: "m".into(),
+                path: input.display().to_string(),
+                relative: None,
+                sample_rate: src.spec.sample_rate,
+                channels: 2,
+                frames,
+                fingerprint: None,
+            });
+            let mut a = track("a", TrackKind::Audio);
+            a.clips.push(session_model::Clip {
+                id: "c".into(),
+                media: "m".into(),
+                start: 0,
+                offset: 0,
+                length: frames,
+                gain_db: 0.0,
+                fade_in: 0,
+                fade_out: 0,
+                mute: false,
+            });
+            s.tracks = vec![a, track("master", TrackKind::Master)];
+            type Set = fn(&mut Track);
+            let sets: [(&str, Set); 7] = [
+                ("plain", |_| {}),
+                ("eq", |t| {
+                    let e = &mut t.strip.eq;
+                    e.enabled = true;
+                    e.low_cut = true;
+                    for (b, g) in e.bands.iter_mut().zip([6.0, -9.0, 4.0, -5.0]) {
+                        b.gain_db = g;
+                    }
+                }),
+                ("comp", |t| {
+                    t.strip.comp.enabled = true;
+                    t.strip.comp.threshold_db = -30.0;
+                    t.strip.comp.ratio = 4.0;
+                    t.strip.comp.makeup_db = 3.0;
+                }),
+                ("gate", |t| {
+                    t.strip.gate.enabled = true;
+                    t.strip.gate.threshold_db = -31.5;
+                    t.strip.gate.range_db = -20.0;
+                    t.strip.gate.release_ms = 20.0;
+                }),
+                ("limit", |t| {
+                    t.strip.input_gain_db = 12.0;
+                    t.strip.limiter.enabled = true;
+                    t.strip.limiter.ceiling_db = -3.0;
+                }),
+                ("pan", |t| {
+                    t.pan = 0.35;
+                    t.gain_db = -4.5;
+                }),
+                ("balance", |t| {
+                    t.strip.balance = -0.25;
+                    t.strip.input_gain_db = -2.0;
+                }),
+            ];
+            for (name, set) in sets {
+                if name != "limit" && !stem.starts_with("probe_") {
+                    continue;
+                }
+                let mut one = s.clone();
+                set(&mut one.tracks[0]);
+                session_model::validate(&one).unwrap();
+                let samples =
+                    audio_timeline::Timeline::new(&one).render_offline(&mem, 0, frames, 1024);
+                let buf = AudioBuffer {
+                    spec: src.spec,
+                    samples,
+                };
+                write_wav(
+                    &out.join(format!("{stem}.strip-{name}.wav")),
+                    &buf,
+                    WavFormat::Float32,
+                    true,
+                )
+                .unwrap();
+            }
+        }
+        std::fs::write(
+            dir.join("report.json"),
+            serde_json::to_string_pretty(&report).unwrap(),
+        )
+        .unwrap();
     }
 }

@@ -10,6 +10,9 @@ export interface QualityReport {
   lines: string[];
 }
 
+/** The limiter's ceiling until the user sets one. While nothing else is on, the export leaves a limiter at this ceiling out. */
+export const DEFAULT_CEILING_DB = -1;
+
 const LOSSY = /^(mp3|mp2|mp1|aac|vorbis|opus)/i;
 
 const depthOf = (f: ExportFormat): number => (f === "pcm16" || f === "flac16" ? 16 : f === "pcm24" || f === "flac24" ? 24 : 32);
@@ -24,6 +27,8 @@ export function describeExportQuality(a: {
   activeStages: number;
   limiterOn: boolean;
   limiterCeilingDb: number;
+  /** The source is the Studio's mix: 32-bit float at the session's rate. */
+  mix?: boolean;
 }): QualityReport {
   const { format, track } = a;
   const lines: string[] = [];
@@ -33,7 +38,8 @@ export function describeExportQuality(a: {
   const lossy = !!track && LOSSY.test(track.codec);
   const srcRate = track?.sampleRate ?? null;
   const resampling = a.rateHz !== null && srcRate !== null && a.rateHz !== srcRate;
-  const untouched = a.activeStages === 0 && !resampling;
+  const limiterIn = a.limiterOn && (a.activeStages > 0 || a.limiterCeilingDb !== DEFAULT_CEILING_DB);
+  const untouched = a.activeStages === 0 && !resampling && !limiterIn;
   const srcBits = track?.bits ?? null;
 
   // bit depth
@@ -54,8 +60,8 @@ export function describeExportQuality(a: {
   }
 
   // processing and the limiter
-  lines.push(a.activeStages === 0 ? "No processing: the output is the source." : `${a.activeStages} processing stage${a.activeStages === 1 ? "" : "s"} active; the processing runs in 32-bit float.`);
-  lines.push(a.limiterOn ? `True-peak limiter at ${a.limiterCeilingDb.toFixed(1)} dBTP: audio below the ceiling is untouched; only peaks above it are reduced.` : "Limiter off: peaks are not controlled. Check the reported true peak.");
+  lines.push(a.activeStages === 0 ? (a.mix ? "No processing after the mix: the output is the master, as the Studio plays it." : "No processing: the output is the source.") : `${a.activeStages} processing stage${a.activeStages === 1 ? "" : "s"} active; the processing runs in 32-bit float.`);
+  lines.push(a.limiterOn && !limiterIn ? isFloat ? "Nothing is processed, so the limiter is left out: every peak is copied as it is." : "Nothing is processed, so the limiter is left out. It steps in only if a peak would clip in this format." : a.limiterOn ? `True-peak limiter at ${a.limiterCeilingDb.toFixed(1)} dBTP: audio below the ceiling is untouched; only peaks above it are reduced.` : "Limiter off: peaks are not controlled. Check the reported true peak.");
 
   // the source
   if (lossy && track) lines.push(`The source is ${track.codec}, a lossy format. An export cannot restore detail that was already discarded; a lossless format only avoids losing more.`);
@@ -64,7 +70,13 @@ export function describeExportQuality(a: {
   const depthKeepsSource = isFloat || isInt32 || depth >= (srcBits ?? 24);
   let verdict: QualityReport["verdict"];
   let headline: string;
-  if (untouched && depthKeepsSource && !lossy) {
+  if (a.mix && untouched && isFloat) {
+    verdict = "exact";
+    headline = "Bit-exact copy of the mix";
+  } else if (a.mix && depth >= 24) {
+    verdict = "transparent";
+    headline = "Full resolution render";
+  } else if (untouched && depthKeepsSource && !lossy) {
     verdict = "exact";
     headline = "Bit-exact copy of the source";
   } else if (depthKeepsSource) {

@@ -1,6 +1,7 @@
 // Browser-preview stand-in for the studio commands: the same edits and undo as the host, on an in-memory session, with a
 // synthetic waveform per file. It produces no audio. Used when the interface runs outside Tauri, and by the tests.
 
+import { defaultStrip, type BusFx, type StudioStrip } from "../lib/studio";
 import type { StudioClip, StudioDoc, StudioOp, StudioTrack } from "../lib/studio";
 
 const RATE = 48_000;
@@ -22,6 +23,15 @@ const seeds = new Map<string, number>();
 
 const take = (): Snap => JSON.parse(JSON.stringify({ tracks: doc.tracks, media: doc.media, tempo: doc.tempo, markers: doc.markers, automation: doc.automation, playlists: doc.playlists, notes: doc.notes }));
 const put = (s: Snap) => { doc.tracks = s.tracks; doc.media = s.media; doc.tempo = s.tempo; doc.markers = s.markers; doc.automation = s.automation; doc.playlists = s.playlists; doc.notes = s.notes; };
+const freeName = (d: StudioDoc, base: string) => { let name = base; for (let k = 2; d.tracks.some((t) => t.name === name); k++) name = `${base} ${k}`; return name; };
+const busStrip = (fx?: BusFx | null): StudioStrip | undefined => {
+  if (!fx) return undefined;
+  const s = defaultStrip();
+  if (fx === "parallel") s.comp = { ...s.comp, enabled: true, thresholdDb: -35, ratio: 8, attackMs: 3, releaseMs: 100, makeupDb: 8 };
+  else if (fx === "reverb") s.reverb = { ...s.reverb, enabled: true, mix: 1 };
+  else s.delay = { ...s.delay, enabled: true, mix: 1 };
+  return s;
+};
 const id = (p: string) => `${p}-${++n}`;
 const hash = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 
@@ -123,6 +133,12 @@ function applyOp(o: StudioOp) {
       if (o.solo !== undefined) t.solo = o.solo;
       return o.name !== undefined ? "Rename track" : o.gainDb !== undefined ? "Track level" : o.pan !== undefined ? "Track pan" : o.mute !== undefined ? (o.mute ? "Mute track" : "Unmute track") : "Solo track";
     }
+    case "setStrip": {
+      const t = doc.tracks.find((x) => x.id === o.id);
+      if (!t) throw new Error(`there is no track ${o.id}`);
+      t.strip = o.strip;
+      return "Channel strip";
+    }
     case "removeTrack": {
       const i = doc.tracks.findIndex((x) => x.id === o.id && x.kind === "audio");
       if (i < 0) throw new Error("only audio tracks can be removed here");
@@ -133,7 +149,7 @@ function applyOp(o: StudioOp) {
     case "addBus": {
       const audio = doc.tracks.filter((t) => t.kind === "audio").length;
       const buses = doc.tracks.filter((t) => t.kind === "bus").length;
-      doc.tracks.splice(audio + buses, 0, { id: id("b"), name: o.name ?? `Bus ${buses + 1}`, kind: "bus", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: COLOURS[(buses + 4) % COLOURS.length], output: null, sends: [], clips: [] });
+      doc.tracks.splice(audio + buses, 0, { id: id("b"), name: o.name ?? (o.fx ? freeName(doc, { reverb: "Reverb", delay: "Delay", parallel: "Parallel" }[o.fx]) : `Bus ${buses + 1}`), strip: busStrip(o.fx), kind: "bus", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: COLOURS[(buses + 4) % COLOURS.length], output: null, sends: [], clips: [] });
       return "Add bus";
     }
     case "removeBus": {
@@ -254,9 +270,49 @@ function peaks(media: string, from: number, to: number, buckets: number): number
   return out;
 }
 
+/** The simulated recording in progress. */
+let take0: { at: number; started: number; arms: { track: string | null }[] } | null = null;
+
+function recordStatus() {
+  const t = performance.now() / 1000;
+  const r = take0!;
+  return {
+    at: r.at,
+    frames: Math.round(((performance.now() - r.started) / 1000) * RATE),
+    takes: r.arms.map((arm, i) => ({ track: arm.track, peak: 0.1 + 0.6 * Math.abs(Math.sin(t * 2 + i)), dropped: 0, error: null })),
+  };
+}
+
 export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
   switch (cmd) {
     case "studio_state": return view();
+    case "record_inputs": return [
+      { id: "demo-mic", name: "Microphone (demo)", channels: 2, isDefault: true },
+      { id: "demo-interface", name: "Audio interface (demo)", channels: 8, isDefault: false },
+    ];
+    case "record_start": {
+      take0 = { at: Number(a.at), started: performance.now(), arms: a.arms as { track: string | null }[] };
+      return recordStatus();
+    }
+    case "record_status": return take0 ? recordStatus() : null;
+    case "record_recover": return null;
+    case "record_stop": {
+      if (!take0) throw new Error("nothing is recording");
+      const { at, arms } = take0;
+      const length = recordStatus().frames;
+      take0 = null;
+      commit("Record", () => {
+        for (const arm of arms) {
+          const track = doc.tracks.find((t) => t.id === arm.track);
+          if (!track || length === 0) continue;
+          const mid = id("m");
+          seeds.set(mid, hash(mid) % 1000);
+          doc.media.push({ id: mid, path: `C:\\Demo\\${track.name} take.wav`, sampleRate: RATE, channels: 2, frames: length });
+          track.clips.push({ id: id("c"), media: mid, start: at, offset: 0, length, gainDb: 0, fadeIn: 0, fadeOut: 0, mute: false });
+        }
+      });
+      return { studio: view(), warnings: [] };
+    }
     case "studio_import": {
       const paths = a.paths as string[];
       const at = typeof a.at === "number" ? a.at : 0;
@@ -290,6 +346,7 @@ export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
       const out: Record<string, number> = {};
       doc.tracks.forEach((tr, i) => { if (!tr.mute) out[tr.id] = Math.min(0.95, 0.12 + 0.5 * Math.abs(Math.sin(t * (1.3 + i * 0.37)) * Math.sin(t * 0.7 + i))); });
       out.master = 0.8 * Math.abs(Math.sin(t * 1.1)) + 0.1;
+      for (const [id, v] of Object.entries(out)) { out[`${id}:l`] = v; out[`${id}:r`] = v * 0.8; }
       return out;
     }
     case "studio_waveform": return peaks(String(a.media), Number(a.from), Number(a.to), Number(a.buckets));

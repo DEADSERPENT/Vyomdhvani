@@ -13,14 +13,18 @@
 pub mod backup;
 pub mod edit;
 pub mod grid;
-pub mod media;
-pub mod recovery;
 mod history;
+pub mod media;
 mod migrate;
+pub mod recovery;
+mod strip;
 mod validate;
 
 pub use history::{apply, Command, History, HistoryItem};
 pub use migrate::migrate_text;
+pub use strip::{
+    Band, BandShape, ChannelDelay, ChannelEq, ChannelLimiter, ChannelReverb, Comp, Gate, Strip,
+};
 pub use validate::validate;
 
 use serde::{Deserialize, Serialize};
@@ -85,7 +89,12 @@ impl Session {
             media: Vec::new(),
             tracks: Vec::new(),
             automation: Vec::new(),
-            tempo: vec![TempoPoint { frame: 0, bpm: 120.0, numerator: 4, denominator: 4 }],
+            tempo: vec![TempoPoint {
+                frame: 0,
+                bpm: 120.0,
+                numerator: 4,
+                denominator: 4,
+            }],
             markers: Vec::new(),
             playlists: Vec::new(),
             loop_range: None,
@@ -198,6 +207,9 @@ pub struct Track {
     pub output: Option<String>,
     #[serde(default)]
     pub sends: Vec<Send>,
+    /// What happens to the signal before the fader.
+    #[serde(default, skip_serializing_if = "Strip::is_default")]
+    pub strip: Strip,
     #[serde(default)]
     pub clips: Vec<Clip>,
 }
@@ -318,7 +330,10 @@ pub fn to_text(s: &Session) -> Result<String, String> {
 pub fn save(path: &Path, s: &Session) -> Result<String, String> {
     use std::io::Write;
     let text = to_text(s)?;
-    let mut tmp_name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     tmp_name.push(".part");
     let tmp = path.with_file_name(tmp_name);
     let write = || -> std::io::Result<()> {
@@ -342,6 +357,7 @@ pub fn load(path: &Path) -> Result<Session, String> {
     if meta.len() > MAX_BYTES {
         return Err("that file is too large to be a session".into());
     }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read the session file: {e}"))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("cannot read the session file: {e}"))?;
     parse(&text)
 }

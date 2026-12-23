@@ -1,0 +1,49 @@
+The full-size mixer view in the real application, 23 Dec 2026 (frontend/scripts/mix-real.mjs, 24 tracks, volume at 0).
+pass  24 tracks and the master: the whole bridge and the master are in sight  ({"ch":25,"master":true,"bridge":25,"seen":25,"w":1659})
+pass  a track panned hard left lights its left ladder only  (37.63927862299442 / 0, centred 33.355541482096754 / 33.355541482096754)
+pass  a click on the bridge brings a far channel into view, only the strips move, and no peak or bar is cut  ({"in":true,"sel":"true","moved":[],"cut":0,"bars":0,"right":16})
+pass  a bus is named and coloured on its strip  (Tones #33aaff)
+pass  a track's output and a pre-fader send reach it  (39.280151673072325 / 27.780541155034722)
+pass  Delete in the mixer removes no clip
+pass  no underruns  (0)
+all checks passed
+
+The same view in the interface at four window sizes (frontend/scripts/mix-check.mjs).
+pass  1100x620: F3 opens the mixer
+pass  1100x620: the rows of every channel line up  (4 channels)
+pass  1100x620: nothing is cut off in a strip  (faders 116 px, scrolls 0)
+pass  1100x620: the master is in sight, its whole fader with it  (scrolls 0)
+pass  1100x620: the bridge has every channel
+pass  1100x620: inserts, mute, fader reach the session  ({"ins":4,"mute":"true","db":"-1"})
+pass  1100x620: the bridge moves while it plays  (8 ladders lit)
+pass  1100x620: accessibility rules
+pass  1100x620: F3 goes back to the timeline
+pass  1100x620: no errors
+pass  1280x680: F3 opens the mixer
+pass  1280x680: the rows of every channel line up  (4 channels)
+pass  1280x680: nothing is cut off in a strip  (faders 176 px, scrolls 0)
+pass  1280x680: the master is in sight, its whole fader with it  (scrolls 0)
+pass  1280x680: the bridge has every channel
+pass  1280x680: inserts, mute, fader reach the session  ({"ins":4,"mute":"true","db":"-1"})
+pass  1280x680: the bridge moves while it plays  (8 ladders lit)
+pass  1280x680: F3 goes back to the timeline
+pass  1280x680: no errors
+pass  1659x960: F3 opens the mixer
+pass  1659x960: the rows of every channel line up  (4 channels)
+pass  1659x960: nothing is cut off in a strip  (faders 246 px, scrolls 0)
+pass  1659x960: the master is in sight, its whole fader with it  (scrolls 0)
+pass  1659x960: the bridge has every channel
+pass  1659x960: inserts, mute, fader and send reach the session  ({"ins":4,"mute":"true","db":"-1","send":"true"})
+pass  1659x960: the bridge moves while it plays  (8 ladders lit)
+pass  1659x960: accessibility rules
+pass  1659x960: F3 goes back to the timeline
+pass  1659x960: no errors
+pass  2560x1300: F3 opens the mixer
+pass  2560x1300: the rows of every channel line up  (4 channels)
+pass  2560x1300: nothing is cut off in a strip  (faders 580 px, scrolls 0)
+pass  2560x1300: the master is in sight, its whole fader with it  (scrolls 0)
+pass  2560x1300: the bridge has every channel
+pass  2560x1300: inserts, mute, fader and send reach the session  ({"ins":4,"mute":"true","db":"-1","send":"true"})
+pass  2560x1300: the bridge moves while it plays  (8 ladders lit)
+pass  2560x1300: F3 goes back to the timeline
+pass  2560x1300: no errors

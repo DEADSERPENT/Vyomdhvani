@@ -695,6 +695,8 @@ struct Delay {
     feedback: f64,
     mix: f64,
     ping_pong: bool,
+    /// How much of the input is passed on: 1 in the rack, 0 where only the repeats are wanted.
+    dry: f64,
     rings: Vec<Ring>,
     damp: Vec<f64>,
 }
@@ -708,6 +710,7 @@ impl Delay {
             feedback: 0.35,
             mix: 0.25,
             ping_pong: false,
+            dry: 1.0,
             rings: (0..ch)
                 .map(|_| Ring::new((MAX_DELAY_SECS * rate as f64) as usize + 8))
                 .collect(),
@@ -746,7 +749,7 @@ impl Effect for Delay {
                     x + fed * self.feedback
                 };
                 self.rings[c].push(flush(write));
-                frame[c] = flush(x + taps[c] * self.mix) as f32;
+                frame[c] = flush(x * self.dry + taps[c] * self.mix) as f32;
             }
         }
     }
@@ -924,6 +927,131 @@ impl Effect for Reverb {
         }
         self.pre.iter_mut().for_each(Ring::clear);
         self.early_ring.iter_mut().for_each(Ring::clear);
+    }
+}
+
+// ---------------------------------------------------------------- delay and reverb of a mixer channel
+
+/// A stereo effect that puts out only its own sound, blended with what came in. Every change of the blend glides, so switching
+/// the effect on or off never clicks.
+struct Blend<T: Effect> {
+    fx: T,
+    mix: Smoothed,
+    /// What each side of the effect hears of the left and the right.
+    feed: [[f32; 2]; 2],
+    dirty: bool,
+}
+
+const BLEND_FRAMES: usize = 256;
+
+impl<T: Effect> Blend<T> {
+    fn new(fx: T, rate: u32) -> Self {
+        Self {
+            fx,
+            mix: Smoothed::new(0.0, rate, TOGGLE_FADE_SECS),
+            feed: [[1.0, 0.0], [0.0, 1.0]],
+            dirty: false,
+        }
+    }
+
+    fn idle(&self) -> bool {
+        self.mix.target == 0.0 && self.mix.current == 0.0
+    }
+
+    fn process(&mut self, buf: &mut [f32]) {
+        if self.idle() {
+            if self.dirty {
+                self.fx.reset();
+                self.dirty = false;
+            }
+            return;
+        }
+        self.dirty = true;
+        let [[ll, lr], [rl, rr]] = self.feed;
+        let mut wet = [0.0f32; BLEND_FRAMES * 2];
+        for part in buf.chunks_mut(BLEND_FRAMES * 2) {
+            let wet = &mut wet[..part.len()];
+            for (w, x) in wet.chunks_exact_mut(2).zip(part.chunks_exact(2)) {
+                w[0] = x[0] * ll + x[1] * lr;
+                w[1] = x[0] * rl + x[1] * rr;
+            }
+            self.fx.process(wet);
+            for (x, w) in part.chunks_exact_mut(2).zip(wet.chunks_exact(2)) {
+                let mut m = self.mix.next();
+                if (self.mix.target - m).abs() < 1e-4 {
+                    self.mix.current = self.mix.target;
+                    m = self.mix.target;
+                }
+                for (x, w) in x.iter_mut().zip(w) {
+                    *x = if m >= 1.0 {
+                        *w
+                    } else {
+                        (*x as f64 * (1.0 - m) + *w as f64 * m) as f32
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// The delay and then the reverb of a stereo mixer channel. A mix of 1 is the effect alone, which is what a return bus wants.
+pub struct ChannelFx {
+    delay: Blend<Delay>,
+    reverb: Blend<Reverb>,
+}
+
+impl ChannelFx {
+    /// `at_once`: start at the full blend, as when rendering begins, rather than glide in.
+    pub fn new(rate: u32, delay: &DelaySettings, reverb: &ReverbSettings, at_once: bool) -> Self {
+        let mut d = Delay::new(rate, 2);
+        d.dry = 0.0;
+        let mut s = Self {
+            delay: Blend::new(d, rate),
+            reverb: Blend::new(Reverb::new(rate, 2), rate),
+        };
+        // both sides of a room answer a sound from either side, the near one more
+        s.reverb.feed = [[0.7, 0.3], [0.3, 0.7]];
+        s.set(delay, reverb);
+        s.delay.fx.time.current = s.delay.fx.time.target;
+        if at_once {
+            s.delay.mix.current = s.delay.mix.target;
+            s.reverb.mix.current = s.reverb.mix.target;
+        }
+        s
+    }
+
+    pub fn set(&mut self, delay: &DelaySettings, reverb: &ReverbSettings) {
+        let blend = |on: bool, mix: f32| {
+            if on {
+                (mix as f64).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        self.delay.fx.set(&DelaySettings { mix: 1.0, ..*delay });
+        // the repeats go from side to side whichever side the sound came from
+        self.delay.feed = if delay.ping_pong {
+            [[0.5, 0.5], [0.5, 0.5]]
+        } else {
+            [[1.0, 0.0], [0.0, 1.0]]
+        };
+        self.delay.mix.target = blend(delay.enabled, delay.mix);
+        self.reverb.fx.set(&ReverbSettings {
+            mix: 1.0,
+            ..*reverb
+        });
+        self.reverb.mix.target = blend(reverb.enabled, reverb.mix);
+    }
+
+    /// Nothing is heard of either effect, and nothing is on its way out.
+    pub fn idle(&self) -> bool {
+        self.delay.idle() && self.reverb.idle()
+    }
+
+    /// Process interleaved stereo in place.
+    pub fn process(&mut self, buf: &mut [f32]) {
+        self.delay.process(buf);
+        self.reverb.process(buf);
     }
 }
 

@@ -1,16 +1,11 @@
-import { Send, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Send, Waypoints, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Fader, Knob } from "../controls";
-import { actions, useStore } from "../lib/store";
-import { bridge } from "../services/audioBridge";
-import type { StudioDoc, StudioTrack } from "../lib/studio";
-
-/** Meter range, dB: the bottom of the ladder to just above full scale. */
-const M_MIN = -60, M_MAX = 6;
-const pct = (db: number) => Math.max(0, Math.min(100, ((db - M_MIN) / (M_MAX - M_MIN)) * 100));
-const toDb = (lin: number) => (lin > 1e-6 ? 20 * Math.log10(lin) : -120);
-type Register = (id: string, el: HTMLElement | null) => void;
+import { actions } from "../lib/store";
+import { BUS_KINDS, type StudioDoc, type StudioTrack } from "../lib/studio";
+import { ChannelStrip, stripInUse } from "./ChannelStrip";
+import { useMeters, type Register } from "./meters";
 
 /** A channel meter: the ladder is filled by the mixer's poll (it writes the level straight to the element, so nothing re-renders at 25 Hz). */
 function Meter({ id, height, register }: { id: string; height: number; register: Register }) {
@@ -21,10 +16,10 @@ function Meter({ id, height, register }: { id: string; height: number; register:
   );
 }
 
-const panText = (p: number) => (Math.abs(p) < 0.005 ? "C" : p < 0 ? `L${Math.round(-p * 100)}` : `R${Math.round(p * 100)}`);
+export const panText = (p: number) => (Math.abs(p) < 0.005 ? "C" : p < 0 ? `L${Math.round(-p * 100)}` : `R${Math.round(p * 100)}`);
 
 /** A value that follows the control at once and reaches the session once the hand rests, so a drag is one edit in the history. */
-function useSettled<T>(value: T, commit: (v: T) => void, delay = 280): [T, (v: T) => void] {
+export function useSettled<T>(value: T, commit: (v: T) => void, delay = 280): [T, (v: T) => void] {
   const [local, setLocal] = useState<T | null>(null);
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -59,7 +54,7 @@ function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: St
       {buses.length === 0 ? (
         <div className="px-3 py-2">
           <p className="label m-0 mb-2">There is no bus to send to yet.</p>
-          <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "addBus" })}>Add a bus</button>
+          <div className="flex flex-wrap gap-1.5">{BUS_KINDS.map((k) => <button key={k.name} type="button" className="btn btn-sm" title={k.hint} onClick={() => void actions.studioOp({ op: "addBus", fx: k.fx })}>{k.name}</button>)}</div>
         </div>
       ) : buses.map((b) => {
         const s = t.sends.find((x) => x.target === b.id);
@@ -89,7 +84,7 @@ function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: St
 }
 
 /** Where a track or bus goes, and what it sends. */
-function Routing({ t, buses }: { t: StudioTrack; buses: StudioTrack[] }) {
+function Routing({ t, buses, onStrip }: { t: StudioTrack; buses: StudioTrack[]; onStrip: () => void }) {
   const options = buses.filter((b) => b.id !== t.id);
   return (
     <div className="mx-route">
@@ -100,12 +95,52 @@ function Routing({ t, buses }: { t: StudioTrack; buses: StudioTrack[] }) {
         <option value="">Master</option>
         {options.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
       </select>
+      <StripKey t={t} onOpen={onStrip} />
     </div>
   );
 }
 
+/** Opens the channel strip; lit while the strip is doing something. */
+function StripKey({ t, onOpen }: { t: StudioTrack; onOpen: () => void }) {
+  return <button type="button" className="tl-ms mx-fx" data-on={stripInUse(t)} aria-haspopup="dialog" aria-label={`Channel strip of ${t.name}`} title="Channel strip: input, gate, EQ, compressor, delay, reverb, limiter" onClick={onOpen}>FX</button>;
+}
+
+/** Add a bus: an empty one, or one with an effect ready to be sent to. */
+export function AddBusKey() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
+    const down = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", down);
+    return () => window.removeEventListener("pointerdown", down);
+  }, [open]);
+  const shut = () => { setOpen(false); box.current?.querySelector("button")?.focus(); };
+  const key = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") { e.stopPropagation(); shut(); return; }
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    all[(all.indexOf(document.activeElement as HTMLButtonElement) + step + all.length) % all.length]?.focus();
+  };
+  return (
+    <span ref={box} className="relative">
+      <button type="button" className="btn btn-sm" aria-haspopup="menu" aria-expanded={open} aria-label="Add a bus" title="Add a bus or an effect return" onClick={() => setOpen((v) => !v)}><Waypoints size={12} /> <span className="max-[1799px]:hidden">Bus</span></button>
+      {open && (
+        <div className="bus-menu" role="menu" aria-label="Add a bus" onKeyDown={key}>
+          {BUS_KINDS.map((k) => (
+            <button key={k.name} type="button" role="menuitem" onClick={() => { shut(); void actions.studioOp({ op: "addBus", fx: k.fx }); }}><b>{k.name}</b><span>{k.hint}</span></button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
 /** The sends key of a track strip, with its popover. */
-function SendsKey({ t, buses }: { t: StudioTrack; buses: StudioTrack[] }) {
+export function SendsKey({ t, buses }: { t: StudioTrack; buses: StudioTrack[] }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   return (
@@ -118,7 +153,7 @@ function SendsKey({ t, buses }: { t: StudioTrack; buses: StudioTrack[] }) {
   );
 }
 
-function Strip({ t, index, faderH, selected, register, compact, buses }: { t: StudioTrack; index: number; faderH: number; selected: boolean; register: Register; compact: boolean; buses: StudioTrack[] }) {
+function Strip({ t, index, faderH, selected, register, compact, buses, onStrip }: { t: StudioTrack; index: number; faderH: number; selected: boolean; register: Register; compact: boolean; buses: StudioTrack[]; onStrip: () => void }) {
   const isBus = t.kind === "bus";
   const [gain, setGain] = useSettled(t.gainDb, (v) => { if (v !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }); });
   const [pan, setPan] = useSettled(t.pan, (v) => { if (v !== t.pan) void actions.studioOp({ op: "setTrack", id: t.id, pan: v }); });
@@ -130,7 +165,7 @@ function Strip({ t, index, faderH, selected, register, compact, buses }: { t: St
         <span className="truncate text-[12.5px] text-bone" title={t.name}>{t.name}</span>
         {isBus && <button type="button" className="tl-x !opacity-100" aria-label={`Delete bus ${t.name}`} title="Delete the bus" onClick={() => void actions.studioOp({ op: "removeBus", id: t.id })}><X size={11} /></button>}
       </div>
-      <Routing t={t} buses={buses} />
+      <Routing t={t} buses={buses} onStrip={onStrip} />
       <div className="mx-pan">
         <Knob
           label="Pan" value={pan} min={-1} max={1} step={0.01} defaultValue={0} bipolar size={compact ? 26 : 42} inline={compact}
@@ -151,7 +186,12 @@ function Strip({ t, index, faderH, selected, register, compact, buses }: { t: St
   );
 }
 
-function MasterFader({ t, height }: { t: StudioTrack; height: number }) {
+export function TrackFader({ t, height }: { t: StudioTrack; height: number }) {
+  const [gain, setGain] = useSettled(t.gainDb, (v) => { if (v !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }); });
+  return <Fader label={t.name} value={gain} onChange={setGain} height={height} />;
+}
+
+export function MasterFader({ t, height }: { t: StudioTrack; height: number }) {
   const [gain, setGain] = useSettled(t.gainDb, (v) => { if (v !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }); });
   return <Fader label="Master" value={gain} onChange={setGain} height={height} />;
 }
@@ -160,9 +200,9 @@ function MasterFader({ t, height }: { t: StudioTrack; height: number }) {
 export function Mixer({ doc, selectedTrack, compact = false }: { doc: StudioDoc; selectedTrack: string | null; compact?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(520);
-  const els = useRef(new Map<string, HTMLElement>());
-  const register: Register = (id, el) => { if (el) els.current.set(id, el); else els.current.delete(id); };
-  const playing = useStore((s) => s.status?.state === "playing");
+  const [open, setOpen] = useState<string | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  const { register } = useMeters();
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -172,48 +212,21 @@ export function Mixer({ doc, selectedTrack, compact = false }: { doc: StudioDoc;
     return () => ro.disconnect();
   }, []);
 
-  // the poll: the engine's peak per track since the last look, with a fast attack, a steady fall and a held peak
-  useEffect(() => {
-    const st = new Map<string, { lvl: number; pk: number; at: number }>();
-    let alive = true;
-    let busy = false;
-    const tick = async () => {
-      if (busy || !alive) return;
-      busy = true;
-      const lin = playing ? await bridge.studioLevels().catch(() => ({} as Record<string, number>)) : {};
-      busy = false;
-      const now = performance.now();
-      for (const [id, el] of els.current) {
-        if (id.endsWith(":txt")) continue;
-        const s = st.get(id) ?? { lvl: M_MIN, pk: M_MIN, at: 0 };
-        const db = toDb(lin[id] ?? 0);
-        s.lvl = db > s.lvl ? db : Math.max(M_MIN, s.lvl - 1.6);
-        if (db >= s.pk || now - s.at > 1400) { if (db >= s.pk) { s.pk = db; s.at = now; } else s.pk = Math.max(M_MIN, s.pk - 0.8); }
-        st.set(id, s);
-        el.style.setProperty("--lvl", `${pct(s.lvl)}%`);
-        el.style.setProperty("--pk", `${pct(s.pk)}%`);
-        el.dataset.clip = s.pk > 0 ? "true" : "false";
-        const txt = els.current.get(`${id}:txt`);
-        if (txt) txt.textContent = s.pk <= M_MIN ? "−∞" : `${s.pk > 0 ? "+" : "−"}${Math.abs(s.pk).toFixed(1)}`;
-      }
-    };
-    const timer = window.setInterval(() => void tick(), 40);
-    return () => { alive = false; window.clearInterval(timer); };
-  }, [playing]);
-
   const tracks = doc.tracks.filter((t) => t.kind === "audio");
   const buses = doc.tracks.filter((t) => t.kind === "bus");
   const master = doc.tracks.find((t) => t.kind === "master");
+  const shown = doc.tracks.find((t) => t.id === open);
   // name, routing, pan, mute/solo, the fader's own readout and label, the peak text and the padding take about 340; the fader gets the rest
   const faderH = compact ? Math.max(36, Math.min(380, h - 236)) : Math.max(110, Math.min(380, h - 372));
   return (
     <div ref={box} className="mx-scroll" data-testid="mixer" data-compact={compact}>
       <div className="mx-row">
-        {tracks.map((t, i) => <Strip key={t.id} t={t} index={i} faderH={faderH} selected={t.id === selectedTrack} register={register} compact={compact} buses={buses} />)}
-        {buses.map((t, i) => <Strip key={t.id} t={t} index={i} faderH={faderH} selected={false} register={register} compact={compact} buses={buses} />)}
+        {tracks.map((t, i) => <Strip key={t.id} t={t} index={i} faderH={faderH} selected={t.id === selectedTrack} register={register} compact={compact} buses={buses} onStrip={() => setOpen(t.id)} />)}
+        {buses.map((t, i) => <Strip key={t.id} t={t} index={i} faderH={faderH} selected={false} register={register} compact={compact} buses={buses} onStrip={() => setOpen(t.id)} />)}
         <div className="mx-strip mx-master" style={{ ["--track" as string]: "#ff5a36" }}>
           <span className="mx-bar" aria-hidden />
           <div className="mx-name"><span className="label-b text-[10px]">Master</span></div>
+          {master && <StripKey t={master} onOpen={() => setOpen(master.id)} />}
           <div className="mx-fader">
             {master && <MasterFader t={master} height={faderH} />}
             <Meter id="master" height={faderH} register={register} />
@@ -221,6 +234,7 @@ export function Mixer({ doc, selectedTrack, compact = false }: { doc: StudioDoc;
           <span className="num mx-peak" ref={(el) => register("master:txt", el)}>−∞</span>
         </div>
       </div>
+      {shown && <ChannelStrip key={shown.id} t={shown} register={register} onClose={close} />}
     </div>
   );
 }

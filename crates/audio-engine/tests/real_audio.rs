@@ -347,14 +347,25 @@ fn upmix_keeps_real_music_in_the_front_and_lfe_silent() {
         .unwrap();
         let m = diag::measure(&out);
         let db = |c: usize| diag::dbfs(m.channels[c].rms);
+        let rms = |f: fn(f32, f32) -> f32| {
+            let v = src
+                .samples
+                .chunks_exact(2)
+                .map(|x| (f(x[0], x[1]) as f64).powi(2));
+            10.0 * (v.sum::<f64>() / src.frames() as f64).log10()
+        };
+        let (mid, side) = (rms(|l, r| (l + r) / 2.0), rms(|l, r| (l - r) / 2.0));
         assert!(
             m.channels[3].peak == 0.0,
             "{}: LFE must be silent by default",
             short(&p)
         );
+        // the centre takes what both sides share: nearly all of it when that clearly leads, less when a mix is about as wide as
+        // it is centred
+        let below = if mid - side > 3.0 { 3.0 } else { 12.0 };
         assert!(
-            db(2) > -30.0,
-            "{}: centre channel is empty on a pop mix ({:.1} dBFS)",
+            db(2) > mid - below,
+            "{}: centre channel at {:.1} dBFS, the mix has {mid:.1} in the middle and {side:.1} at the sides",
             short(&p),
             db(2)
         );

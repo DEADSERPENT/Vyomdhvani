@@ -1,13 +1,14 @@
-import { AudioLines, Copy, Crosshair, FilePlus2, Flag, FolderOpen, Minus, MousePointer2, Plus, Rows3, Save, Scissors, VolumeX, Waypoints, X } from "lucide-react";
+import { AudioLines, Copy, Circle, Crosshair, FileOutput, FilePlus2, Flag, FolderOpen, Minus, MousePointer2, Plus, Rows3, Save, Scissors, VolumeX, Waypoints, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { InspectorPage, InspectorToggle, useInspector } from "../components/Inspector";
 import { ClipEditor, ClipEditorHeader, type EditorMode } from "../components/ClipEditor";
-import { Mixer } from "../components/Mixer";
+import { AddBusKey, Mixer } from "../components/Mixer";
+import { MixStudio } from "../components/MixStudio";
 import { HEAD_W, MAX_PPS, MIN_PPS, RULER_H, Timeline, type Tool } from "../components/Timeline";
 import { Panel, Segmented, Spec } from "../components/ui";
 import { actions, notify, store, useStore } from "../lib/store";
 import {
-  findClip, fmtBars, fmtClock, fmtSpan, GRIDS, nextClip, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
+  channelChoices, findClip, fmtBars, fmtClock, fmtSpan, GRIDS, nextClip, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
 } from "../lib/studio";
 
 const stem = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.[^.]+$/, "");
@@ -44,7 +45,7 @@ function Readouts({ doc }: { doc: StudioDoc }) {
             onBlur={() => { const v = Number(bpm); if (v >= 20 && v <= 400) commitTempo(v, t.numerator, t.denominator); else setBpm(String(t.bpm)); }}
             onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
           />
-          <span className="label">bpm</span>
+          <span className="label max-[1799px]:hidden">bpm</span>
         </span>
       ))}
       {cell("Meter", (
@@ -184,6 +185,59 @@ function Markers({ doc }: { doc: StudioDoc }) {
 
 const SWATCHES = ["#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8"];
 
+/** Where an armed track records from. */
+function RecordFrom({ track }: { track: StudioTrack }) {
+  const arm = useStore((s) => s.armed[track.id]);
+  const inputs = useStore((s) => s.recordInputs);
+  const recording = useStore((s) => !!s.recording);
+  useEffect(() => { if (arm) void actions.loadRecordInputs(); }, [!arm]); // eslint-disable-line react-hooks/exhaustive-deps
+  const input = inputs.find((i) => (arm?.input ? i.id === arm.input : i.isDefault));
+  const choices = channelChoices(input?.channels ?? 2);
+  return (
+    <div className="flex flex-col gap-2">
+      <button type="button" className="btn btn-sm justify-center" aria-pressed={!!arm} disabled={recording} onClick={() => actions.toggleArm(track.id)}>{arm ? "Armed for recording" : "Arm for recording"}</button>
+      {arm && (
+        <>
+          <label className="flex items-center justify-between gap-3">
+            <span className="label">Input</span>
+            <select className="field !h-[24px] !w-[170px] !px-2 !text-[12.5px]" value={arm.input ?? ""} disabled={recording} aria-label={`Input of ${track.name}`} onChange={(e) => actions.setArm(track.id, { input: e.target.value || null, first: 0, channels: 0 })}>
+              <option value="">Default input</option>
+              {inputs.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-3">
+            <span className="label">Channels</span>
+            <select
+              className="field !h-[24px] !w-[170px] !px-2 !text-[12.5px]" value={`${arm.first}:${arm.channels}`} disabled={recording} aria-label={`Channels of ${track.name}`}
+              onChange={(e) => { const [first, channels] = e.target.value.split(":").map(Number); actions.setArm(track.id, { ...arm, first, channels }); }}
+            >
+              {choices.map((c) => <option key={c.label} value={`${c.first}:${c.channels}`}>{c.label}</option>)}
+            </select>
+          </label>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Record on the armed tracks, or stop: shows the time recorded and says when audio was lost. */
+function RecordKey() {
+  const rec = useStore((s) => s.recording);
+  const armed = useStore((s) => Object.keys(s.armed).length);
+  const rate = useStore((s) => s.studio?.sampleRate ?? 48000);
+  const lost = rec?.takes.some((t) => t.dropped > 0 || t.error) ?? false;
+  return (
+    <button
+      type="button" className={`btn btn-sm ${rec ? "btn-signal" : "btn-danger"}`} aria-pressed={!!rec} disabled={!rec && armed === 0}
+      onClick={() => void actions.toggleRecord()} aria-label={rec ? "Stop recording" : "Record"}
+      title={rec ? (lost ? "Stop recording. Some audio has been lost; see the message after stopping." : "Stop recording") : armed ? "Record on the armed tracks from the playhead" : "Arm a track (R) to record"}
+    >
+      <Circle size={10} fill="currentColor" aria-hidden />
+      {rec ? <><span className="num max-[1799px]:hidden">{fmtClock(rec.frames, rate).slice(0, -4)}</span>{lost ? " !" : ""}</> : <span className="max-[1799px]:hidden">Record</span>}
+    </button>
+  );
+}
+
 /** One track: its colour (its clips are drawn in it), its folder, and its versions (playlists). */
 function TrackPanel({ doc, track }: { doc: StudioDoc; track: StudioTrack }) {
   const buses = doc.tracks.filter((t) => t.kind === "bus");
@@ -192,6 +246,7 @@ function TrackPanel({ doc, track }: { doc: StudioDoc; track: StudioTrack }) {
   const colour = (track.colour ?? "").toLowerCase();
   return (
     <Panel title="Track" aside={<span className="label num max-w-[130px] truncate">{track.name}</span>} bodyClass="flex flex-col gap-3 px-3.5 py-3">
+      <RecordFrom track={track} />
       <div>
         <span className="label mb-1.5 block">Colour</span>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Colour of ${track.name}`}>
@@ -286,6 +341,15 @@ export default function Studio() {
   const [density, setDensity] = useState<Density>(() => remembered("studio.density", "compact") as Density);
   type Dock = "editor" | "mixer" | "none";
   const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "none" ? v : "mixer"; });
+  // the two workspaces of the Studio: the timeline, and the full-size mixer
+  type View = "arrange" | "mix";
+  const [view, setView] = useState<View>(() => (remembered("studio.view", "arrange") === "mix" ? "mix" : "arrange"));
+  useEffect(() => { remember("studio.view", view); }, [view]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "F3") { e.preventDefault(); setView((v) => (v === "mix" ? "arrange" : "mix")); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const [edMode, setEdMode] = useState<EditorMode>("gain");
   const [dockH, setDockH] = useState<number>(() => Number(remembered("studio.dockH", 300)));
   useEffect(() => { remember("studio.density", density); }, [density]);
@@ -332,8 +396,9 @@ export default function Studio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasAudio]);
 
-  // keyboard: the editing keys of the timeline
+  // keyboard: the editing keys of the timeline, which act on clips and so only while the timeline is in view
   useEffect(() => {
+    if (view === "mix") return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const f = t?.closest?.("input, select, textarea, [contenteditable]") as HTMLInputElement | null;
@@ -359,7 +424,7 @@ export default function Studio() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pps, setPps]);
+  }, [pps, setPps, view]);
 
   if (!doc) return <div className="label grid h-full place-items-center">Loading the studio…</div>;
   const found = findClip(doc, sel);
@@ -371,9 +436,11 @@ export default function Studio() {
   };
 
   return (
-    <InspectorPage ctl={ctl} aside={<>{found ? <ClipInspector doc={doc} clip={found.clip} track={found.track} /> : pickedTrack ? <TrackPanel doc={doc} track={pickedTrack} /> : <Summary doc={doc} />}<Markers doc={doc} /></>}>
+    <InspectorPage ctl={view === "mix" ? { ...ctl, mode: "collapsible", open: false } : ctl} aside={<>{found ? <ClipInspector doc={doc} clip={found.clip} track={found.track} /> : pickedTrack ? <TrackPanel doc={doc} track={pickedTrack} /> : <Summary doc={doc} />}<Markers doc={doc} /></>}>
       <div className="flex min-h-0 min-w-0 flex-col gap-[4px]">
-        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1" role="toolbar" aria-label="Studio tools">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1" role="toolbar" aria-label="Studio tools">
+          <Segmented id="studio-view" value={view} onChange={setView} options={[{ value: "arrange", label: "Arrange", hint: "The timeline (F3)" }, { value: "mix", label: "Mix", hint: "The full-size mixer (F3)" }]} />
+          {view === "arrange" && <>
           <Segmented
             id="tool" value={tool} onChange={setTool}
             options={[{ value: "select", label: "Select", hint: "Select and drag clips, edges and fades" }, { value: "split", label: "Split", hint: "Click a clip to cut it there" }]}
@@ -391,20 +458,26 @@ export default function Studio() {
             id="density" value={density} onChange={setDensity}
             options={[{ value: "compact", label: "S", hint: "Compact tracks" }, { value: "normal", label: "M", hint: "Medium tracks" }, { value: "tall", label: "L", hint: "Tall tracks" }]}
           />
+          </>}
           <Readouts doc={doc} />
           <div className="ml-auto flex items-center gap-1">
+            <RecordKey />
             <button type="button" className="btn btn-sm" disabled={doc.end === 0} onClick={markAtPlayhead} title="Put a marker at the playhead"><Flag size={11} /> <span className="max-[1799px]:hidden">Marker</span></button>
-            <Segmented id="dock" value={dock} onChange={setDock} options={[{ value: "editor", label: "Editor", hint: "The selected clip, zoomed, under the timeline" }, { value: "mixer", label: "Mixer", hint: "The mixer under the timeline" }, { value: "none", label: "Hide" }]} />
-            <InspectorToggle ctl={ctl} />
+            {view === "arrange" && <Segmented id="dock" value={dock} onChange={setDock} options={[{ value: "editor", label: "Editor", hint: "The selected clip, zoomed, under the timeline" }, { value: "mixer", label: "Mixer", hint: "The mixer under the timeline" }, { value: "none", label: "Hide" }]} />}
+            {view === "arrange" && <InspectorToggle ctl={ctl} />}
             <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "addTrack" })} aria-label="Add a track" title="Add an empty track"><Plus size={12} /></button>
-            <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "addBus" })} aria-label="Add a bus" title="Add a bus: tracks send to it and go through it"><Waypoints size={12} /> <span className="max-[1799px]:hidden">Bus</span></button>
+            <AddBusKey />
             <button type="button" className="btn btn-signal btn-sm" disabled={!!busy} onClick={() => void actions.studioImport()}><AudioLines size={11} /> Import</button>
             <span className="mx-0.5 h-4 w-px bg-rule" aria-hidden />
             <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.studioNew()} aria-label="New session" title="New session"><FilePlus2 size={12} /></button>
             <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.studioOpen()} aria-label="Open session" title="Open a session"><FolderOpen size={12} /></button>
             <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" disabled={audio.length === 0} onClick={() => void actions.studioSave()} aria-label="Save session" title="Save (Ctrl+S)"><Save size={12} /></button>
+            <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" disabled={doc.end === 0} onClick={actions.exportStudioMix} aria-label="Export the mix" title="Export the mix as an audio file"><FileOutput size={12} /></button>
           </div>
         </div>
+        {view === "mix" ? (
+          <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{audio.length === 0 ? <EmptyStudio /> : <MixStudio doc={doc} />}</Panel>
+        ) : (
         <div ref={areaRef} className="flex min-h-0 flex-1 flex-col">
           <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">
             {audio.length === 0 ? <EmptyStudio /> : <Timeline doc={doc} grid={grid} snapOn={snapOn} tool={tool} pps={pps} setPps={setPps} laneH={LANE[density]} />}
@@ -428,6 +501,7 @@ export default function Studio() {
             </>
           )}
         </div>
+        )}
       </div>
     </InspectorPage>
   );

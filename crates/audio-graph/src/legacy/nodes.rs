@@ -119,6 +119,7 @@ pub(crate) struct ModeNode {
     out_channels: usize,
     meters: Arc<Meters>,
     phase_warning: Arc<AtomicBool>,
+    listen: Monitor,
 }
 
 impl ModeNode {
@@ -147,6 +148,7 @@ impl ModeNode {
             out_channels,
             meters,
             phase_warning,
+            listen: Monitor::OFF,
         }
     }
 
@@ -189,6 +191,10 @@ impl ModeNode {
                 o.set_params(p);
                 true
             }
+            (Proc::Space(s), Mode::Space3d(p)) => {
+                s.set_params(p);
+                true
+            }
             (Proc::Bypass, Mode::Bypass) => true,
             _ => false,
         };
@@ -205,6 +211,11 @@ impl Processor for ModeNode {
     }
 
     fn control(&mut self, msg: &mut dyn Any) -> bool {
+        if let Some(p) = msg.downcast_ref::<GraphParams>() {
+            self.listen = p.monitor;
+            self.chain.set_monitor(p.monitor);
+            return true;
+        }
         let Some(m) = msg.downcast_mut::<ModeMsg>() else {
             return false;
         };
@@ -216,7 +227,8 @@ impl Processor for ModeNode {
             }
             ModeOp::Install(slot) => {
                 match slot.take() {
-                    Some(new) if self.accepts(&new) => {
+                    Some(mut new) if self.accepts(&new) => {
+                        new.set_monitor(self.listen);
                         let total =
                             ((CROSSFADE_MS * 0.001 * self.sample_rate as f64) as usize).max(1);
                         let old = std::mem::replace(&mut self.chain, new);
@@ -268,6 +280,7 @@ impl Processor for ModeNode {
         self.meters.set_phase(match &self.chain.proc {
             Proc::Orbit(o) => Some(o.phase() as f32),
             Proc::Binaural(b) => Some(b.phase() as f32),
+            Proc::Space(s) => s.phase().map(|p| p as f32),
             _ => None,
         });
         self.phase_warning.store(
@@ -286,6 +299,7 @@ impl Processor for ModeNode {
             Proc::Binaural(b) => b.reset(),
             Proc::VirtualSurround { vs, .. } => vs.reset(),
             Proc::Objects(o) => o.reset(),
+            Proc::Space(s) => s.reset(),
             _ => {}
         }
     }
@@ -299,6 +313,7 @@ pub(crate) struct FinishNode {
     pub limiter: Limiter,
     pub oc: usize,
     pub meters: Arc<Meters>,
+    pub monitor: MonitorStage,
 }
 
 impl Processor for FinishNode {
@@ -313,6 +328,7 @@ impl Processor for FinishNode {
             if let Some(b) = &mut self.bass {
                 b.set_enabled(p.bass_management);
             }
+            self.monitor.set(p.monitor);
             return true;
         }
         false
@@ -333,8 +349,9 @@ impl Processor for FinishNode {
             }
         }
         self.limiter.process(out);
-        self.meters.update(out, self.limiter.gain_reduction_db);
         self.meters.tap_post(out, oc);
+        self.monitor.process(out, oc);
+        self.meters.update(out, self.limiter.gain_reduction_db);
     }
     fn reset(&mut self) {
         self.limiter.reset();

@@ -11,7 +11,7 @@ await page.goto(BASE, { waitUntil: "domcontentloaded", timeout: 60000 });
 await wait(2500);
 await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /^\s*open\s*$/i.test(b.textContent))?.click());
 await wait(1800);
-await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("07"))?.click());
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("06"))?.click());
 await wait(2500);
 await page.select("#target", "apple");
 await wait(500);

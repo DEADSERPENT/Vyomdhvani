@@ -8,7 +8,8 @@ pub fn migrate_text(text: &str) -> Result<Session, String> {
     if text.len() as u64 > MAX_BYTES {
         return Err("that file is too large to be a session".into());
     }
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("not a valid session file: {e}"))?;
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| format!("not a valid session file: {e}"))?;
     if v.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err("this is not a Vyomdhvani session file".into());
     }
@@ -17,11 +18,14 @@ pub fn migrate_text(text: &str) -> Result<Session, String> {
         return Err("the session has no format version".into());
     }
     if version > VERSION as u64 {
-        return Err(format!("this session was saved by a newer version of Vyomdhvani (format {version})"));
+        return Err(format!(
+            "this session was saved by a newer version of Vyomdhvani (format {version})"
+        ));
     }
     let mut s = match version {
         1 => from_v1(&v, text)?,
-        _ => serde_json::from_value::<Session>(v).map_err(|e| format!("not a valid session file: {e}"))?,
+        _ => serde_json::from_value::<Session>(v)
+            .map_err(|e| format!("not a valid session file: {e}"))?,
     };
     // repairs, not errors: a stale index or position is not worth refusing a project over
     let p = &mut s.playback;
@@ -37,11 +41,16 @@ pub fn migrate_text(text: &str) -> Result<Session, String> {
 /// Format 1 held the playback state flat at the top level. It becomes the `playback` workspace of an otherwise empty
 /// session. The identity is derived from the text, so opening the same file twice gives the same project id.
 fn from_v1(v: &Value, text: &str) -> Result<Session, String> {
-    let mut s = Session::new(v.get("name").and_then(Value::as_str).unwrap_or(""), v.get("savedWith").and_then(Value::as_str).unwrap_or(""));
+    let mut s = Session::new(
+        v.get("name").and_then(Value::as_str).unwrap_or(""),
+        v.get("savedWith").and_then(Value::as_str).unwrap_or(""),
+    );
     s.id = format!("migrated-{:016x}", fnv1a(text.as_bytes()));
     let get = |k: &str| v.get(k).cloned();
     let queue: Vec<String> = match get("queue") {
-        Some(q) => serde_json::from_value(q).map_err(|e| format!("not a valid session file: {e}"))?,
+        Some(q) => {
+            serde_json::from_value(q).map_err(|e| format!("not a valid session file: {e}"))?
+        }
         None => Vec::new(),
     };
     s.playback = Playback {
@@ -51,7 +60,10 @@ fn from_v1(v: &Value, text: &str) -> Result<Session, String> {
         queue_index: v.get("queueIndex").and_then(Value::as_i64).unwrap_or(-1),
         position_secs: v.get("positionSecs").and_then(Value::as_f64).unwrap_or(0.0),
         layout: v.get("layout").and_then(Value::as_str).map(str::to_string),
-        layout_bass_management: v.get("layoutBassManagement").and_then(Value::as_bool).unwrap_or(false),
+        layout_bass_management: v
+            .get("layoutBassManagement")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         hrtf: v.get("hrtf").and_then(Value::as_str).map(str::to_string),
         queue_relative: Vec::new(),
     };

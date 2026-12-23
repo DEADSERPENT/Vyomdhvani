@@ -129,6 +129,7 @@ impl Graph {
                 limiter,
                 oc: out_channels,
                 meters: meters.clone(),
+                monitor: crate::legacy::MonitorStage::new(sample_rate),
             },
         };
 

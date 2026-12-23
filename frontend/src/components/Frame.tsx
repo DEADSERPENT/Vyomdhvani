@@ -1,7 +1,7 @@
 // The frame of the redesigned interface (Design book: Vyomdhvani-UI-redesign, component-specs section 2):
 // a view bar with the eight main views, and under it a control bar with the file, the transport, the LCD, the position bar, the output and the engine health.
 import { Activity, AudioLines, BookOpen, Copy, FolderOpen, Gauge, Headphones, Library as LibraryIcon, Minus, Orbit, Pause, Play, Redo2, Repeat, Rows3, Settings2, SkipBack, SkipForward, Square, SlidersVertical, Undo2, Upload, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ParamKnob } from "../controls";
 import { isTauri } from "../services/audioBridge";
@@ -12,20 +12,27 @@ import { fmtBars, fmtClock } from "../lib/studio";
 
 const VERSION = "0.1.0";
 
-/** Every view, in the order of the number keys. The first eight are the main views; the last three sit as icon keys on the right. */
+/**
+ * Every view, in the order of the bar and of the number keys: create, manage, process, finish, then the technical bench.
+ * The first eight are the main views; the last three sit as icon keys on the right.
+ * This set is fixed through M8: Mix Studio belongs in Studio, Monitor Matrix in Devices, Acoustic Lab in Bench.
+ */
 export const PAGES: { id: PageId; no: string; label: string; icon: LucideIcon; main: boolean }[] = [
-  { id: "bench", no: "01", label: "Bench", icon: Activity, main: true },
-  { id: "library", no: "02", label: "Library", icon: LibraryIcon, main: true },
-  { id: "studio", no: "03", label: "Studio", icon: Rows3, main: true },
-  { id: "spatial", no: "04", label: "Spatial", icon: Orbit, main: true },
-  { id: "eq", no: "05", label: "EQ", icon: SlidersVertical, main: true },
-  { id: "dsp", no: "06", label: "DSP", icon: AudioLines, main: true },
-  { id: "mastering", no: "07", label: "Mastering", icon: Gauge, main: true },
-  { id: "devices", no: "08", label: "Devices", icon: Headphones, main: false },
-  { id: "export", no: "09", label: "Export", icon: Upload, main: true },
+  { id: "spatial", no: "01", label: "Spatial", icon: Orbit, main: true },
+  { id: "studio", no: "02", label: "Studio", icon: Rows3, main: true },
+  { id: "library", no: "03", label: "Library", icon: LibraryIcon, main: true },
+  { id: "eq", no: "04", label: "EQ", icon: SlidersVertical, main: true },
+  { id: "dsp", no: "05", label: "DSP", icon: AudioLines, main: true },
+  { id: "mastering", no: "06", label: "Mastering", icon: Gauge, main: true },
+  { id: "export", no: "07", label: "Export", icon: Upload, main: true },
+  { id: "bench", no: "08", label: "Bench", icon: Activity, main: true },
+  { id: "devices", no: "09", label: "Devices", icon: Headphones, main: false },
   { id: "guide", no: "10", label: "Guide", icon: BookOpen, main: false },
   { id: "settings", no: "11", label: "Settings", icon: Settings2, main: false },
 ];
+
+/** The main views in groups, a thin line between them: production, assets, processing, delivery and tools. */
+const GROUPS: PageId[][] = [["spatial", "studio"], ["library"], ["eq", "dsp", "mastering"], ["export", "bench"]];
 
 /** The logo kit's app icon: the full logo on its rounded dark tile, never stretched (square in, square out). */
 export function Glyph({ size = 32 }: { size?: number }) {
@@ -83,7 +90,14 @@ export function ViewBar({ onAbout }: { onAbout: () => void }) {
   return (
     <nav className="vbar" aria-label="Views" data-tauri-drag-region>
       <button type="button" onClick={onAbout} aria-label="About Vyomdhvani" className="vlogo"><Glyph size={30} /></button>
-      <div className="vtabs">{PAGES.filter((p) => p.main).map(key)}</div>
+      <div className="vtabs">
+        {GROUPS.map((g, i) => (
+          <Fragment key={g[0]}>
+            {i > 0 && <span className="vsep2" aria-hidden />}
+            {PAGES.filter((p) => g.includes(p.id)).map(key)}
+          </Fragment>
+        ))}
+      </div>
       <div className="ml-auto flex items-center gap-1" data-tauri-drag-region>
         <UndoRedo />
         <button type="button" className="btn btn-signal ml-1" onClick={() => void actions.openTrack()}><FolderOpen size={14} /> Open</button>

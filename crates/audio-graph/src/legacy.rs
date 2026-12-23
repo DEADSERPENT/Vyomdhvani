@@ -21,6 +21,7 @@ use audio_upmix::{BassManager, UpmixParams, Upmixer};
 use std::sync::Arc;
 
 use crate::objects::{ObjectsParams, ObjectsProc};
+use crate::space::{SpaceParams, SpaceProc};
 use audio_hrtf::BinauralOrbitParams;
 
 pub(crate) mod nodes;
@@ -48,6 +49,8 @@ pub enum Mode {
     VirtualSurround71(UpmixParams),
     /// Every input channel is a source with its own position, rendered to speakers (VBAP) or headphones (HRTF).
     Objects(ObjectsParams),
+    /// A stereo song split into parts and placed around the listener, on headphones or speakers.
+    Space3d(SpaceParams),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +77,134 @@ impl EqSettings {
     }
 }
 
+/// Check a stereo output by ear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MonitorCheck {
+    #[default]
+    Off,
+    /// Both ears hear (L + R) / 2.
+    Mono,
+    /// Both ears hear the left channel.
+    Left,
+    /// Both ears hear the right channel.
+    Right,
+    Swap,
+}
+
+/// What is changed for listening only: the stereo check, and solo / mute of single speakers (bit `n` = channel `n`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Monitor {
+    pub check: MonitorCheck,
+    pub solo: u16,
+    pub mute: u16,
+}
+
+impl Monitor {
+    pub const OFF: Self = Self {
+        check: MonitorCheck::Off,
+        solo: 0,
+        mute: 0,
+    };
+
+    fn channel_gain(&self, c: usize) -> f32 {
+        let bit = 1u16.checked_shl(c as u32).unwrap_or(0);
+        let heard = (self.solo == 0 || self.solo & bit != 0) && self.mute & bit == 0;
+        if heard {
+            1.0
+        } else {
+            0.0
+        }
+    }
+}
+
+const MONITOR_CHANNELS: usize = 16;
+
+/// Applies a [`Monitor`] with a short glide, so switching never clicks. Untouched audio passes bit for bit.
+pub(crate) struct MonitorStage {
+    gain: [f32; MONITOR_CHANNELS],
+    gain_to: [f32; MONITOR_CHANNELS],
+    /// Stereo matrix `[l<-l, l<-r, r<-l, r<-r]`.
+    matrix: [f32; 4],
+    matrix_to: [f32; 4],
+    k: f32,
+    /// Nothing has been processed yet: a setting made now takes effect at once.
+    fresh: bool,
+}
+
+const STRAIGHT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+
+impl MonitorStage {
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            gain: [1.0; MONITOR_CHANNELS],
+            gain_to: [1.0; MONITOR_CHANNELS],
+            matrix: STRAIGHT,
+            matrix_to: STRAIGHT,
+            k: 1.0 - (-1.0 / (0.005 * sample_rate as f32)).exp(),
+            fresh: true,
+        }
+    }
+
+    pub fn set(&mut self, m: Monitor) {
+        for (c, g) in self.gain_to.iter_mut().enumerate() {
+            *g = m.channel_gain(c);
+        }
+        self.matrix_to = match m.check {
+            MonitorCheck::Off => STRAIGHT,
+            MonitorCheck::Mono => [0.5; 4],
+            MonitorCheck::Left => [1.0, 0.0, 1.0, 0.0],
+            MonitorCheck::Right => [0.0, 1.0, 0.0, 1.0],
+            MonitorCheck::Swap => [0.0, 1.0, 1.0, 0.0],
+        };
+        if self.fresh {
+            self.gain = self.gain_to;
+            self.matrix = self.matrix_to;
+        }
+    }
+
+    /// A two-channel signal gets the stereo check; a speaker feed (more channels) gets solo and mute.
+    pub fn process(&mut self, io: &mut [f32], channels: usize) {
+        self.fresh = false;
+        let check = channels == 2;
+        let n = if check {
+            0
+        } else {
+            channels.min(MONITOR_CHANNELS)
+        };
+        let idle = (!check || (self.matrix == STRAIGHT && self.matrix_to == STRAIGHT))
+            && self.gain[..n]
+                .iter()
+                .chain(&self.gain_to[..n])
+                .all(|&g| g == 1.0);
+        if idle {
+            return;
+        }
+        let k = self.k;
+        let glide = |v: &mut f32, to: f32| {
+            *v += k * (to - *v);
+            if (to - *v).abs() < 1e-4 {
+                *v = to;
+            }
+        };
+        for frame in io.chunks_exact_mut(channels) {
+            if check {
+                self.matrix
+                    .iter_mut()
+                    .zip(self.matrix_to)
+                    .for_each(|(v, to)| glide(v, to));
+                let (l, r) = (frame[0], frame[1]);
+                let m = &self.matrix;
+                frame[0] = m[0] * l + m[1] * r;
+                frame[1] = m[2] * l + m[3] * r;
+            }
+            for (c, s) in frame.iter_mut().enumerate().take(n) {
+                glide(&mut self.gain[c], self.gain_to[c]);
+                *s *= self.gain[c];
+            }
+        }
+    }
+}
+
 /// Real-time adjustable parameters. `Copy`, so it travels through a fixed-size command queue.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GraphParams {
@@ -84,6 +215,8 @@ pub struct GraphParams {
     pub bass_management: bool,
     /// Effects rack (compressor, width, reverb and so on), applied after the EQ. All off by default.
     pub fx: FxSettings,
+    /// Listening checks. Only the live output sets this: exports are built without it.
+    pub monitor: Monitor,
 }
 
 impl Default for GraphParams {
@@ -95,6 +228,7 @@ impl Default for GraphParams {
             limiter_ceiling_db: -1.0,
             bass_management: false,
             fx: FxSettings::OFF,
+            monitor: Monitor::OFF,
         }
     }
 }
@@ -154,11 +288,14 @@ enum Proc {
     Upmix(Upmixer),
     Binaural(BinauralOrbit),
     VirtualSurround {
-        up: Option<Upmixer>,
+        up: Option<Box<Upmixer>>,
         vs: VirtualSurround,
         tmp: Vec<f32>,
+        /// Solo and mute act on the speaker feeds, before they are folded into the two ears.
+        monitor: Box<MonitorStage>,
     },
     Objects(ObjectsProc),
+    Space(Box<SpaceProc>),
 }
 
 /// One prepared mode processor plus its working buffers.
@@ -184,6 +321,11 @@ impl Chain {
     }
     pub fn out_layout(&self) -> ChannelLayout {
         self.out_layout
+    }
+    pub(crate) fn set_monitor(&mut self, m: Monitor) {
+        if let Proc::VirtualSurround { monitor, .. } = &mut self.proc {
+            monitor.set(m);
+        }
     }
     /// Total latency in frames, including any compensation padding.
     pub fn latency_frames(&self) -> usize {
@@ -260,6 +402,20 @@ pub fn prepare_chain_padded(
                 HRTF_LATENCY,
             )
         }
+        Mode::Space3d(p) => {
+            if in_channels > 2 {
+                return Err("the 3D mode requires a mono or stereo source".into());
+            }
+            if p.target != target {
+                return Err(format!(
+                    "the 3D mode was set for {}, not {target}",
+                    p.target
+                ));
+            }
+            let s = SpaceProc::new(sample_rate, p, max_frames)?;
+            let latency = s.latency_frames();
+            (Proc::Space(Box::new(s)), latency)
+        }
         Mode::Objects(p) => {
             if ![1, 2, 6, 8].contains(&in_channels) {
                 return Err(format!(
@@ -282,9 +438,10 @@ pub fn prepare_chain_padded(
             match in_channels {
                 1 | 2 => (
                     Proc::VirtualSurround {
-                        up: Some(Upmixer::new(sample_rate, layout, p)?),
+                        up: Some(Box::new(Upmixer::new(sample_rate, layout, p)?)),
                         vs: VirtualSurround::new(sample_rate, feeds)?,
                         tmp: vec![0.0; max_frames * feeds],
+                        monitor: Box::new(MonitorStage::new(sample_rate)),
                     },
                     HRTF_LATENCY,
                 ),
@@ -292,7 +449,8 @@ pub fn prepare_chain_padded(
                     Proc::VirtualSurround {
                         up: None,
                         vs: VirtualSurround::new(sample_rate, in_channels)?,
-                        tmp: Vec::new(),
+                        tmp: vec![0.0; max_frames * in_channels],
+                        monitor: Box::new(MonitorStage::new(sample_rate)),
                     },
                     HRTF_LATENCY,
                 ),
@@ -348,8 +506,12 @@ fn fold_to_stereo(src: &[f32], n: usize, frames: usize, dst: &mut [f32]) {
                     l += s * std::f32::consts::FRAC_1_SQRT_2;
                     r += s * std::f32::consts::FRAC_1_SQRT_2
                 }
-                BackLeft | SideLeft => l += s * std::f32::consts::FRAC_1_SQRT_2,
-                BackRight | SideRight => r += s * std::f32::consts::FRAC_1_SQRT_2,
+                BackLeft | SideLeft | TopFrontLeft | TopBackLeft => {
+                    l += s * std::f32::consts::FRAC_1_SQRT_2
+                }
+                BackRight | SideRight | TopFrontRight | TopBackRight => {
+                    r += s * std::f32::consts::FRAC_1_SQRT_2
+                }
                 Lfe => {}
             }
         }
@@ -379,6 +541,7 @@ pub struct Graph {
     limiter: Limiter,
     meters: Arc<Meters>,
     params: GraphParams,
+    monitor: MonitorStage,
 }
 
 impl Graph {
@@ -433,6 +596,7 @@ impl Graph {
             limiter: Limiter::new(sample_rate, out_channels, -1.0, 1.5, 80.0),
             meters: Meters::new(out_channels),
             params: GraphParams::default(),
+            monitor: MonitorStage::new(sample_rate),
         };
         g.meters.set_sample_rate(sample_rate);
         g.set_params(&cfg.params);
@@ -478,6 +642,8 @@ impl Graph {
         if let Some(b) = &mut self.bass {
             b.set_enabled(p.bass_management);
         }
+        self.monitor.set(p.monitor);
+        self.chain.set_monitor(p.monitor);
         self.params = *p;
     }
 
@@ -515,6 +681,10 @@ impl Graph {
                 o.set_params(p);
                 true
             }
+            (Proc::Space(s), Mode::Space3d(p)) => {
+                s.set_params(p);
+                true
+            }
             (Proc::Bypass, Mode::Bypass) => true,
             _ => false,
         };
@@ -540,6 +710,8 @@ impl Graph {
             return Err("chain does not match graph layout".into());
         }
         let total = ((CROSSFADE_MS * 0.001 * self.sample_rate as f64) as usize).max(1);
+        let mut new = new;
+        new.set_monitor(self.params.monitor);
         let old = std::mem::replace(&mut self.chain, new);
         let spill = self.fading.take().map(|(prev, _, _)| prev);
         self.fading = Some((old, total, total));
@@ -576,19 +748,27 @@ impl Graph {
                 out[..frames * 2].copy_from_slice(&norm[..frames * 2]);
                 b.process(&mut out[..frames * 2]);
             }
+            Proc::Space(s) => s.process(&norm[..frames * 2], &mut out[..frames * out_ch]),
             Proc::Objects(o) => o.process(
                 &norm[..frames * in_ch_norm],
                 in_ch_norm,
                 &mut out[..frames * out_ch],
             ),
-            Proc::VirtualSurround { up, vs, tmp } => match up {
-                Some(u) => {
-                    let feeds = vs.channels();
-                    u.process(&norm[..frames * 2], &mut tmp[..frames * feeds]);
-                    vs.process(&tmp[..frames * feeds], &mut out[..frames * 2]);
+            Proc::VirtualSurround {
+                up,
+                vs,
+                tmp,
+                monitor,
+            } => {
+                let feeds = vs.channels();
+                let tmp = &mut tmp[..frames * feeds];
+                match up {
+                    Some(u) => u.process(&norm[..frames * 2], tmp),
+                    None => tmp.copy_from_slice(&norm[..frames * in_ch_norm]),
                 }
-                None => vs.process(&norm[..frames * in_ch_norm], &mut out[..frames * 2]),
-            },
+                monitor.process(tmp, feeds);
+                vs.process(tmp, &mut out[..frames * 2]);
+            }
         }
         if let Some(d) = &mut chain.delay {
             d.process(&mut out[..frames * out_ch]);
@@ -669,8 +849,10 @@ impl Graph {
             }
         }
         self.limiter.process(out);
-        self.meters.update(out, self.limiter.gain_reduction_db);
+        // the analysers see the programme; the meters show what is heard
         self.meters.tap_post(out, oc);
+        self.monitor.process(out, oc);
+        self.meters.update(out, self.limiter.gain_reduction_db);
         self.meters.set_phase(match &self.chain.proc {
             Proc::Orbit(o) => Some(o.phase() as f32),
             Proc::Binaural(b) => Some(b.phase() as f32),

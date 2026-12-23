@@ -190,7 +190,9 @@ fn authenticode_signer(file: &Path) -> Option<String> {
         )
     };
     // the signer is read from the verification's own state, before it is released, so it is the certificate that was checked
-    let signer = (status == 0).then(|| unsafe { signer_name(data.hWVTStateData) }).flatten();
+    let signer = (status == 0)
+        .then(|| unsafe { signer_name(data.hWVTStateData) })
+        .flatten();
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     unsafe {
         WinVerifyTrust(
@@ -221,7 +223,9 @@ unsafe fn signer_name(state: windows::Win32::Foundation::HANDLE) -> Option<Strin
         return None;
     }
     let mut buf = [0u16; 256];
-    let n = unsafe { CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, Some(&mut buf)) } as usize;
+    let n =
+        unsafe { CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, Some(&mut buf)) }
+            as usize;
     // n counts the terminating null; 1 means an empty name
     (n > 1).then(|| String::from_utf16_lossy(&buf[..(n - 1).min(buf.len())]))
 }
@@ -269,9 +273,14 @@ mod tests {
             r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
             r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         ];
-        let Some(edge) = candidates.iter().map(Path::new).find(|p| p.is_file()) else { return };
+        let Some(edge) = candidates.iter().map(Path::new).find(|p| p.is_file()) else {
+            return;
+        };
         assert!(authenticode_valid(edge));
-        assert_eq!(authenticode_signer(edge).as_deref(), Some("Microsoft Corporation"));
+        assert_eq!(
+            authenticode_signer(edge).as_deref(),
+            Some("Microsoft Corporation")
+        );
         assert!(signed_by_microsoft(edge));
     }
 

@@ -170,8 +170,10 @@ pub fn convert_matrix(from: ChannelLayout, to: ChannelLayout) -> Option<Vec<f32>
                         m[c] = 0.7071 * norm;
                         m[n + c] = 0.7071 * norm;
                     }
-                    BackLeft | SideLeft => m[c] = 0.7071 * norm,
-                    BackRight | SideRight => m[n + c] = 0.7071 * norm,
+                    BackLeft | SideLeft | TopFrontLeft | TopBackLeft => m[c] = 0.7071 * norm,
+                    BackRight | SideRight | TopFrontRight | TopBackRight => {
+                        m[n + c] = 0.7071 * norm
+                    }
                     Lfe => {}
                 }
             }

@@ -1,0 +1,26 @@
+Channel strip in the real application, 23 Dec 2026 (frontend/scripts/strip-real.mjs, two real songs, volume at 0), and in the interface at three window sizes (strip-check.mjs).
+pass  the songs are on their tracks
+pass  the strip opens from the mixer
+pass  the session has what the panel shows  ({"enabled":true,"thresholdDb":-30,"ratio":3,"attackMs":10,"releaseMs":120,"kneeDb":6,"makeupDb":0})
+pass  while it plays, the panel shows the compressor working  (39 of 40 readings, last −15.6 dB)
+pass  no underruns  (0)
+pass  saved and reopened with the same strip
+all checks passed
+pass  1280x680: every strip has its key  (3)
+pass  1280x680: the keys fit their strips
+pass  1280x680: the panel fits with nothing cut off  (1214 x 358, 26 knobs, 0 outside)
+pass  1280x680: four quick switches and a knob all stick  ({"on":4,"lit":"true","comp":"-21"})
+pass  1280x680: Escape closes it
+pass  1280x680: no errors
+pass  1659x960: every strip has its key  (3)
+pass  1659x960: the keys fit their strips
+pass  1659x960: the panel fits with nothing cut off  (1214 x 358, 26 knobs, 0 outside)
+pass  1659x960: four quick switches and a knob all stick  ({"on":4,"lit":"true","comp":"-21"})
+pass  1659x960: Escape closes it
+pass  1659x960: no errors
+pass  2560x1300: every strip has its key  (3)
+pass  2560x1300: the keys fit their strips
+pass  2560x1300: the panel fits with nothing cut off  (1214 x 358, 26 knobs, 0 outside)
+pass  2560x1300: four quick switches and a knob all stick  ({"on":4,"lit":"true","comp":"-21"})
+pass  2560x1300: Escape closes it
+pass  2560x1300: no errors

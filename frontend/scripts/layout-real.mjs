@@ -34,9 +34,9 @@ const lines = [`Layout in the real application, ${new Date().toDateString()}: ${
 let issues = 0;
 const nav = (n) => page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), n);
 
-await nav("03"); await wait(600);
+await nav("02"); await wait(600);
 await page.evaluate((paths) => window.__TAURI_INTERNALS__.invoke("studio_import", { paths, at: null }), files);
-await nav("01"); await wait(500);
+await nav("08"); await wait(500);
 
 for (const [w, h] of SIZES) {
   // the window manager can ignore a resize that follows another one closely: ask again until the window is the size wanted

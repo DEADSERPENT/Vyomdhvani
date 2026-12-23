@@ -33,6 +33,16 @@ describe("export quality report", () => {
     expect(describeExportQuality({ ...base, rateHz: 48000 }).verdict).toBe("exact");
   });
 
+  it("the Studio's mix is exact in 32-bit float and a full resolution render at 24 bits", () => {
+    const mix = { ...base, mix: true, track: { codec: "mix", bits: 32, sampleRate: 48000 } };
+    expect(describeExportQuality(mix).headline).toBe("Bit-exact copy of the mix");
+    expect(describeExportQuality({ ...mix, activeStages: 1 }).verdict).toBe("transparent");
+    const r = describeExportQuality({ ...mix, format: "pcm24" });
+    expect(r.verdict).toBe("transparent");
+    expect(r.lines.join(" ")).toMatch(/only if a peak would clip/);
+    expect(describeExportQuality({ ...mix, format: "pcm16" }).verdict).toBe("reduced");
+  });
+
   it("a lossy source is never called exact, and the report says why", () => {
     const r = describeExportQuality({ ...base, track: { codec: "MP3", bits: null, sampleRate: 44100 } });
     expect(r.verdict).not.toBe("exact");
@@ -41,7 +51,10 @@ describe("export quality report", () => {
   });
 
   it("describes the limiter honestly in both states", () => {
-    expect(describeExportQuality(base).lines.join(" ")).toMatch(/only peaks above it are reduced/);
+    expect(describeExportQuality({ ...base, activeStages: 1 }).lines.join(" ")).toMatch(/only peaks above it are reduced/);
+    expect(describeExportQuality(base).lines.join(" ")).toMatch(/limiter is left out/);
+    // a ceiling the user chose is kept, and then it is not a copy
+    expect(describeExportQuality({ ...base, limiterCeilingDb: -3 }).verdict).toBe("transparent");
     expect(describeExportQuality({ ...base, limiterOn: false }).lines.join(" ")).toMatch(/Limiter off/);
   });
 

@@ -16,24 +16,38 @@ fn locate<'a>(s: &'a Session, id: &str) -> Result<(usize, usize, &'a Clip), Stri
 /// Session frames of the media that a clip may reach, or `u64::MAX` when the length of the media is not known yet.
 fn available(s: &Session, media: &str) -> u64 {
     match s.media.iter().find(|m| m.id == media) {
-        Some(m) if m.frames > 0 && m.sample_rate > 0 => (m.frames as u128 * s.sample_rate as u128 / m.sample_rate as u128) as u64,
+        Some(m) if m.frames > 0 && m.sample_rate > 0 => {
+            (m.frames as u128 * s.sample_rate as u128 / m.sample_rate as u128) as u64
+        }
         _ => u64::MAX,
     }
 }
 
 /// Where a clip starting at `start` goes among the clips of a track, which are kept in order of start.
 fn index_for(clips: &[Clip], skip: Option<&str>, start: u64) -> usize {
-    clips.iter().filter(|c| Some(c.id.as_str()) != skip).take_while(|c| c.start <= start).count()
+    clips
+        .iter()
+        .filter(|c| Some(c.id.as_str()) != skip)
+        .take_while(|c| c.start <= start)
+        .count()
 }
 
 /// Put a new clip on a track at the place its start gives it.
 pub fn add_clip(s: &Session, track: &str, clip: Clip) -> Result<Command, String> {
-    let t = s.tracks.iter().find(|t| t.id == track).ok_or_else(|| format!("there is no track {track}"))?;
+    let t = s
+        .tracks
+        .iter()
+        .find(|t| t.id == track)
+        .ok_or_else(|| format!("there is no track {track}"))?;
     if t.kind != TrackKind::Audio {
         return Err("only audio tracks hold clips".into());
     }
     let index = index_for(&t.clips, None, clip.start);
-    Ok(Command::InsertClip { track: track.into(), index, clip })
+    Ok(Command::InsertClip {
+        track: track.into(),
+        index,
+        clip,
+    })
 }
 
 /// Cut a clip in two at a timeline frame. Both halves keep playing the same part of the source, so together they sound as the
@@ -56,7 +70,14 @@ pub fn split_clip(s: &Session, id: &str, at: u64, new_id: &str) -> Result<Comman
     right.fade_in = 0;
     right.fade_out = c.fade_out.min(right.length);
     Ok(Command::Batch {
-        commands: vec![Command::SetClip { clip: left }, Command::InsertClip { track: s.tracks[ti].id.clone(), index: ci + 1, clip: right }],
+        commands: vec![
+            Command::SetClip { clip: left },
+            Command::InsertClip {
+                track: s.tracks[ti].id.clone(),
+                index: ci + 1,
+                clip: right,
+            },
+        ],
     })
 }
 
@@ -86,12 +107,21 @@ pub fn trim_clip(s: &Session, id: &str, new_start: u64, new_end: u64) -> Result<
 }
 
 /// Move a clip to a new start, and to another track when `to_track` is given.
-pub fn move_clip(s: &Session, id: &str, new_start: u64, to_track: Option<&str>) -> Result<Command, String> {
+pub fn move_clip(
+    s: &Session,
+    id: &str,
+    new_start: u64,
+    to_track: Option<&str>,
+) -> Result<Command, String> {
     let (ti, _, c) = locate(s, id)?;
     let mut n = c.clone();
     n.start = new_start;
     let target = match to_track {
-        Some(t) => s.tracks.iter().find(|x| x.id == t).ok_or_else(|| format!("there is no track {t}"))?,
+        Some(t) => s
+            .tracks
+            .iter()
+            .find(|x| x.id == t)
+            .ok_or_else(|| format!("there is no track {t}"))?,
         None => &s.tracks[ti],
     };
     let set = Command::SetClip { clip: n };
@@ -100,11 +130,26 @@ pub fn move_clip(s: &Session, id: &str, new_start: u64, to_track: Option<&str>) 
     if target.id == s.tracks[ti].id && current == Some(index) {
         return Ok(set);
     }
-    Ok(Command::Batch { commands: vec![set, Command::MoveClip { id: id.into(), track: target.id.clone(), index }] })
+    Ok(Command::Batch {
+        commands: vec![
+            set,
+            Command::MoveClip {
+                id: id.into(),
+                track: target.id.clone(),
+                index,
+            },
+        ],
+    })
 }
 
 /// A copy of a clip placed at `at` on the same track (or on `to_track`).
-pub fn duplicate_clip(s: &Session, id: &str, new_id: &str, at: u64, to_track: Option<&str>) -> Result<Command, String> {
+pub fn duplicate_clip(
+    s: &Session,
+    id: &str,
+    new_id: &str,
+    at: u64,
+    to_track: Option<&str>,
+) -> Result<Command, String> {
     let (ti, _, c) = locate(s, id)?;
     let mut n = c.clone();
     n.id = new_id.into();
@@ -126,7 +171,12 @@ pub fn set_clip_gain(s: &Session, id: &str, gain_db: f64) -> Result<Command, Str
     Ok(Command::SetClip { clip: n })
 }
 
-pub fn set_clip_fades(s: &Session, id: &str, fade_in: u64, fade_out: u64) -> Result<Command, String> {
+pub fn set_clip_fades(
+    s: &Session,
+    id: &str,
+    fade_in: u64,
+    fade_out: u64,
+) -> Result<Command, String> {
     let (_, _, c) = locate(s, id)?;
     let mut n = c.clone();
     n.fade_in = fade_in;
@@ -172,5 +222,7 @@ pub fn crossfade(s: &Session, first: &str, second: &str, length: u64) -> Result<
     };
     na.fade_out = overlap;
     nb.fade_in = overlap;
-    Ok(Command::Batch { commands: vec![Command::SetClip { clip: na }, Command::SetClip { clip: nb }] })
+    Ok(Command::Batch {
+        commands: vec![Command::SetClip { clip: na }, Command::SetClip { clip: nb }],
+    })
 }

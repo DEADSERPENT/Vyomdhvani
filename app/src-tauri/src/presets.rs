@@ -126,6 +126,7 @@ pub fn list(dir: &Path) -> Vec<PresetSummary> {
                 ModeDto::BinauralOrbit { .. } => "binauralOrbit",
                 ModeDto::VirtualSurround { .. } => "virtualSurround",
                 ModeDto::Objects { .. } => "objects",
+                ModeDto::Space3d { .. } => "space3d",
             };
             Some(PresetSummary {
                 name,

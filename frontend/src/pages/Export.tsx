@@ -1,11 +1,11 @@
 import { motion } from "motion/react";
-import { CheckCircle2, FilePlus2, FileAudio, FolderOpen, Layers, Save, Square, X, XCircle } from "lucide-react";
+import { AudioLines, CheckCircle2, FilePlus2, FileAudio, FolderOpen, Layers, Save, Square, X, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Empty, Panel, Segmented, Spec, Switch } from "../components/ui";
 import { fmtDb, fmtTime } from "../lib/format";
 import { describeExportQuality } from "../lib/exportQuality";
 import { exportLayout, processingStages } from "../lib/processing";
-import { actions, activeCustomLayout, DEFAULT_MODES, RENDER_PRESETS, useStore, type ExportRender } from "../lib/store";
+import { actions, activeCustomLayout, DEFAULT_MODES, RENDER_PRESETS, STUDIO_MIX, useStore, type ExportRender } from "../lib/store";
 import type { ExportFormat, Mode } from "../services/types";
 
 const RATES: { value: string; label: string }[] = [
@@ -26,17 +26,19 @@ export function estimateMb(format: ExportFormat, rate: number, layout: string, s
   return (rate * ch * bytes * secs) / 1_048_576;
 }
 
-const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+const baseName = (p: string) => (p === STUDIO_MIX ? "Studio mix" : p.split(/[\\/]/).pop() ?? p);
 
 
 function Queue() {
   const inputs = useStore((s) => s.exportInputs);
   const running = useStore((s) => s.exportJob.state === "running");
+  const studio = useStore((s) => s.studio);
   return (
     <Panel
       fig="Fig. 14" title="Queue" className="shrink-0" bodyClass="p-0"
       aside={
         <>
+          {!!studio?.end && !inputs.includes(STUDIO_MIX) && <button type="button" className="btn h-[24px] px-3" disabled={running} onClick={actions.queueStudioMix} title="Add the Studio's mix to the queue"><AudioLines size={11} /> Studio mix</button>}
           <button type="button" className="btn h-[24px] px-3" disabled={running} onClick={() => void actions.addExportFiles()}><FilePlus2 size={11} /> Add files</button>
           <button type="button" className="btn btn-ghost h-[24px] px-3" disabled={running || !inputs.length} onClick={actions.clearExportInputs}>Clear</button>
         </>
@@ -50,7 +52,7 @@ function Queue() {
             <li key={p} className="hair-b group flex items-center justify-between gap-3 px-4 py-[7px] last:border-0">
               <span className="min-w-0">
                 <span className="block truncate text-[13px] text-bone">{baseName(p)}</span>
-                <span className="label block truncate normal-case tracking-normal">{p}</span>
+                <span className="label block truncate normal-case tracking-normal">{p === STUDIO_MIX ? `${studio?.name || "Untitled"} · ${fmtTime((studio?.end ?? 0) / (studio?.sampleRate ?? 48000), false)} · ${(studio?.sampleRate ?? 48000) / 1000} kHz` : p}</span>
               </span>
               <button type="button" aria-label={`Remove ${baseName(p)}`} disabled={running} onClick={() => actions.removeExportInput(p)} className="btn btn-ghost h-6 w-6 shrink-0 p-0 opacity-50 group-hover:opacity-100">
                 <X size={12} />
@@ -157,8 +159,8 @@ function Report() {
                     <Spec k="Loudness" v={r.integratedLufs === null ? "too quiet to gate" : `${r.integratedLufs.toFixed(1)} LUFS integrated`} />
                     <Spec k="Loudness range" v={r.loudnessRangeLu === null ? "too short" : `${r.loudnessRangeLu.toFixed(1)} LU`} />
                     <Spec k="Sample peak" v={`${fmtDb(r.samplePeakDb, 2)} dBFS`} />
-                    <Spec k="True peak" v={`${fmtDb(r.truePeakDb, 2)} dBTP`} tone={ceiling !== null && r.truePeakDb > ceiling + 0.1 ? "amber" : undefined} />
-                    {ceiling !== null && r.truePeakDb > ceiling + 0.1 && (
+                    <Spec k="True peak" v={`${fmtDb(r.truePeakDb, 2)} dBTP`} tone={r.limited && ceiling !== null && r.truePeakDb > ceiling + 0.1 ? "amber" : undefined} />
+                    {r.limited && ceiling !== null && r.truePeakDb > ceiling + 0.1 && (
                       <p className="m-0 mt-1 text-[11.5px] leading-[1.6] text-amber">Above the {ceiling.toFixed(1)} dBTP ceiling. Lower the ceiling and re-render.</p>
                     )}
                   </dl>
@@ -238,7 +240,10 @@ export default function Export() {
   const [overwrite, setOverwrite] = useState(false);
   const rendersOn = renders.filter((r) => r.enabled).length;
 
-  const track = useStore((s) => s.track);
+  const loaded = useStore((s) => s.track);
+  const studio = useStore((s) => s.studio);
+  const isMix = inputs.length === 1 && inputs[0] === STUDIO_MIX;
+  const track = isMix && studio ? { codec: "mix", bits: 32, sampleRate: studio.sampleRate, channels: 2, durationSecs: studio.end / studio.sampleRate } : loaded;
   const custom = useStore((st) => activeCustomLayout(st));
   // the render being edited decides the mode it is made with
   const effMode: Mode = cur.kind === "current" ? mode : ({ ...DEFAULT_MODES.upmix, layout: cur.kind } as Mode);
@@ -248,7 +253,7 @@ export default function Export() {
   const quality = describeExportQuality({
     format, rateHz: rate === "src" ? null : Number(rate), track,
     activeStages: stages.filter((st) => st.active && st.id !== "limiter").length,
-    limiterOn: params.limiterEnabled, limiterCeilingDb: params.limiterCeilingDb,
+    mix: isMix, limiterOn: params.limiterEnabled, limiterCeilingDb: params.limiterCeilingDb,
   });
   const estMb = track?.durationSecs && inputs.length === 1 ? estimateMb(format, rate === "src" ? track.sampleRate : Number(rate), outLayout, track.durationSecs) : null;
 

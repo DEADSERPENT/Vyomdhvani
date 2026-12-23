@@ -2,7 +2,7 @@ import type { ObjectPos, ObjectsTarget } from "../lib/objects";
 // Mirrors app/src-tauri/src/dto.rs (camelCase JSON). Keep the two in step.
 
 export type PlayState = "stopped" | "paused" | "playing";
-export type LayoutName = "stereo" | "5.1" | "7.1";
+export type LayoutName = "stereo" | "5.1" | "7.1" | "7.1.4";
 
 export interface Status {
   state: PlayState;
@@ -45,13 +45,66 @@ export interface Track {
 export type Mode =
   | { kind: "bypass" }
   | { kind: "orbit"; periodSecs: number; mix: number; depth: number }
-  | { kind: "upmix"; centreLevel: number; surroundLevel: number; decorrelation: number; lfe: boolean; layout: SurroundLayout }
+  | UpmixMode
   | { kind: "binauralOrbit"; periodSecs: number; mix: number; elevationDeg: number }
-  | { kind: "virtualSurround"; centreLevel: number; surroundLevel: number; decorrelation: number; layout: SurroundLayout }
+  | VirtualMode
+  | SpaceMode
   /** Every channel of the file is a source with its own position (see lib/objects.ts). */
   | { kind: "objects"; target: ObjectsTarget; listenerYaw: number; objects: ObjectPos[] };
 
 export type ModeKind = Mode["kind"];
+
+export type UpmixProfile = "clean" | "ambient" | "custom";
+
+interface UpmixControls {
+  centreLevel: number;
+  surroundLevel: number;
+  decorrelation: number;
+  layout: SurroundLayout;
+  /** Delay of the surrounds, ms. */
+  rearDelayMs: number;
+  /** High cut on the surrounds, Hz. */
+  rearHighCutHz: number;
+  /** 1 leaves FL and FR as they are. */
+  frontWidth: number;
+  /** Which preset the knobs are on; the engine does not read it. */
+  profile: UpmixProfile;
+}
+
+export type UpmixMode = { kind: "upmix"; lfe: boolean } & UpmixControls;
+/** The upmix heard on headphones: each speaker feed goes through the HRTF. */
+export type VirtualMode = { kind: "virtualSurround" } & UpmixControls;
+
+export type Scene = "stage" | "wide" | "surround" | "dome";
+export type RoomName = "dry" | "studio" | "hall";
+export type Movement = "still" | "drift" | "rotate";
+export type SpaceTarget = "headphones" | "5.1" | "7.1" | "7.1.4";
+
+/** 3D: the song split into parts and placed around the listener (crates/audio-graph/src/space.rs). */
+export interface SpaceMode {
+  kind: "space3d";
+  scene: Scene;
+  width: number;
+  height: number;
+  distance: number;
+  focus: number;
+  around: number;
+  above: number;
+  room: RoomName;
+  motion: Movement;
+  turnSecs: number;
+  turnDir: "right" | "left";
+  target: SpaceTarget;
+  listenerYaw: number;
+}
+
+/** Listening checks. They change what is heard, never what is exported. */
+export interface MonitorState {
+  check: "off" | "mono" | "left" | "right" | "swap";
+  /** Bit n = output channel n. */
+  solo: number;
+  mute: number;
+}
 
 export type ModKindName = "chorus" | "flanger" | "phaser";
 
@@ -218,6 +271,8 @@ export interface ExportResult {
   samplePeakDb: number;
   integratedLufs: number | null;
   loudnessRangeLu: number | null;
+  /** Whether the true-peak limiter was in the chain; an untouched export leaves it out. */
+  limited: boolean;
 }
 
 export interface ExportProgress {

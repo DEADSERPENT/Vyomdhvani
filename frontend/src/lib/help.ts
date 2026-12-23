@@ -22,10 +22,12 @@ export const HELP: HelpTopic[] = [
   {
     id: "orbit",
     group: "Spatial",
-    title: "Stereo orbit",
+    title: "Original and 3D",
     body: [
-      "The stereo orbit is an effect on a stereo signal, not a spatial format and not an eight-channel audio format. A circular trajectory drives an equal-power pan of the mid signal while the side signal stays in place. For real direction and height, use 3D, which places each source in space.",
-      "The marker on the arc represents the current stereo position. Orbit works on speakers and headphones. It is a stereo panning effect, not binaural rendering, and it does not create discrete surround channels.",
+      "Original plays the file as it is. Its panel shows the header facts, a goniometer, phase correlation and balance, and lets you check by ear in mono, left only, right only or swapped. These checks change monitoring only, never the export.",
+      "3D splits a stereo file into centre, sides and ambience and places the parts around you. Choose a scene (Stage, Wide, Surround or Dome), shape it with width, height and distance, add a room, and let the parts stay still, drift or rotate. It plays on headphones through an HRTF, or on a 5.1, 7.1 or 7.1.4 array.",
+      "Rotate turns the whole scene around you. It is an effect on the programme, not an eight-channel audio format.",
+      "AB compares the current mode with the original at matched loudness.",
     ],
   },
   {
@@ -42,9 +44,9 @@ export const HELP: HelpTopic[] = [
   {
     id: "hrtf",
     group: "Spatial",
-    title: "HRTF orbit and virtual surround (headphones)",
+    title: "HRTF and virtual surround (headphones)",
     body: [
-      "HRTF orbit moves the mid signal around the listener through a head-related transfer function (Steam Audio), including positions behind the listener, while the side signal stays in place. This mode is intended for headphones.",
+      "3D on headphones renders each part through a head-related transfer function (Steam Audio), including positions behind and above the listener.",
       "Virtual 5.1 / 7.1 converts stereo into virtual surround. Native 5.1 and 7.1 sources can also be used directly. Each speaker feed is rendered through the HRTF as an independent source at its own angle, then summed. This is not a rotation of the entire programme.",
       "The supplied generic HRTF is not personalised to an individual listener, so the perception of externalisation and directional accuracy varies. Both modes add 128 frames of processing latency, which is compensated across the supported modes. The time represented by 128 frames depends on the sample rate.",
     ],
@@ -151,6 +153,7 @@ export const HELP: HelpTopic[] = [
     title: "Export formats and reports",
     body: [
       "Each export is written to a temporary filename and validated by reading it back. Validation checks the sample rate, bit depth, channel count, channel mask, and duration before the file is renamed to its final name. The source file is never overwritten.",
+      "The Studio's mix exports like a file: press Export the mix in the Studio, or Studio mix in the export queue. It is rendered from the first bar to the end of the last clip through every channel strip, bus and the master, then through the same processing as playback. The session can be played and edited while it renders; the export holds the mix as it was when the render started.",
       "WAV 16-bit and 24-bit exports use TPDF dither when reducing from floating-point audio. WAV 32-bit integer is not dithered. WAV 32-bit float is a high-precision render format with additional headroom; it cannot restore detail that a lossy source has already discarded.",
       "FLAC 16-bit and 24-bit exports are lossless at the selected bit depth. The application verifies them by decoding the exported file and comparing the decoded samples. FLAC supports up to eight channels.",
       "Reports include integrated loudness (BS.1770-4), loudness range, sample peak and true peak measured on the rendered signal before format reduction. These measurements describe that render stage; they are not a substitute for measuring the final exported file after bit-depth conversion. Conversion can change the final sample and true-peak measurements, so verify the exported file separately when a delivery ceiling is critical.",

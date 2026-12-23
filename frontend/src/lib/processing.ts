@@ -18,6 +18,7 @@ const SPATIAL_LABEL: Record<Mode["kind"], string> = {
   upmix: "Speaker upmix",
   binauralOrbit: "HRTF orbit (headphones)",
   virtualSurround: "Virtual surround (headphones)",
+  space3d: "3D",
   objects: "Objects: each channel placed in 3D",
 };
 
@@ -35,6 +36,7 @@ export function processingStages(params: Params, mode: Mode, custom: CustomLayou
   const spatialDetail = custom
     ? `Custom array: ${custom.speakers.length} speakers to ${channelCount(custom)} channels`
     : mode.kind === "upmix" || mode.kind === "virtualSurround" ? `${SPATIAL_LABEL[mode.kind]}, ${mode.layout}`
+    : mode.kind === "space3d" ? `3D, ${mode.scene} scene (${mode.target === "headphones" ? "headphones, HRTF" : `${mode.target} speakers, VBAP`})`
     : mode.kind === "objects" ? `${SPATIAL_LABEL.objects} (${mode.objects.length} sources to ${mode.target === "headphones" ? "headphones, HRTF" : `${mode.target} speakers, VBAP`})`
     : SPATIAL_LABEL[mode.kind];
 
@@ -64,6 +66,6 @@ export function exportLayout(mode: Mode, sourceChannels: number, custom: CustomL
   if (custom) return `${channelCount(custom)}-channel array`;
   if (mode.kind === "upmix") return mode.layout;
   if (mode.kind === "binauralOrbit" || mode.kind === "virtualSurround" || mode.kind === "orbit") return "stereo";
-  if (mode.kind === "objects") return mode.target === "headphones" ? "stereo" : mode.target;
+  if (mode.kind === "objects" || mode.kind === "space3d") return mode.target === "headphones" ? "stereo" : mode.target;
   return sourceChannels === 6 ? "5.1" : sourceChannels === 8 ? "7.1" : sourceChannels === 1 ? "mono" : "stereo";
 }

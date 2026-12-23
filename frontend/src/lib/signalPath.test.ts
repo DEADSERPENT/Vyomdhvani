@@ -22,7 +22,7 @@ describe("describeSignalPath", () => {
   });
 
   it("reports the rendered layout and channel count for an upmix", () => {
-    const mode: Mode = { kind: "upmix", centreLevel: 1, surroundLevel: 1, decorrelation: 0.5, lfe: false, layout: "7.1" };
+    const mode: Mode = { kind: "upmix", rearDelayMs: 12, rearHighCutHz: 7500, frontWidth: 1, profile: "clean", centreLevel: 1, surroundLevel: 1, decorrelation: 0.5, lfe: false, layout: "7.1" };
     const p = describeSignalPath({ track: track({ outputLayout: "7.1" }), status: status(), mode, devices, deviceId: "b" });
     expect(p.processing).toBe("Speaker upmix: stereo → 7.1");
     expect(p.output).toContain("8 ch");
@@ -30,7 +30,7 @@ describe("describeSignalPath", () => {
   });
 
   it("does not present a requested upmix as active when the output is stereo", () => {
-    const mode: Mode = { kind: "upmix", centreLevel: 1, surroundLevel: 1, decorrelation: 0.5, lfe: false, layout: "5.1" };
+    const mode: Mode = { kind: "upmix", rearDelayMs: 12, rearHighCutHz: 7500, frontWidth: 1, profile: "clean", centreLevel: 1, surroundLevel: 1, decorrelation: 0.5, lfe: false, layout: "5.1" };
     const p = describeSignalPath({ track: track({ outputLayout: "stereo" }), status: status(), mode, devices, deviceId: null });
     expect(p.warning).toMatch(/5\.1 upmix requested, but the output is stereo/);
   });

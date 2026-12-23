@@ -18,7 +18,7 @@ const cdp = await page.createCDPSession();
 const { windowId } = await cdp.send("Browser.getWindowForTarget");
 await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal", width: 1440, height: 900 } });
 await wait(1500);
-await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("01"))?.click());
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("08"))?.click());
 await wait(Number(process.env.WAIT ?? 2500));
 const has = await page.evaluate(() => !!document.querySelector("main canvas"));
 await page.screenshot({ path: shot });

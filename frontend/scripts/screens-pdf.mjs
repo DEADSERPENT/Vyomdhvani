@@ -71,15 +71,15 @@ const snap = async (title, sub) => {
 await snap("Bench", "Idle: the first screen, before any track is loaded. Star dust drifts across the whole workspace and settles onto the still lines of a ringing tone, then re-forms into the next pattern every 2.4 seconds; it fades out on the left so the headline sits on clean ground.");
 await clickText("button", "^open$");
 await wait(2800);
-await nav("01"); await wait(1200);
+await nav("08"); await wait(1200);
 await snap("Bench", "A track playing: the programme waveform, a clickable signal path with per-stage bypass, output peak meters with compressor and limiter gain reduction, A/B original comparison at matched loudness, and source measurements.");
 
 // Library
-await nav("02"); await wait(1400);
+await nav("03"); await wait(1400);
 await snap("Library", "Media pool: folder scan with a summary strip, search and sort, per-file play, queue and remove, the loaded-track inspector and the play queue.");
 
 // Studio: empty, then eight tracks on the timeline, then the mixer with its meters running
-await nav("03"); await wait(1200);
+await nav("02"); await wait(1200);
 await snap("Studio", "Production timeline, before any audio: tempo and meter, snap and grid, the session summary, and the edit history with undo and redo.");
 for (let i = 0; i < 4; i++) { await clickText("button", "^\s*import"); await wait(450); }
 await wait(1200);
@@ -90,7 +90,7 @@ await snap("Studio: tall tracks", "The same session at the tallest lane height: 
 await clickText("button,[role=radio]", "^s$"); await wait(500);
 
 // Spatial lab
-await nav("04"); await wait(1400);
+await nav("01"); await wait(1400);
 await snap("Spatial lab", "The listening field in stereo: shaded speakers, level-driven waves, a dB reading per speaker, and the mode, array, parameter and preset panels beside it.");
 await clickText("[role=radio]", "5\\.1 / 7\\.1 upmix"); await wait(2800);
 await snap("Spatial lab: 5.1", "The listening field in 5.1 speaker upmix: shaded speakers, level-driven waves, a dB reading per speaker, and the output bus with a live peak per channel.");
@@ -115,11 +115,11 @@ if (await clickText("button,[role=radio]", "^3d$")) {
 await clickText("[role=radio]", "^original$"); await wait(500);
 
 // EQ, DSP, Mastering, Devices, Export
-await nav("05"); await wait(1500);
+await nav("04"); await wait(1500);
 await snap("Equaliser", "Seven-band parametric EQ with the engine-measured live spectrum (source outline, output fill), per-band solo and bypass, and auto-gain.");
 await scrollPanes(-1); await wait(1000);
 await snap("Equaliser: output", "Band selector with filter glyphs and bypass lamps, and the output stage: console fader, stereo peak meter with clip lamp, and limiter gain reduction.");
-await nav("06"); await wait(1500);
+await nav("05"); await wait(1500);
 await snap("DSP", "Effects rack: the reorderable signal chain stays pinned on the left; choose a stage and its editor opens beside it, with venues underneath.");
 await page.evaluate(() => { document.querySelector('button[aria-label="Compressor bypassed"]')?.click(); });
 await wait(700);
@@ -127,11 +127,11 @@ await wait(1000);
 await snap("DSP: dynamics", "The compressor editor: transfer curve, measured gain-reduction meter and rotary controls with calibrated scales: logarithmic for time, bipolar for trims, wet/dry for every blend.");
 await clickText("li", "reverb"); await wait(900);
 await snap("DSP: reverb", "Choosing another stage in the chain opens its editor: the reverb with its decay, damping, pre-delay, early reflections and wet/dry knobs, and the venues under it.");
-await nav("07"); await wait(2800);
+await nav("06"); await wait(2800);
 await snap("Mastering lab", "Loudness against a delivery target, loudness history and mastering checks, with a VU meter, peak meter, spectrum analyser, vectorscope and spectrogram.");
-await nav("08"); await wait(1500);
-await snap("Devices", "Render endpoints, capability probe and the channel test: click a speaker, hear its tone, confirm what you heard.");
 await nav("09"); await wait(1500);
+await snap("Devices", "Render endpoints, capability probe and the channel test: click a speaker, hear its tone, confirm what you heard.");
+await nav("07"); await wait(1500);
 await snap("Export", "Export: stems (one mono WAV per output channel plus a manifest) and session files, below the format and summary panels.");
 
 // Guide, About

@@ -23,6 +23,12 @@ pub struct UpmixParams {
     /// 0 = surrounds carry the raw difference signal, 1 = fully all-pass decorrelated.
     pub decorrelation: f32,
     pub lfe: LfeMode,
+    /// Delay of the surrounds, 0..30 ms, so the front stays in front.
+    pub rear_delay_ms: f32,
+    /// Gentle high cut on the surrounds, 4000..20000 Hz.
+    pub rear_cut_hz: f32,
+    /// Width of FL and FR around the centre, 0.5..1.5 (1 leaves them as they are).
+    pub front_width: f32,
 }
 
 impl UpmixParams {
@@ -33,6 +39,9 @@ impl UpmixParams {
             surround_level: 0.45,
             decorrelation: 0.35,
             lfe: LfeMode::Off,
+            rear_delay_ms: 12.0,
+            rear_cut_hz: 7500.0,
+            front_width: 1.0,
         }
     }
     /// More ambience.
@@ -42,6 +51,7 @@ impl UpmixParams {
             surround_level: 0.8,
             decorrelation: 0.8,
             lfe: LfeMode::Off,
+            ..Self::clean()
         }
     }
     fn clamped(self) -> Self {
@@ -50,6 +60,9 @@ impl UpmixParams {
             surround_level: self.surround_level.clamp(0.0, 1.0),
             decorrelation: self.decorrelation.clamp(0.0, 1.0),
             lfe: self.lfe,
+            rear_delay_ms: self.rear_delay_ms.clamp(0.0, MAX_REAR_DELAY_MS),
+            rear_cut_hz: self.rear_cut_hz.clamp(4000.0, 20000.0),
+            front_width: self.front_width.clamp(0.5, 1.5),
         }
     }
 }
@@ -114,9 +127,12 @@ struct OnePoleLp {
 }
 
 impl OnePoleLp {
+    fn coefficient(rate: u32, hz: f32) -> f32 {
+        1.0 - (-2.0 * std::f32::consts::PI * hz / rate as f32).exp()
+    }
     fn new(rate: u32, hz: f32) -> Self {
         Self {
-            a: 1.0 - (-2.0 * std::f32::consts::PI * hz / rate as f32).exp(),
+            a: Self::coefficient(rate, hz),
             z: 0.0,
         }
     }
@@ -137,11 +153,12 @@ impl SurroundPath {
     fn new(rate: u32, delays: &[f32]) -> Self {
         Self {
             dec: Decorrelator::new(rate, delays),
-            lp: OnePoleLp::new(rate, 7000.0),
+            lp: OnePoleLp::new(rate, 7500.0),
         }
     }
     #[inline]
-    fn tick(&mut self, s: f32, decor: f32) -> f32 {
+    fn tick(&mut self, s: f32, decor: f32, a: f32) -> f32 {
+        self.lp.a = a;
         let wet = self.dec.tick(s);
         self.lp.tick(s * (1.0 - decor) + wet * decor)
     }
@@ -169,8 +186,20 @@ pub struct Upmixer {
     rear_l: SurroundPath,
     rear_r: SurroundPath,
     lfe_xo: Lr4,
+    /// The ambience on its way to the surrounds, held back by the rear delay.
+    delay: Vec<f32>,
+    delay_pos: usize,
+    cur_delay: f32,
+    cur_cut: f32,
+    cur_width: f32,
+    top_l: SurroundPath,
+    top_r: SurroundPath,
     phase_warning: bool,
 }
+
+const MAX_REAR_DELAY_MS: f32 = 30.0;
+const TOP_L_MS: [f32; 4] = [5.3, 7.3, 11.9, 17.3];
+const TOP_R_MS: [f32; 4] = [5.9, 8.3, 13.1, 18.7];
 
 const SIDE_L_MS: [f32; 4] = [2.9, 4.3, 7.9, 11.3];
 const SIDE_R_MS: [f32; 4] = [3.4, 5.0, 8.7, 12.7];
@@ -211,6 +240,13 @@ impl Upmixer {
             rear_l: SurroundPath::new(sample_rate, &REAR_L_MS),
             rear_r: SurroundPath::new(sample_rate, &REAR_R_MS),
             lfe_xo: Lr4::new(sample_rate, xo),
+            delay: vec![0.0; (MAX_REAR_DELAY_MS * 0.001 * sample_rate as f32) as usize + 2],
+            delay_pos: 0,
+            cur_delay: params.rear_delay_ms * 0.001 * sample_rate as f32,
+            cur_cut: OnePoleLp::coefficient(sample_rate, params.rear_cut_hz),
+            cur_width: params.front_width,
+            top_l: SurroundPath::new(sample_rate, &TOP_L_MS),
+            top_r: SurroundPath::new(sample_rate, &TOP_R_MS),
             phase_warning: false,
         })
     }
@@ -250,16 +286,36 @@ impl Upmixer {
     /// `input` is interleaved stereo; `output` is interleaved in `out_layout()` order and must
     /// hold `frames * out_channels` samples.
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) {
+        self.run(input, output, &mut [], 0.0);
+    }
+
+    /// Like [`Upmixer::process`], also making a decorrelated overhead pair from the same ambience. `height` is
+    /// interleaved stereo with as many frames as `input`; `level` is how much of the ambience goes overhead.
+    pub fn process_with_height(
+        &mut self,
+        input: &[f32],
+        output: &mut [f32],
+        height: &mut [f32],
+        level: f32,
+    ) {
+        self.run(input, output, height, level.clamp(0.0, 1.0));
+    }
+
+    fn run(&mut self, input: &[f32], output: &mut [f32], height: &mut [f32], level: f32) {
         let positions = self.target.positions();
         let och = positions.len();
         let p = self.params;
         let lfe_target = Self::lfe_target(&p);
+        let rate = self.sample_rate;
+        let delay_target = p.rear_delay_ms * 0.001 * rate as f32;
+        let cut_target = OnePoleLp::coefficient(rate, p.rear_cut_hz);
 
-        for (fin, fout) in input
+        for (frame, (fin, fout)) in input
             .as_chunks::<2>()
             .0
             .iter()
             .zip(output.chunks_exact_mut(och))
+            .enumerate()
         {
             let (l, r) = (fin[0], fin[1]);
 
@@ -267,6 +323,9 @@ impl Upmixer {
             self.cur_surround += self.w_a * (p.surround_level - self.cur_surround);
             self.cur_decor += self.w_a * (p.decorrelation - self.cur_decor);
             self.cur_lfe += self.w_a * (lfe_target - self.cur_lfe);
+            self.cur_delay += self.w_a * (delay_target - self.cur_delay);
+            self.cur_cut += self.w_a * (cut_target - self.cur_cut);
+            self.cur_width += self.w_a * (p.front_width - self.cur_width);
 
             self.pll += self.stat_a * (l * l - self.pll);
             self.prr += self.stat_a * (r * r - self.prr);
@@ -294,12 +353,30 @@ impl Upmixer {
             // Move a fraction `e` of the mid out of the fronts; FC gain keeps power for mono.
             let e = (self.w_centre * self.cur_centre).min(1.0);
             let fc = (2.0 * e * (2.0 - e)).sqrt() * m;
-            let fl = l - e * m;
-            let fr = r - e * m;
+            let mut fl = l - e * m;
+            let mut fr = r - e * m;
+            let widen = (self.cur_width - 1.0) * 0.5 * (fl - fr);
+            fl += widen;
+            fr -= widen;
 
-            let amb = s * self.w_amb * self.cur_surround;
-            let sl = self.side_l.tick(amb, self.cur_decor);
-            let sr = self.side_r.tick(-amb, self.cur_decor);
+            // the ambience is delayed once and shared by every surround path; a moving delay is read between samples
+            let len = self.delay.len();
+            self.delay[self.delay_pos] = s * self.w_amb;
+            let back = self.cur_delay.clamp(0.0, (len - 2) as f32);
+            let whole = back as usize;
+            let part = back - whole as f32;
+            let at = (self.delay_pos + len - whole) % len;
+            let late = self.delay[at] * (1.0 - part) + self.delay[(at + len - 1) % len] * part;
+            self.delay_pos = (self.delay_pos + 1) % len;
+
+            let cut = self.cur_cut;
+            let amb = late * self.cur_surround;
+            let sl = self.side_l.tick(amb, self.cur_decor, cut);
+            let sr = self.side_r.tick(-amb, self.cur_decor, cut);
+            if let Some(top) = height.get_mut(frame * 2..frame * 2 + 2) {
+                top[0] = self.top_l.tick(late * level, 1.0, cut);
+                top[1] = self.top_r.tick(-late * level, 1.0, cut);
+            }
 
             // the filter keeps running while the level fades out, so switching the LFE off ends in silence without a step
             let lfe = if self.cur_lfe > 1e-6 || lfe_target > 0.0 {
@@ -324,11 +401,18 @@ impl Upmixer {
                     SpeakerPosition::SideLeft => sl * 0.8,
                     SpeakerPosition::SideRight => sr * 0.8,
                     SpeakerPosition::BackLeft => {
-                        self.rear_l.tick(amb, (self.cur_decor + 0.15).min(1.0)) * 0.6
+                        self.rear_l.tick(amb, (self.cur_decor + 0.15).min(1.0), cut) * 0.6
                     }
                     SpeakerPosition::BackRight => {
-                        self.rear_r.tick(-amb, (self.cur_decor + 0.15).min(1.0)) * 0.6
+                        self.rear_r
+                            .tick(-amb, (self.cur_decor + 0.15).min(1.0), cut)
+                            * 0.6
                     }
+                    // the upmix targets have no overhead speakers
+                    SpeakerPosition::TopFrontLeft
+                    | SpeakerPosition::TopFrontRight
+                    | SpeakerPosition::TopBackLeft
+                    | SpeakerPosition::TopBackRight => 0.0,
                 };
             }
         }
@@ -615,6 +699,56 @@ mod tests {
         assert!(
             diag::correlation(&out, 5, 7).abs() < 0.9,
             "rear and side right are near-identical"
+        );
+    }
+
+    #[test]
+    fn rear_delay_holds_the_surrounds_back_and_front_width_narrows_the_front() {
+        // a click in the difference signal only, after the upmixer has settled on balanced material
+        let n = 48000;
+        let mut x: Vec<f32> = (0..n)
+            .flat_map(|i| {
+                let v = (i as f32 * 0.31).sin() * 0.2;
+                [v, v * 0.2]
+            })
+            .collect();
+        x.iter_mut().skip(2 * 24000).for_each(|v| *v = 0.0);
+        let last_loud = |params: UpmixParams| {
+            let mut up = Upmixer::new(48000, ChannelLayout::Surround51, params).unwrap();
+            let mut out = vec![0.0; n * 6];
+            up.process(&x, &mut out);
+            (0..n)
+                .rev()
+                .find(|&f| out[f * 6 + 4].abs() > 0.005)
+                .unwrap()
+        };
+        let base = UpmixParams {
+            decorrelation: 0.0,
+            rear_cut_hz: 20000.0,
+            ..UpmixParams::ambient()
+        };
+        let d = last_loud(UpmixParams {
+            rear_delay_ms: 30.0,
+            ..base
+        }) as i64
+            - last_loud(UpmixParams {
+                rear_delay_ms: 0.0,
+                ..base
+            }) as i64;
+        assert!((d - 1440).abs() <= 12, "30 ms is 1440 frames, moved {d}");
+
+        let input = diag::stereo_tones(48000, 1.0, 1000.0, 0.0, 0.5);
+        let narrow = run(
+            ChannelLayout::Surround51,
+            UpmixParams {
+                front_width: 0.5,
+                ..Default::default()
+            },
+            &input,
+        );
+        assert!(
+            tail_rms_db(&narrow, 1) > -30.0,
+            "narrowing moves some of the left into the right"
         );
     }
 

@@ -9,7 +9,10 @@ use crate::state::AppState;
 use audio_engine::Live;
 use audio_timeline::MemoryMedia;
 use serde::{Deserialize, Serialize};
-use session_model::{edit, Clip, Command, History, Lane, Marker, Media, Playlist, Point, Send as TrackSend, Session, Target, TempoPoint, Track, TrackKind};
+use session_model::{
+    edit, Clip, Command, History, Lane, Marker, Media, Playlist, Point, Send as TrackSend, Session,
+    Target, TempoPoint, Track, TrackKind,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::State;
@@ -20,7 +23,9 @@ type CmdResult<T> = Result<T, String>;
 pub const RATE: u32 = 48_000;
 
 /// Track colours: warm and cool in turn, all readable on the graphite of the interface.
-const PALETTE: [&str; 8] = ["#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8"];
+const PALETTE: [&str; 8] = [
+    "#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8",
+];
 
 pub struct Studio {
     live: Arc<Live>,
@@ -53,7 +58,13 @@ pub const AUTOSAVE_MS: u64 = 3_000;
 fn fresh_session(name: &str) -> Session {
     let mut s = Session::new(name, concat!("Vyomdhvani ", env!("CARGO_PKG_VERSION")));
     s.sample_rate = RATE;
-    s.id = format!("s-{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    s.id = format!(
+        "s-{:x}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
     s.tracks.push(Track {
         id: "master".into(),
         name: "Master".into(),
@@ -67,6 +78,7 @@ fn fresh_session(name: &str) -> Session {
         folder: None,
         output: None,
         sends: vec![],
+        strip: Default::default(),
         clips: vec![],
     });
     s
@@ -86,11 +98,25 @@ pub struct Prepared {
 /// Read a file for the studio. Heavy: call off the interface's thread.
 pub fn prepare_file(path: &str) -> CmdResult<Prepared> {
     let p = Path::new(path);
-    let (buf, _) = audio_decode::decode_file(p).map_err(|e| format!("{}: {e}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))?;
+    let (buf, _) = audio_decode::decode_file(p).map_err(|e| {
+        format!(
+            "{}: {e}",
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        )
+    })?;
     let (rate, channels, frames) = (buf.spec.sample_rate, buf.spec.channels, buf.frames() as u64);
-    let buf = if rate == RATE { buf } else { audio_resample::resample_buffer(&buf, RATE)? };
+    let buf = if rate == RATE {
+        buf
+    } else {
+        audio_resample::resample_buffer(&buf, RATE)?
+    };
     Ok(Prepared {
-        name: p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Audio".into()),
+        name: p
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Audio".into()),
         path: path.to_string(),
         rate,
         channels,
@@ -106,14 +132,34 @@ pub fn prepare_files(paths: &[String]) -> CmdResult<Vec<Prepared>> {
     let mut out = Vec::with_capacity(paths.len());
     for group in paths.chunks(AT_ONCE) {
         let results: Vec<CmdResult<Prepared>> = std::thread::scope(|sc| {
-            let handles: Vec<_> = group.iter().map(|p| sc.spawn(move || prepare_file(p))).collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("reading a file failed unexpectedly".into()))).collect()
+            let handles: Vec<_> = group
+                .iter()
+                .map(|p| sc.spawn(move || prepare_file(p)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("reading a file failed unexpectedly".into()))
+                })
+                .collect()
         });
         for r in results {
             out.push(r?);
         }
     }
     Ok(out)
+}
+
+/// Recorded audio to put on the timeline.
+pub struct Take {
+    /// None, or a track that is no longer there, gets a new track.
+    pub track: Option<String>,
+    pub name: String,
+    pub audio: Prepared,
+    pub start: u64,
+    /// Frames at the start of the file that were captured before the transport started.
+    pub offset: u64,
 }
 
 /// One edit, as the interface sends it.
@@ -125,29 +171,66 @@ pub enum Op {
     #[serde(rename_all = "camelCase")]
     Trim { clip: String, start: u64, end: u64 },
     #[serde(rename_all = "camelCase")]
-    Move { clip: String, start: u64, track: Option<String> },
+    Move {
+        clip: String,
+        start: u64,
+        track: Option<String>,
+    },
     #[serde(rename_all = "camelCase")]
-    Duplicate { clip: String, at: u64, track: Option<String> },
+    Duplicate {
+        clip: String,
+        at: u64,
+        track: Option<String>,
+    },
     #[serde(rename_all = "camelCase")]
     Delete { clip: String },
     #[serde(rename_all = "camelCase")]
     Gain { clip: String, db: f64 },
     #[serde(rename_all = "camelCase")]
-    Fades { clip: String, fade_in: u64, fade_out: u64 },
+    Fades {
+        clip: String,
+        fade_in: u64,
+        fade_out: u64,
+    },
     #[serde(rename_all = "camelCase")]
     Mute { clip: String, mute: bool },
     #[serde(rename_all = "camelCase")]
-    Crossfade { first: String, second: String, length: u64 },
+    Crossfade {
+        first: String,
+        second: String,
+        length: u64,
+    },
     #[serde(rename_all = "camelCase")]
     AddTrack { name: Option<String> },
     #[serde(rename_all = "camelCase")]
-    SetTrack { id: String, name: Option<String>, gain_db: Option<f64>, pan: Option<f64>, mute: Option<bool>, solo: Option<bool> },
+    SetTrack {
+        id: String,
+        name: Option<String>,
+        gain_db: Option<f64>,
+        pan: Option<f64>,
+        mute: Option<bool>,
+        solo: Option<bool>,
+    },
+    /// The whole channel strip of a track, bus or the master.
+    #[serde(rename_all = "camelCase")]
+    SetStrip {
+        id: String,
+        strip: Box<session_model::Strip>,
+    },
     #[serde(rename_all = "camelCase")]
     RemoveTrack { id: String },
     #[serde(rename_all = "camelCase")]
-    Tempo { bpm: f64, numerator: u8, denominator: u8 },
+    Tempo {
+        bpm: f64,
+        numerator: u8,
+        denominator: u8,
+    },
     #[serde(rename_all = "camelCase")]
-    AddBus { name: Option<String> },
+    AddBus {
+        name: Option<String>,
+        /// What it comes with: nothing, or an effect ready to be sent to.
+        fx: Option<BusFx>,
+    },
     #[serde(rename_all = "camelCase")]
     RemoveBus { id: String },
     /// Where a track's signal goes: a bus, or `None` for the master.
@@ -155,12 +238,21 @@ pub enum Op {
     SetRoute { id: String, output: Option<String> },
     /// Create a send to a bus, or change the one there is.
     #[serde(rename_all = "camelCase")]
-    SetSend { id: String, target: String, gain_db: Option<f64>, pre_fader: Option<bool> },
+    SetSend {
+        id: String,
+        target: String,
+        gain_db: Option<f64>,
+        pre_fader: Option<bool>,
+    },
     #[serde(rename_all = "camelCase")]
     RemoveSend { id: String, target: String },
     /// The points of one automation lane; no points removes the lane.
     #[serde(rename_all = "camelCase")]
-    Lane { track: String, param: String, points: Vec<Point> },
+    Lane {
+        track: String,
+        param: String,
+        points: Vec<Point>,
+    },
     #[serde(rename_all = "camelCase")]
     AddMarker { name: Option<String>, frame: u64 },
     #[serde(rename_all = "camelCase")]
@@ -212,7 +304,11 @@ impl Studio {
             self.counter += 1;
             let id = format!("{prefix}-{}", self.counter);
             let g = self.live.lock();
-            let used = g.session.media.iter().any(|m| m.id == id) || g.session.tracks.iter().any(|t| t.id == id || t.clips.iter().any(|c| c.id == id));
+            let used = g.session.media.iter().any(|m| m.id == id)
+                || g.session
+                    .tracks
+                    .iter()
+                    .any(|t| t.id == id || t.clips.iter().any(|c| c.id == id));
             if !used {
                 return id;
             }
@@ -239,12 +335,29 @@ impl Studio {
             let (media_index, track_index, colour) = {
                 let mut g = self.live.lock();
                 g.media.insert(&mid, f.channels, &f.samples);
-                let audio = g.session.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count();
-                (g.session.media.len() + k, audio + k, PALETTE[(audio + k) % PALETTE.len()])
+                let audio = g
+                    .session
+                    .tracks
+                    .iter()
+                    .filter(|t| t.kind == TrackKind::Audio)
+                    .count();
+                (
+                    g.session.media.len() + k,
+                    audio + k,
+                    PALETTE[(audio + k) % PALETTE.len()],
+                )
             };
             commands.push(Command::InsertMedia {
                 index: media_index,
-                media: Media { id: mid.clone(), path: f.path.clone(), relative: None, sample_rate: f.rate, channels: f.channels.min(u16::MAX as usize) as u16, frames: f.frames, fingerprint: f.fingerprint.clone() },
+                media: Media {
+                    id: mid.clone(),
+                    path: f.path.clone(),
+                    relative: None,
+                    sample_rate: f.rate,
+                    channels: f.channels.min(u16::MAX as usize) as u16,
+                    frames: f.frames,
+                    fingerprint: f.fingerprint.clone(),
+                },
             });
             commands.push(Command::InsertTrack {
                 index: track_index,
@@ -261,14 +374,156 @@ impl Studio {
                     folder: None,
                     output: None,
                     sends: vec![],
-                    clips: vec![Clip { id: cid, media: mid, start: at.unwrap_or(0), offset: 0, length, gain_db: 0.0, fade_in: 0, fade_out: 0, mute: false }],
+                    strip: Default::default(),
+                    clips: vec![Clip {
+                        id: cid,
+                        media: mid,
+                        start: at.unwrap_or(0),
+                        offset: 0,
+                        length,
+                        gain_db: 0.0,
+                        fade_in: 0,
+                        fade_out: 0,
+                        mute: false,
+                    }],
                 },
             });
             names.push(f.name);
         }
-        let label = if names.len() == 1 { format!("Import {}", names[0]) } else { format!("Import {} files", names.len()) };
+        let label = if names.len() == 1 {
+            format!("Import {}", names[0])
+        } else {
+            format!("Import {} files", names.len())
+        };
         let mut g = self.live.lock();
-        self.history.exec(&mut g.session, &label, Command::Batch { commands })
+        self.history
+            .exec(&mut g.session, &label, Command::Batch { commands })
+    }
+
+    /// Where recordings go once the session has a file: a folder beside it.
+    pub fn recordings_beside_session(&self) -> Option<PathBuf> {
+        self.path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|d| d.join("Recordings"))
+    }
+
+    /// Check the armed tracks and name each take after its track.
+    pub fn name_arms(
+        &self,
+        arms: Vec<crate::record::Arm>,
+    ) -> CmdResult<Vec<(crate::record::Arm, String)>> {
+        let g = self.live.lock();
+        arms.into_iter()
+            .map(|a| {
+                let name = match &a.track {
+                    Some(id) => g
+                        .session
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == *id && t.kind == TrackKind::Audio)
+                        .map(|t| t.name.clone())
+                        .ok_or_else(|| format!("there is no audio track {id}"))?,
+                    None => "Recording".to_string(),
+                };
+                Ok((a, name))
+            })
+            .collect()
+    }
+
+    /// Put recorded takes on their tracks. One undo step.
+    pub fn add_takes(&mut self, takes: Vec<Take>) -> CmdResult<()> {
+        self.rev += 1;
+        let mut commands = Vec::new();
+        // tracks as they will be, so several takes on one track add up
+        let mut tracks: Vec<Track> = self.live.lock().session.tracks.clone();
+        let mut media_count = self.live.lock().session.media.len();
+        let mut made: Vec<(String, String)> = Vec::new();
+        for t in takes {
+            let (mid, cid) = (self.fresh_id("m"), self.fresh_id("c"));
+            let f = t.audio;
+            let frames = (f.samples.len() / f.channels.max(1)) as u64;
+            let avail = (f.frames as u128 * RATE as u128 / f.rate.max(1) as u128) as u64;
+            let length = frames.min(avail).saturating_sub(t.offset);
+            if length == 0 {
+                continue;
+            }
+            self.live.lock().media.insert(&mid, f.channels, &f.samples);
+            commands.push(Command::InsertMedia {
+                index: media_count,
+                media: Media {
+                    id: mid.clone(),
+                    path: f.path.clone(),
+                    relative: None,
+                    sample_rate: f.rate,
+                    channels: f.channels.min(u16::MAX as usize) as u16,
+                    frames: f.frames,
+                    fingerprint: f.fingerprint.clone(),
+                },
+            });
+            media_count += 1;
+            let clip = Clip {
+                id: cid,
+                media: mid,
+                start: t.start,
+                offset: t.offset,
+                length,
+                gain_db: 0.0,
+                fade_in: 0,
+                fade_out: 0,
+                mute: false,
+            };
+            // the armed track, or the new track already made for this take's earlier file
+            let wanted = t.track.clone().or_else(|| {
+                made.iter()
+                    .find(|(n, _)| *n == t.name)
+                    .map(|(_, id)| id.clone())
+            });
+            if let Some(track) = wanted.and_then(|id| {
+                tracks
+                    .iter_mut()
+                    .find(|x| x.id == id && x.kind == TrackKind::Audio)
+            }) {
+                let index = track.clips.len();
+                track.clips.push(clip.clone());
+                commands.push(Command::InsertClip {
+                    track: track.id.clone(),
+                    index,
+                    clip,
+                });
+            } else {
+                let id = self.fresh_id("t");
+                let audio = tracks.iter().filter(|x| x.kind == TrackKind::Audio).count();
+                let track = Track {
+                    id: id.clone(),
+                    name: format!("Track {}", audio + 1),
+                    kind: TrackKind::Audio,
+                    channels: 2,
+                    gain_db: 0.0,
+                    pan: 0.0,
+                    mute: false,
+                    solo: false,
+                    colour: Some(PALETTE[audio % PALETTE.len()].into()),
+                    folder: None,
+                    output: None,
+                    sends: vec![],
+                    strip: Default::default(),
+                    clips: vec![clip],
+                };
+                made.push((t.name.clone(), id));
+                commands.push(Command::InsertTrack {
+                    index: audio,
+                    track: track.clone(),
+                });
+                tracks.insert(audio, track);
+            }
+        }
+        if commands.is_empty() {
+            return Ok(());
+        }
+        let mut g = self.live.lock();
+        self.history
+            .exec(&mut g.session, "Record", Command::Batch { commands })
     }
 
     /// Apply one edit as one undo step.
@@ -280,22 +535,57 @@ impl Studio {
             match op.clone() {
                 Op::Split { clip, at } => {
                     let id = id_after(s, "c", self.counter);
-                    ("Split clip".to_string(), edit::split_clip(s, &clip, at, &id)?)
+                    (
+                        "Split clip".to_string(),
+                        edit::split_clip(s, &clip, at, &id)?,
+                    )
                 }
-                Op::Trim { clip, start, end } => ("Trim clip".into(), edit::trim_clip(s, &clip, start, end)?),
-                Op::Move { clip, start, track } => ("Move clip".into(), edit::move_clip(s, &clip, start, track.as_deref())?),
+                Op::Trim { clip, start, end } => {
+                    ("Trim clip".into(), edit::trim_clip(s, &clip, start, end)?)
+                }
+                Op::Move { clip, start, track } => (
+                    "Move clip".into(),
+                    edit::move_clip(s, &clip, start, track.as_deref())?,
+                ),
                 Op::Duplicate { clip, at, track } => {
                     let id = id_after(s, "c", self.counter);
-                    ("Duplicate clip".into(), edit::duplicate_clip(s, &clip, &id, at, track.as_deref())?)
+                    (
+                        "Duplicate clip".into(),
+                        edit::duplicate_clip(s, &clip, &id, at, track.as_deref())?,
+                    )
                 }
                 Op::Delete { clip } => ("Delete clip".into(), edit::delete_clip(s, &clip)?),
-                Op::Gain { clip, db } => (format!("Clip gain {db:+.1} dB"), edit::set_clip_gain(s, &clip, db.clamp(-150.0, 24.0))?),
-                Op::Fades { clip, fade_in, fade_out } => ("Clip fades".into(), edit::set_clip_fades(s, &clip, fade_in, fade_out)?),
-                Op::Mute { clip, mute } => (if mute { "Mute clip" } else { "Unmute clip" }.into(), edit::set_clip_mute(s, &clip, mute)?),
-                Op::Crossfade { first, second, length } => ("Crossfade".into(), edit::crossfade(s, &first, &second, length)?),
+                Op::Gain { clip, db } => (
+                    format!("Clip gain {db:+.1} dB"),
+                    edit::set_clip_gain(s, &clip, db.clamp(-150.0, 24.0))?,
+                ),
+                Op::Fades {
+                    clip,
+                    fade_in,
+                    fade_out,
+                } => (
+                    "Clip fades".into(),
+                    edit::set_clip_fades(s, &clip, fade_in, fade_out)?,
+                ),
+                Op::Mute { clip, mute } => (
+                    if mute { "Mute clip" } else { "Unmute clip" }.into(),
+                    edit::set_clip_mute(s, &clip, mute)?,
+                ),
+                Op::Crossfade {
+                    first,
+                    second,
+                    length,
+                } => (
+                    "Crossfade".into(),
+                    edit::crossfade(s, &first, &second, length)?,
+                ),
                 Op::AddTrack { name } => {
                     let id = id_after(s, "t", self.counter);
-                    let audio = s.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count();
+                    let audio = s
+                        .tracks
+                        .iter()
+                        .filter(|t| t.kind == TrackKind::Audio)
+                        .count();
                     let n = audio + 1;
                     let track = Track {
                         id,
@@ -310,18 +600,49 @@ impl Studio {
                         folder: None,
                         output: None,
                         sends: vec![],
+                        strip: Default::default(),
                         clips: vec![],
                     };
-                    ("Add track".into(), Command::InsertTrack { index: audio, track })
+                    (
+                        "Add track".into(),
+                        Command::InsertTrack {
+                            index: audio,
+                            track,
+                        },
+                    )
                 }
-                Op::SetTrack { id, name, gain_db, pan, mute, solo } => {
-                    let mut t = s.tracks.iter().find(|t| t.id == id).cloned().ok_or_else(|| format!("there is no track {id}"))?;
+                Op::SetTrack {
+                    id,
+                    name,
+                    gain_db,
+                    pan,
+                    mute,
+                    solo,
+                } => {
+                    let mut t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("there is no track {id}"))?;
                     let label = match (&name, gain_db, pan, mute, solo) {
                         (Some(_), ..) => "Rename track",
                         (_, Some(_), ..) => "Track level",
                         (_, _, Some(_), ..) => "Track pan",
-                        (_, _, _, Some(m), _) => if m { "Mute track" } else { "Unmute track" },
-                        (_, _, _, _, Some(v)) => if v { "Solo track" } else { "Unsolo track" },
+                        (_, _, _, Some(m), _) => {
+                            if m {
+                                "Mute track"
+                            } else {
+                                "Unmute track"
+                            }
+                        }
+                        (_, _, _, _, Some(v)) => {
+                            if v {
+                                "Solo track"
+                            } else {
+                                "Unsolo track"
+                            }
+                        }
                         _ => "Change track",
                     };
                     if let Some(n) = name {
@@ -341,25 +662,60 @@ impl Studio {
                     }
                     (label.into(), Command::SetTrack { track: t })
                 }
+                Op::SetStrip { id, strip } => {
+                    let mut t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("there is no track {id}"))?;
+                    t.strip = *strip;
+                    ("Channel strip".into(), Command::SetTrack { track: t })
+                }
                 Op::RemoveTrack { id } => {
-                    if s.tracks.iter().find(|t| t.id == id).is_none_or(|t| t.kind != TrackKind::Audio) {
+                    if s.tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .is_none_or(|t| t.kind != TrackKind::Audio)
+                    {
                         return Err("only audio tracks can be removed here".into());
                     }
                     // the versions a track kept go with it
                     let mut commands = Vec::new();
                     if s.playlists.iter().any(|p| p.track == id) {
-                        commands.push(Command::SetPlaylists { playlists: s.playlists.iter().filter(|p| p.track != id).cloned().collect() });
+                        commands.push(Command::SetPlaylists {
+                            playlists: s
+                                .playlists
+                                .iter()
+                                .filter(|p| p.track != id)
+                                .cloned()
+                                .collect(),
+                        });
                     }
                     commands.push(Command::RemoveTrack { id });
-                    ("Delete track".into(), if commands.len() == 1 { commands.remove(0) } else { Command::Batch { commands } })
+                    (
+                        "Delete track".into(),
+                        if commands.len() == 1 {
+                            commands.remove(0)
+                        } else {
+                            Command::Batch { commands }
+                        },
+                    )
                 }
-                Op::AddBus { name } => {
+                Op::AddBus { name, fx } => {
                     let id = id_after(s, "b", self.counter);
-                    let audio = s.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count();
+                    let audio = s
+                        .tracks
+                        .iter()
+                        .filter(|t| t.kind == TrackKind::Audio)
+                        .count();
                     let buses = s.tracks.iter().filter(|t| t.kind == TrackKind::Bus).count();
                     let track = Track {
                         id,
-                        name: name.unwrap_or_else(|| format!("Bus {}", buses + 1)),
+                        name: name.unwrap_or_else(|| match fx {
+                            None => format!("Bus {}", buses + 1),
+                            Some(fx) => fx.name(s),
+                        }),
                         kind: TrackKind::Bus,
                         channels: 2,
                         gain_db: 0.0,
@@ -370,17 +726,31 @@ impl Studio {
                         folder: None,
                         output: None,
                         sends: vec![],
+                        strip: fx.map(BusFx::strip).unwrap_or_default(),
                         clips: vec![],
                     };
-                    ("Add bus".into(), Command::InsertTrack { index: audio + buses, track })
+                    (
+                        "Add bus".into(),
+                        Command::InsertTrack {
+                            index: audio + buses,
+                            track,
+                        },
+                    )
                 }
                 Op::RemoveBus { id } => {
-                    if s.tracks.iter().find(|t| t.id == id).is_none_or(|t| t.kind != TrackKind::Bus) {
+                    if s.tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .is_none_or(|t| t.kind != TrackKind::Bus)
+                    {
                         return Err("that is not a bus".into());
                     }
                     // tracks that went to the bus go to the master, its sends are dropped, its lanes go with it
                     let mut commands = Vec::new();
-                    for t in s.tracks.iter().filter(|t| t.output.as_deref() == Some(id.as_str()) || t.sends.iter().any(|x| x.target == id)) {
+                    for t in s.tracks.iter().filter(|t| {
+                        t.output.as_deref() == Some(id.as_str())
+                            || t.sends.iter().any(|x| x.target == id)
+                    }) {
                         let mut n = t.clone();
                         if n.output.as_deref() == Some(id.as_str()) {
                             n.output = None;
@@ -389,30 +759,59 @@ impl Studio {
                         commands.push(Command::SetTrack { track: n });
                     }
                     for l in s.automation.iter().filter(|l| l.target.track == id) {
-                        commands.push(Command::RemoveLane { target: l.target.clone() });
+                        commands.push(Command::RemoveLane {
+                            target: l.target.clone(),
+                        });
                     }
                     commands.push(Command::RemoveTrack { id });
                     ("Delete bus".into(), Command::Batch { commands })
                 }
                 Op::SetRoute { id, output } => {
-                    let mut t = s.tracks.iter().find(|t| t.id == id).cloned().ok_or_else(|| format!("there is no track {id}"))?;
+                    let mut t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("there is no track {id}"))?;
                     if t.kind == TrackKind::Master {
                         return Err("the master has nowhere to go".into());
                     }
                     if let Some(o) = &output {
-                        if s.tracks.iter().find(|x| x.id == *o).is_none_or(|x| x.kind != TrackKind::Bus) {
+                        if s.tracks
+                            .iter()
+                            .find(|x| x.id == *o)
+                            .is_none_or(|x| x.kind != TrackKind::Bus)
+                        {
                             return Err("a track can only go to a bus or the master".into());
                         }
                     }
                     t.output = output;
                     ("Change output".into(), Command::SetTrack { track: t })
                 }
-                Op::SetSend { id, target, gain_db, pre_fader } => {
-                    let mut t = s.tracks.iter().find(|t| t.id == id).cloned().ok_or_else(|| format!("there is no track {id}"))?;
-                    if s.tracks.iter().find(|x| x.id == target).is_none_or(|x| x.kind != TrackKind::Bus) {
+                Op::SetSend {
+                    id,
+                    target,
+                    gain_db,
+                    pre_fader,
+                } => {
+                    let mut t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("there is no track {id}"))?;
+                    if s.tracks
+                        .iter()
+                        .find(|x| x.id == target)
+                        .is_none_or(|x| x.kind != TrackKind::Bus)
+                    {
                         return Err("a send goes to a bus".into());
                     }
-                    let label = if gain_db.is_some() { "Send level" } else { "Send" };
+                    let label = if gain_db.is_some() {
+                        "Send level"
+                    } else {
+                        "Send"
+                    };
                     match t.sends.iter_mut().find(|x| x.target == target) {
                         Some(x) => {
                             if let Some(g) = gain_db {
@@ -422,16 +821,29 @@ impl Studio {
                                 x.pre_fader = p;
                             }
                         }
-                        None => t.sends.push(TrackSend { target, gain_db: gain_db.unwrap_or(-6.0).clamp(-150.0, 24.0), pre_fader: pre_fader.unwrap_or(false) }),
+                        None => t.sends.push(TrackSend {
+                            target,
+                            gain_db: gain_db.unwrap_or(-6.0).clamp(-150.0, 24.0),
+                            pre_fader: pre_fader.unwrap_or(false),
+                        }),
                     }
                     (label.into(), Command::SetTrack { track: t })
                 }
                 Op::RemoveSend { id, target } => {
-                    let mut t = s.tracks.iter().find(|t| t.id == id).cloned().ok_or_else(|| format!("there is no track {id}"))?;
+                    let mut t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("there is no track {id}"))?;
                     t.sends.retain(|x| x.target != target);
                     ("Remove send".into(), Command::SetTrack { track: t })
                 }
-                Op::Lane { track, param, mut points } => {
+                Op::Lane {
+                    track,
+                    param,
+                    mut points,
+                } => {
                     if !matches!(param.as_str(), "gain" | "pan" | "mute") {
                         return Err("only level, pan and mute can be automated".into());
                     }
@@ -444,17 +856,32 @@ impl Studio {
                         p.value = match param.as_str() {
                             "gain" => p.value.clamp(-150.0, 24.0),
                             "pan" => p.value.clamp(-1.0, 1.0),
-                            _ => if p.value >= 0.5 { 1.0 } else { 0.0 },
+                            _ => {
+                                if p.value >= 0.5 {
+                                    1.0
+                                } else {
+                                    0.0
+                                }
+                            }
                         };
                     }
-                    let target = Target { track, param: param.clone() };
+                    let target = Target {
+                        track,
+                        param: param.clone(),
+                    };
                     let has = s.automation.iter().any(|l| l.target == target);
                     let label = format!("Automate {param}");
                     match (has, points.is_empty()) {
                         (false, true) => return Ok(()),
                         (true, true) => (label, Command::RemoveLane { target }),
                         (true, false) => (label, Command::SetLanePoints { target, points }),
-                        (false, false) => (label, Command::InsertLane { index: s.automation.len(), lane: Lane { target, points } }),
+                        (false, false) => (
+                            label,
+                            Command::InsertLane {
+                                index: s.automation.len(),
+                                lane: Lane { target, points },
+                            },
+                        ),
                     }
                 }
                 Op::AddMarker { name, frame } => {
@@ -474,13 +901,21 @@ impl Studio {
                 }
                 Op::MoveMarker { id, frame } => {
                     let mut markers = s.markers.clone();
-                    markers.iter_mut().find(|m| m.id == id).ok_or_else(|| "there is no such marker".to_string())?.frame = frame;
+                    markers
+                        .iter_mut()
+                        .find(|m| m.id == id)
+                        .ok_or_else(|| "there is no such marker".to_string())?
+                        .frame = frame;
                     markers.sort_by_key(|m| m.frame);
                     ("Move marker".into(), Command::SetMarkers { markers })
                 }
                 Op::RenameMarker { id, name } => {
                     let mut markers = s.markers.clone();
-                    markers.iter_mut().find(|m| m.id == id).ok_or_else(|| "there is no such marker".to_string())?.name = name;
+                    markers
+                        .iter_mut()
+                        .find(|m| m.id == id)
+                        .ok_or_else(|| "there is no such marker".to_string())?
+                        .name = name;
                     ("Rename marker".into(), Command::SetMarkers { markers })
                 }
                 Op::RemoveMarker { id } => {
@@ -489,9 +924,16 @@ impl Studio {
                     ("Delete marker".into(), Command::SetMarkers { markers })
                 }
                 Op::Colour { id, colour } => {
-                    let mut t = s.tracks.iter().find(|t| t.id == id).cloned().ok_or_else(|| format!("there is no track {id}"))?;
+                    let mut t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("there is no track {id}"))?;
                     if let Some(c) = &colour {
-                        let ok = c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
+                        let ok = c.len() == 7
+                            && c.starts_with('#')
+                            && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
                         if !ok {
                             return Err("a colour is written #rrggbb".into());
                         }
@@ -500,12 +942,22 @@ impl Studio {
                     ("Track colour".into(), Command::SetTrack { track: t })
                 }
                 Op::Folder { id, folder } => {
-                    let mut t = s.tracks.iter().find(|t| t.id == id).cloned().ok_or_else(|| format!("there is no track {id}"))?;
+                    let mut t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("there is no track {id}"))?;
                     if t.kind == TrackKind::Master {
                         return Err("the master has no folder".into());
                     }
                     if let Some(f) = &folder {
-                        if *f == id || s.tracks.iter().find(|x| x.id == *f).is_none_or(|x| x.kind != TrackKind::Bus) {
+                        if *f == id
+                            || s.tracks
+                                .iter()
+                                .find(|x| x.id == *f)
+                                .is_none_or(|x| x.kind != TrackKind::Bus)
+                        {
                             return Err("a folder is a bus".into());
                         }
                     }
@@ -516,10 +968,21 @@ impl Studio {
                     if text.chars().count() > 20_000 {
                         return Err("the notes are too long".into());
                     }
-                    ("Edit notes".into(), Command::SetMeta { name: s.name.clone(), notes: text, sample_rate: s.sample_rate })
+                    (
+                        "Edit notes".into(),
+                        Command::SetMeta {
+                            name: s.name.clone(),
+                            notes: text,
+                            sample_rate: s.sample_rate,
+                        },
+                    )
                 }
                 Op::PlaylistNew { track, name } => {
-                    let t = s.tracks.iter().find(|t| t.id == track && t.kind == TrackKind::Audio).ok_or("playlists belong to audio tracks")?;
+                    let t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == track && t.kind == TrackKind::Audio)
+                        .ok_or("playlists belong to audio tracks")?;
                     let mut pls = s.playlists.clone();
                     let mine = pls.iter().filter(|p| p.track == track).count();
                     if mine >= 16 {
@@ -527,22 +990,58 @@ impl Studio {
                     }
                     let ids = fresh_ids(s, "pl", self.counter, 2);
                     if mine == 0 {
-                        pls.push(Playlist { id: ids[0].clone(), track: track.clone(), name: "Playlist 1".into(), clips: vec![], active: true });
+                        pls.push(Playlist {
+                            id: ids[0].clone(),
+                            track: track.clone(),
+                            name: "Playlist 1".into(),
+                            clips: vec![],
+                            active: true,
+                        });
                     }
                     // the version the track held is kept with copies of its clips under fresh ids; the track goes on holding the originals as the new version
                     let clip_ids = fresh_ids(s, "c", self.counter, t.clips.len());
                     for p in pls.iter_mut().filter(|p| p.track == track && p.active) {
-                        p.clips = t.clips.iter().zip(&clip_ids).map(|(c, id)| Clip { id: id.clone(), ..c.clone() }).collect();
+                        p.clips = t
+                            .clips
+                            .iter()
+                            .zip(&clip_ids)
+                            .map(|(c, id)| Clip {
+                                id: id.clone(),
+                                ..c.clone()
+                            })
+                            .collect();
                         p.active = false;
                     }
                     let new_id = ids[1].clone();
-                    let label = name.unwrap_or_else(|| format!("Playlist {}", pls.iter().filter(|p| p.track == track).count() + 1));
-                    pls.push(Playlist { id: new_id, track, name: label, clips: vec![], active: true });
-                    ("New playlist".into(), Command::SetPlaylists { playlists: pls })
+                    let label = name.unwrap_or_else(|| {
+                        format!(
+                            "Playlist {}",
+                            pls.iter().filter(|p| p.track == track).count() + 1
+                        )
+                    });
+                    pls.push(Playlist {
+                        id: new_id,
+                        track,
+                        name: label,
+                        clips: vec![],
+                        active: true,
+                    });
+                    (
+                        "New playlist".into(),
+                        Command::SetPlaylists { playlists: pls },
+                    )
                 }
                 Op::PlaylistSwitch { track, id } => {
-                    let t = s.tracks.iter().find(|t| t.id == track && t.kind == TrackKind::Audio).ok_or("playlists belong to audio tracks")?;
-                    let target = s.playlists.iter().find(|p| p.id == id && p.track == track).ok_or("there is no such playlist")?;
+                    let t = s
+                        .tracks
+                        .iter()
+                        .find(|t| t.id == track && t.kind == TrackKind::Audio)
+                        .ok_or("playlists belong to audio tracks")?;
+                    let target = s
+                        .playlists
+                        .iter()
+                        .find(|p| p.id == id && p.track == track)
+                        .ok_or("there is no such playlist")?;
                     if target.active {
                         return Ok(());
                     }
@@ -556,15 +1055,27 @@ impl Studio {
                             p.active = true;
                         }
                     }
-                    let mut commands: Vec<Command> = t.clips.iter().map(|c| Command::RemoveClip { id: c.id.clone() }).collect();
+                    let mut commands: Vec<Command> = t
+                        .clips
+                        .iter()
+                        .map(|c| Command::RemoveClip { id: c.id.clone() })
+                        .collect();
                     for (i, c) in target.clips.iter().enumerate() {
-                        commands.push(Command::InsertClip { track: track.clone(), index: i, clip: c.clone() });
+                        commands.push(Command::InsertClip {
+                            track: track.clone(),
+                            index: i,
+                            clip: c.clone(),
+                        });
                     }
                     commands.push(Command::SetPlaylists { playlists: pls });
                     ("Switch playlist".into(), Command::Batch { commands })
                 }
                 Op::PlaylistDelete { track, id } => {
-                    let target = s.playlists.iter().find(|p| p.id == id && p.track == track).ok_or("there is no such playlist")?;
+                    let target = s
+                        .playlists
+                        .iter()
+                        .find(|p| p.id == id && p.track == track)
+                        .ok_or("there is no such playlist")?;
                     if target.active {
                         return Err("switch to another version before deleting this one".into());
                     }
@@ -574,10 +1085,20 @@ impl Studio {
                     if pls.iter().filter(|p| p.track == track).count() == 1 {
                         pls.retain(|p| p.track != track);
                     }
-                    ("Delete playlist".into(), Command::SetPlaylists { playlists: pls })
+                    (
+                        "Delete playlist".into(),
+                        Command::SetPlaylists { playlists: pls },
+                    )
                 }
-                Op::Tempo { bpm, numerator, denominator } => {
-                    if !(20.0..=400.0).contains(&bpm) || numerator == 0 || !matches!(denominator, 1 | 2 | 4 | 8 | 16) {
+                Op::Tempo {
+                    bpm,
+                    numerator,
+                    denominator,
+                } => {
+                    if !(20.0..=400.0).contains(&bpm)
+                        || numerator == 0
+                        || !matches!(denominator, 1 | 2 | 4 | 8 | 16)
+                    {
                         return Err("that tempo or time signature is not valid".into());
                     }
                     let mut pts = s.tempo.clone();
@@ -587,7 +1108,12 @@ impl Studio {
                             p.numerator = numerator;
                             p.denominator = denominator;
                         }
-                        None => pts.push(TempoPoint { frame: 0, bpm, numerator, denominator }),
+                        None => pts.push(TempoPoint {
+                            frame: 0,
+                            bpm,
+                            numerator,
+                            denominator,
+                        }),
                     }
                     ("Change tempo".into(), Command::SetTempo { points: pts })
                 }
@@ -614,7 +1140,9 @@ impl Studio {
     /// Set or clear the loop range. It is saved with the work and marks it changed, but it is not an edit: no undo step.
     pub fn set_loop(&mut self, range: Option<(u64, u64)>) {
         let end = self.live.end();
-        let range = range.filter(|&(a, b)| b > a && a < end).map(|(a, b)| (a, b.min(end)));
+        let range = range
+            .filter(|&(a, b)| b > a && a < end)
+            .map(|(a, b)| (a, b.min(end)));
         self.live.lock().session.loop_range = range;
         self.live.set_loop(range);
         self.unsaved = true;
@@ -684,12 +1212,21 @@ impl Studio {
         let r = session_model::recovery::Recovery::new(dir);
         let found = match r.find() {
             Ok(Some(f)) => {
-                crate::logging::log(&format!("studio recovery: found an autosave from {} (skipped {} damaged)", f.saved_at, f.skipped));
-                Some(Pending { path: f.marker.and_then(|m| m.path), session: f.session, saved_at: f.saved_at })
+                crate::logging::log(&format!(
+                    "studio recovery: found an autosave from {} (skipped {} damaged)",
+                    f.saved_at, f.skipped
+                ));
+                Some(Pending {
+                    path: f.marker.and_then(|m| m.path),
+                    session: f.session,
+                    saved_at: f.saved_at,
+                })
             }
             Ok(None) => None,
             Err(e) => {
-                crate::logging::log(&format!("studio recovery: could not look for an autosave: {e}"));
+                crate::logging::log(&format!(
+                    "studio recovery: could not look for an autosave: {e}"
+                ));
                 None
             }
         };
@@ -713,22 +1250,37 @@ impl Studio {
     /// The work from the last run, for the prompt: its name, size and when it was kept.
     pub fn pending_dto(&self) -> Option<StudioRecoveryDto> {
         let p = self.pending.as_ref()?;
-        let audio: Vec<&Track> = p.session.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
+        let audio: Vec<&Track> = p
+            .session
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .collect();
         Some(StudioRecoveryDto {
             name: p.session.name.clone(),
             tracks: audio.len(),
             clips: audio.iter().map(|t| t.clips.len()).sum(),
             saved_at: p.saved_at,
             path: p.path.clone(),
-            missing: p.session.media.iter().filter(|m| !Path::new(&m.path).is_file()).count(),
+            missing: p
+                .session
+                .media
+                .iter()
+                .filter(|m| !Path::new(&m.path).is_file())
+                .count(),
         })
     }
 
     /// Bring the recovered work back (its audio is read again from where the session says it is), or throw it away.
     pub fn resolve_recovery(&mut self, restore: bool) -> CmdResult<()> {
-        let Some(p) = self.pending.take() else { return Ok(()) };
+        let Some(p) = self.pending.take() else {
+            return Ok(());
+        };
         if restore {
-            let parent = p.path.as_deref().and_then(|x| Path::new(x).parent().map(Path::to_path_buf));
+            let parent = p
+                .path
+                .as_deref()
+                .and_then(|x| Path::new(x).parent().map(Path::to_path_buf));
             let (media, missing) = audio_timeline::load_media(&p.session, parent.as_deref());
             let looped = p.session.loop_range;
             let mut g = self.live.lock();
@@ -786,7 +1338,13 @@ impl Studio {
     pub fn dto(&self) -> StudioDto {
         let g = self.live.lock();
         let s = &g.session;
-        let end = s.tracks.iter().flat_map(|t| &t.clips).map(|c| c.start + c.length).max().unwrap_or(0);
+        let end = s
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .map(|c| c.start + c.length)
+            .max()
+            .unwrap_or(0);
         StudioDto {
             name: s.name.clone(),
             sample_rate: s.sample_rate,
@@ -802,10 +1360,189 @@ impl Studio {
             can_undo: self.history.can_undo(),
             can_redo: self.history.can_redo(),
             dirty: self.history.is_dirty() || self.unsaved,
-            history: self.history.items().into_iter().map(|h| HistoryDto { label: h.label, done: h.done }).collect(),
+            history: self
+                .history
+                .items()
+                .into_iter()
+                .map(|h| HistoryDto {
+                    label: h.label,
+                    done: h.done,
+                })
+                .collect(),
             path: self.path.as_ref().map(|p| p.display().to_string()),
-            missing: self.missing.iter().map(|(id, why)| MissingDto { media: id.clone(), reason: why.clone() }).chain(s.media.iter().filter(|m| !g.media.contains(&m.id) && !self.missing.iter().any(|(i, _)| *i == m.id)).map(|m| MissingDto { media: m.id.clone(), reason: "not loaded".into() })).collect(),
+            missing: self
+                .missing
+                .iter()
+                .map(|(id, why)| MissingDto {
+                    media: id.clone(),
+                    reason: why.clone(),
+                })
+                .chain(
+                    s.media
+                        .iter()
+                        .filter(|m| {
+                            !g.media.contains(&m.id)
+                                && !self.missing.iter().any(|(i, _)| *i == m.id)
+                        })
+                        .map(|m| MissingDto {
+                            media: m.id.clone(),
+                            reason: "not loaded".into(),
+                        }),
+                )
+                .collect(),
         }
+    }
+}
+
+/// An effect a new bus comes with. Tracks send to it, and it returns only the effect.
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum BusFx {
+    Reverb,
+    Delay,
+    /// Heavy compression to blend in under the untouched tracks.
+    Parallel,
+}
+
+impl BusFx {
+    /// Its name, numbered when there is one already.
+    fn name(self, s: &Session) -> String {
+        let base = match self {
+            Self::Reverb => "Reverb",
+            Self::Delay => "Delay",
+            Self::Parallel => "Parallel",
+        };
+        let taken = |n: &str| s.tracks.iter().any(|t| t.name == n);
+        if !taken(base) {
+            return base.into();
+        }
+        (2..)
+            .map(|k| format!("{base} {k}"))
+            .find(|n| !taken(n))
+            .unwrap_or_default()
+    }
+
+    fn strip(self) -> session_model::Strip {
+        let mut p = session_model::Strip::default();
+        match self {
+            Self::Reverb => {
+                p.reverb.enabled = true;
+                p.reverb.mix = 1.0;
+            }
+            Self::Delay => {
+                p.delay.enabled = true;
+                p.delay.mix = 1.0;
+            }
+            Self::Parallel => {
+                p.comp.enabled = true;
+                p.comp.threshold_db = -35.0;
+                p.comp.ratio = 8.0;
+                p.comp.attack_ms = 3.0;
+                p.comp.release_ms = 100.0;
+                p.comp.makeup_db = 8.0;
+            }
+        }
+        p
+    }
+}
+
+/// What an export is given in place of a file's path to mean the Studio's mix.
+pub const MIX_INPUT: &str = "studio:mix";
+
+/// The work as it stood when an export was asked for. It shares the audio but nothing else with the Studio, so playing and editing
+/// go on while it is rendered.
+pub struct Mix {
+    pub name: String,
+    session: Session,
+    media: audio_timeline::MemoryMedia,
+}
+
+impl Studio {
+    /// Take the mix for an export. A clip that would be heard but whose audio is not here stops it: a file with a hole is not the mix.
+    pub fn mix(&self) -> CmdResult<Mix> {
+        let g = self.live.lock();
+        if audio_timeline::Timeline::new(&g.session).end() == 0 {
+            return Err("The Studio has no clips to export".into());
+        }
+        for t in g.session.tracks.iter().filter(|t| !t.mute) {
+            if t.clips
+                .iter()
+                .any(|c| !c.mute && !g.media.contains(&c.media))
+            {
+                return Err(format!(
+                    "An audio file on track \"{}\" is missing. Find it again or mute the clip, then export",
+                    t.name
+                ));
+            }
+        }
+        Ok(Mix {
+            name: g.session.name.clone(),
+            session: g.session.clone(),
+            media: g.media.clone(),
+        })
+    }
+}
+
+impl Mix {
+    /// What its files are called: the session's name and "mix", with nothing a file name cannot hold.
+    pub fn file_name(&self) -> String {
+        format!("{} mix", crate::stems::file_safe(&self.name, "Untitled"))
+    }
+
+    /// Whether the session reads its audio from this file, which an export may then not write over.
+    pub fn reads(&self, path: &Path) -> bool {
+        let same = |p: &Path| match (p.canonicalize(), path.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => p == path,
+        };
+        self.session.media.iter().any(|m| same(Path::new(&m.path)))
+    }
+
+    /// The master output from the first frame to the end of the last clip and of the repeats and reverb that follow it, at the
+    /// session's rate, in 32-bit float.
+    pub fn render(
+        &self,
+        cancel: &std::sync::atomic::AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> CmdResult<audio_types::AudioBuffer> {
+        let line = audio_timeline::Timeline::new(&self.session);
+        let clips = line.end();
+        let end = line.sound_end();
+        let mut memory = audio_timeline::Memory::new();
+        let mut samples: Vec<f32> = Vec::with_capacity(end as usize * 2);
+        let mut block = vec![[0.0f32; 2]; 4096];
+        let mut at = 0;
+        while at < end {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("cancelled".into());
+            }
+            let n = ((end - at) as usize).min(block.len());
+            line.render_with(&self.media, &mut memory, at, &mut block[..n]);
+            samples.extend(block[..n].iter().flatten());
+            at += n as u64;
+            progress(at as f32 / end as f32);
+        }
+        // of what follows the last clip, keep what can be heard
+        const SILENT: f32 = 1e-5; // -100 dBFS
+        let heard = samples[clips as usize * 2..]
+            .chunks_exact(2)
+            .rposition(|f| f[0].abs().max(f[1].abs()) > SILENT)
+            .map_or(0, |k| k + 1);
+        samples.truncate((clips as usize + heard) * 2);
+        // and let it go gently
+        let fade = heard.min(self.session.sample_rate as usize / 50);
+        let from = samples.len() - fade * 2;
+        for (k, f) in samples[from..].chunks_exact_mut(2).enumerate() {
+            let g = (fade - k) as f32 / (fade + 1) as f32;
+            f[0] *= g;
+            f[1] *= g;
+        }
+        let mut out = audio_types::AudioBuffer::new(audio_types::AudioSpec::new(
+            self.session.sample_rate,
+            audio_types::ChannelLayout::Stereo,
+        ));
+        out.samples = samples;
+        Ok(out)
     }
 }
 
@@ -815,7 +1552,11 @@ fn fresh_ids(s: &Session, prefix: &str, from: u64, k: usize) -> Vec<String> {
     let mut n = from;
     while out.len() < k {
         let id = id_after(s, prefix, n);
-        n = id.rsplit('-').next().and_then(|x| x.parse().ok()).unwrap_or(n + 1);
+        n = id
+            .rsplit('-')
+            .next()
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(n + 1);
         out.push(id);
     }
     out
@@ -826,7 +1567,13 @@ fn id_after(s: &Session, prefix: &str, from: u64) -> String {
     let mut n = from + 1;
     loop {
         let id = format!("{prefix}-{n}");
-        let used = s.media.iter().any(|m| m.id == id) || s.tracks.iter().any(|t| t.id == id || t.clips.iter().any(|c| c.id == id)) || s.playlists.iter().any(|p| p.id == id || p.clips.iter().any(|c| c.id == id));
+        let used = s.media.iter().any(|m| m.id == id)
+            || s.tracks
+                .iter()
+                .any(|t| t.id == id || t.clips.iter().any(|c| c.id == id))
+            || s.playlists
+                .iter()
+                .any(|p| p.id == id || p.clips.iter().any(|c| c.id == id));
         if !used {
             return id;
         }
@@ -882,33 +1629,76 @@ pub struct ArchiveDto {
 }
 
 fn safe_name(s: &str) -> String {
-    let n: String = s.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' }).collect();
+    let n: String = s
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     let n = n.trim().trim_matches('.').to_string();
-    if n.is_empty() { "Session".into() } else { n }
+    if n.is_empty() {
+        "Session".into()
+    } else {
+        n
+    }
 }
 
 /// Copy the session and its media into `dir`. The media are found where the session says, or beside the saved session; a file that
 /// cannot be found stops the archive (an archive with holes would be worse than none). The copy's paths point into the archive.
-pub fn write_archive(mut session: Session, base: Option<&Path>, dir: &Path) -> CmdResult<ArchiveDto> {
+pub fn write_archive(
+    mut session: Session,
+    base: Option<&Path>,
+    dir: &Path,
+) -> CmdResult<ArchiveDto> {
     let media_dir = dir.join("media");
-    std::fs::create_dir_all(&media_dir).map_err(|e| format!("cannot create the archive folder: {e}"))?;
+    std::fs::create_dir_all(&media_dir)
+        .map_err(|e| format!("cannot create the archive folder: {e}"))?;
     let (mut files, mut bytes) = (0usize, 0u64);
     for m in &mut session.media {
         let direct = PathBuf::from(&m.path);
         // the stored relative path may only lead into the session's folder, never out of it
-        let beside = m.relative.as_deref().and_then(|r| base.and_then(|b| session_model::media::join_relative(b, r)));
-        let src = if direct.is_file() { direct } else if let Some(b) = beside.filter(|b| b.is_file()) { b } else { return Err(format!("the audio file {} cannot be found, so the project cannot be archived", m.path)) };
+        let beside = m
+            .relative
+            .as_deref()
+            .and_then(|r| base.and_then(|b| session_model::media::join_relative(b, r)));
+        let src = if direct.is_file() {
+            direct
+        } else if let Some(b) = beside.filter(|b| b.is_file()) {
+            b
+        } else {
+            return Err(format!(
+                "the audio file {} cannot be found, so the project cannot be archived",
+                m.path
+            ));
+        };
         crate::commands::ensure_audio(&src)?;
-        let name = format!("{}_{}", m.id, safe_name(&src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+        let name = format!(
+            "{}_{}",
+            m.id,
+            safe_name(
+                &src.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            )
+        );
         let dest = media_dir.join(&name);
-        bytes += std::fs::copy(&src, &dest).map_err(|e| format!("cannot copy {}: {e}", src.display()))?;
+        bytes += std::fs::copy(&src, &dest)
+            .map_err(|e| format!("cannot copy {}: {e}", src.display()))?;
         files += 1;
         m.path = dest.display().to_string();
         m.relative = Some(format!("media/{name}"));
     }
     let file = dir.join(format!("{}.vydsession", safe_name(&session.name)));
     session_model::save(&file, &session)?;
-    Ok(ArchiveDto { session: file.display().to_string(), files, bytes })
+    Ok(ArchiveDto {
+        session: file.display().to_string(),
+        files,
+        bytes,
+    })
 }
 
 // ------------------------------------------------------------------------------------------------ commands
@@ -918,19 +1708,37 @@ pub fn write_archive(mut session: Session, base: Option<&Path>, dir: &Path) -> C
 pub async fn studio_archive(state: State<'_, AppState>, dir: String) -> CmdResult<ArchiveDto> {
     let (session, base) = with_studio(&state, |s| {
         let g = s.live.lock();
-        Ok((g.session.clone(), s.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf))))
+        Ok((
+            g.session.clone(),
+            s.path
+                .as_ref()
+                .and_then(|p| p.parent().map(Path::to_path_buf)),
+        ))
     })?;
-    tauri::async_runtime::spawn_blocking(move || write_archive(session, base.as_deref(), Path::new(&dir))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        write_archive(session, base.as_deref(), Path::new(&dir))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-fn with_studio<T>(state: &State<'_, AppState>, f: impl FnOnce(&mut Studio) -> CmdResult<T>) -> CmdResult<T> {
-    let mut s = state.studio.lock().map_err(|_| "studio lock poisoned".to_string())?;
+fn with_studio<T>(
+    state: &State<'_, AppState>,
+    f: impl FnOnce(&mut Studio) -> CmdResult<T>,
+) -> CmdResult<T> {
+    let mut s = state
+        .studio
+        .lock()
+        .map_err(|_| "studio lock poisoned".to_string())?;
     f(&mut s)
 }
 
 /// Loop playback over a range of the work, or no loop. The engine wraps at the end of the range exactly.
 #[tauri::command]
-pub async fn studio_set_loop(state: State<'_, AppState>, range: Option<(u64, u64)>) -> CmdResult<StudioDto> {
+pub async fn studio_set_loop(
+    state: State<'_, AppState>,
+    range: Option<(u64, u64)>,
+) -> CmdResult<StudioDto> {
     with_studio(&state, |s| {
         s.set_loop(range);
         Ok(s.dto())
@@ -943,8 +1751,14 @@ pub async fn studio_state(state: State<'_, AppState>) -> CmdResult<StudioDto> {
 }
 
 #[tauri::command]
-pub async fn studio_import(state: State<'_, AppState>, paths: Vec<String>, at: Option<u64>) -> CmdResult<StudioDto> {
-    let prepared = tauri::async_runtime::spawn_blocking(move || prepare_files(&paths)).await.map_err(|e| e.to_string())??;
+pub async fn studio_import(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    at: Option<u64>,
+) -> CmdResult<StudioDto> {
+    let prepared = tauri::async_runtime::spawn_blocking(move || prepare_files(&paths))
+        .await
+        .map_err(|e| e.to_string())??;
     let dto = with_studio(&state, |s| {
         s.import(prepared, at)?;
         Ok(s.dto())
@@ -995,13 +1809,18 @@ pub struct StudioRecoveryDto {
 }
 
 #[tauri::command]
-pub async fn studio_recovery_pending(state: State<'_, AppState>) -> CmdResult<Option<StudioRecoveryDto>> {
+pub async fn studio_recovery_pending(
+    state: State<'_, AppState>,
+) -> CmdResult<Option<StudioRecoveryDto>> {
     with_studio(&state, |s| Ok(s.pending_dto()))
 }
 
 /// Restore the recovered work (its audio is read again from where the session says it is) or discard it.
 #[tauri::command]
-pub async fn studio_recovery_resolve(state: State<'_, AppState>, restore: bool) -> CmdResult<StudioDto> {
+pub async fn studio_recovery_resolve(
+    state: State<'_, AppState>,
+    restore: bool,
+) -> CmdResult<StudioDto> {
     let dto = with_studio(&state, |s| {
         s.resolve_recovery(restore)?;
         Ok(s.dto())
@@ -1011,15 +1830,25 @@ pub async fn studio_recovery_resolve(state: State<'_, AppState>, restore: bool) 
 
 /// Peaks of a media file over frames `[from, to)` in `buckets` parts, as flat `min, max` pairs, for drawing a waveform.
 #[tauri::command]
-pub async fn studio_waveform(state: State<'_, AppState>, media: String, from: u64, to: u64, buckets: usize) -> CmdResult<Vec<f32>> {
+pub async fn studio_waveform(
+    state: State<'_, AppState>,
+    media: String,
+    from: u64,
+    to: u64,
+    buckets: usize,
+) -> CmdResult<Vec<f32>> {
     let live = with_studio(&state, |s| Ok(s.live()))?;
     let buckets = buckets.clamp(1, 65_536);
-    tauri::async_runtime::spawn_blocking(move || live.lock().media.peaks(&media, from, to, buckets)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || live.lock().media.peaks(&media, from, to, buckets))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The peak of every track since the last call, linear, for the mixer's meters.
 #[tauri::command]
-pub async fn studio_levels(state: State<'_, AppState>) -> CmdResult<std::collections::HashMap<String, f32>> {
+pub async fn studio_levels(
+    state: State<'_, AppState>,
+) -> CmdResult<std::collections::HashMap<String, f32>> {
     let live = with_studio(&state, |s| Ok(s.live()))?;
     Ok(live.take_levels())
 }
@@ -1027,18 +1856,27 @@ pub async fn studio_levels(state: State<'_, AppState>) -> CmdResult<std::collect
 /// Make the engine play the studio's timeline (paused, at the start) unless it already is, and describe what it now holds.
 #[tauri::command]
 pub async fn studio_prepare(state: State<'_, AppState>) -> CmdResult<TrackDto> {
-    let (live, name) = with_studio(&state, |s| Ok((s.live(), s.live().lock().session.name.clone())))?;
-    let mut e = state.engine.lock().map_err(|_| "engine lock poisoned".to_string())?;
+    let (live, name) = with_studio(&state, |s| {
+        Ok((s.live(), s.live().lock().session.name.clone()))
+    })?;
+    let mut e = state
+        .engine
+        .lock()
+        .map_err(|_| "engine lock poisoned".to_string())?;
     if !e.is_timeline() {
         e.load_timeline(live)?;
     }
-    let mut dto = e.track().map(TrackDto::from).ok_or("the studio could not be loaded")?;
+    let mut dto = e
+        .track()
+        .map(TrackDto::from)
+        .ok_or("the studio could not be loaded")?;
     dto.name = name;
     Ok(dto)
 }
 
 #[tauri::command]
 pub async fn studio_new(state: State<'_, AppState>) -> CmdResult<StudioDto> {
+    refuse_while_recording(&state)?;
     let dto = with_studio(&state, |s| {
         s.reset();
         Ok(s.dto())
@@ -1057,10 +1895,13 @@ pub async fn studio_save(state: State<'_, AppState>, path: String) -> CmdResult<
 
 #[tauri::command]
 pub async fn studio_open(state: State<'_, AppState>, path: String) -> CmdResult<StudioDto> {
+    refuse_while_recording(&state)?;
     let p = PathBuf::from(&path);
     // reading and converting every file takes a while: do it without holding anything the interface waits on
     let mut fresh = Studio::new();
-    let opened = tauri::async_runtime::spawn_blocking(move || fresh.open(&p).map(|_| fresh)).await.map_err(|e| e.to_string())??;
+    let opened = tauri::async_runtime::spawn_blocking(move || fresh.open(&p).map(|_| fresh))
+        .await
+        .map_err(|e| e.to_string())??;
     let dto = with_studio(&state, |s| {
         // keep the `Live` the engine holds and move the opened work into it, without copying the audio
         s.live.swap_with(&opened.live);
@@ -1072,6 +1913,14 @@ pub async fn studio_open(state: State<'_, AppState>, path: String) -> CmdResult<
     })?;
     reload_engine(&state);
     Ok(dto)
+}
+
+/// The session must not be replaced while takes are being recorded into it.
+fn refuse_while_recording(state: &State<'_, AppState>) -> CmdResult<()> {
+    match state.recording.lock() {
+        Ok(r) if r.is_none() => Ok(()),
+        _ => Err("stop the recording first".into()),
+    }
 }
 
 /// The engine is playing a timeline whose rate or content was replaced wholesale: load it again from the start.
@@ -1091,21 +1940,56 @@ mod tests {
 
     /// Audio standing in for an imported file: `frames` frames of a ramp, stereo, at the session rate.
     fn prepared(name: &str, frames: usize) -> Prepared {
-        let samples: Vec<f32> = (0..frames).flat_map(|i| { let v = i as f32 / frames as f32; [v, -v] }).collect();
-        Prepared { name: name.into(), path: format!("C:\\Audio\\{name}.wav"), rate: RATE, channels: 2, frames: frames as u64, fingerprint: None, samples }
+        let samples: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let v = i as f32 / frames as f32;
+                [v, -v]
+            })
+            .collect();
+        Prepared {
+            name: name.into(),
+            path: format!("C:\\Audio\\{name}.wav"),
+            rate: RATE,
+            channels: 2,
+            frames: frames as u64,
+            fingerprint: None,
+            samples,
+        }
     }
 
     fn clips(s: &Studio) -> Vec<(String, u64, u64, u64)> {
-        s.dto().tracks.iter().flat_map(|t| t.clips.iter().map(|c| (c.id.clone(), c.start, c.offset, c.length))).collect()
+        s.dto()
+            .tracks
+            .iter()
+            .flat_map(|t| {
+                t.clips
+                    .iter()
+                    .map(|c| (c.id.clone(), c.start, c.offset, c.length))
+            })
+            .collect()
     }
 
     #[test]
     fn importing_makes_a_track_and_one_undo_step_and_the_audio_is_readable() {
         let mut s = Studio::new();
-        s.import(vec![prepared("Pink", 96_000), prepared("Brown", 48_000)], None).unwrap();
+        s.import(
+            vec![prepared("Pink", 96_000), prepared("Brown", 48_000)],
+            None,
+        )
+        .unwrap();
         let d = s.dto();
-        assert_eq!(d.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count(), 2);
-        assert_eq!(d.tracks.last().unwrap().kind, TrackKind::Master, "audio tracks come before the master");
+        assert_eq!(
+            d.tracks
+                .iter()
+                .filter(|t| t.kind == TrackKind::Audio)
+                .count(),
+            2
+        );
+        assert_eq!(
+            d.tracks.last().unwrap().kind,
+            TrackKind::Master,
+            "audio tracks come before the master"
+        );
         assert_eq!(d.end, 96_000);
         assert_eq!(d.history.len(), 1, "two files, one step");
         let g = s.live.lock();
@@ -1114,7 +1998,9 @@ mod tests {
         assert!((out[0][0] - 0.5).abs() < 1e-3 && (out[0][1] + 0.5).abs() < 1e-3);
         drop(g);
         s.undo().unwrap();
-        assert!(s.dto().tracks.iter().all(|t| t.kind == TrackKind::Master) && s.dto().media.is_empty());
+        assert!(
+            s.dto().tracks.iter().all(|t| t.kind == TrackKind::Master) && s.dto().media.is_empty()
+        );
         s.redo().unwrap();
         assert_eq!(s.dto().tracks.len(), 3);
     }
@@ -1126,28 +2012,133 @@ mod tests {
         let start = s.dto();
         let clip = clips(&s)[0].0.clone();
         let track = s.dto().tracks[0].id.clone();
-        s.do_op(Op::Split { clip: clip.clone(), at: 100_000 }).unwrap();
+        s.do_op(Op::Split {
+            clip: clip.clone(),
+            at: 100_000,
+        })
+        .unwrap();
         assert_eq!(clips(&s).len(), 2);
         let right = clips(&s)[1].0.clone();
-        s.do_op(Op::Move { clip: right.clone(), start: 200_000, track: None }).unwrap();
-        s.do_op(Op::Trim { clip: right.clone(), start: 210_000, end: 400_000 }).unwrap();
-        s.do_op(Op::Gain { clip: right.clone(), db: -6.0 }).unwrap();
-        s.do_op(Op::Fades { clip: right.clone(), fade_in: 480, fade_out: 960 }).unwrap();
-        s.do_op(Op::Mute { clip: right.clone(), mute: true }).unwrap();
-        s.do_op(Op::Duplicate { clip: clip.clone(), at: 450_000, track: None }).unwrap();
-        s.do_op(Op::AddTrack { name: Some("Second".into()) }).unwrap();
-        s.do_op(Op::SetTrack { id: track.clone(), name: None, gain_db: Some(-3.0), pan: Some(0.25), mute: None, solo: None }).unwrap();
-        s.do_op(Op::Tempo { bpm: 96.0, numerator: 6, denominator: 8 }).unwrap();
+        s.do_op(Op::Move {
+            clip: right.clone(),
+            start: 200_000,
+            track: None,
+        })
+        .unwrap();
+        s.do_op(Op::Trim {
+            clip: right.clone(),
+            start: 210_000,
+            end: 400_000,
+        })
+        .unwrap();
+        s.do_op(Op::Gain {
+            clip: right.clone(),
+            db: -6.0,
+        })
+        .unwrap();
+        s.do_op(Op::Fades {
+            clip: right.clone(),
+            fade_in: 480,
+            fade_out: 960,
+        })
+        .unwrap();
+        s.do_op(Op::Mute {
+            clip: right.clone(),
+            mute: true,
+        })
+        .unwrap();
+        s.do_op(Op::Duplicate {
+            clip: clip.clone(),
+            at: 450_000,
+            track: None,
+        })
+        .unwrap();
+        s.do_op(Op::AddTrack {
+            name: Some("Second".into()),
+        })
+        .unwrap();
+        s.do_op(Op::SetTrack {
+            id: track.clone(),
+            name: None,
+            gain_db: Some(-3.0),
+            pan: Some(0.25),
+            mute: None,
+            solo: None,
+        })
+        .unwrap();
+        s.do_op(Op::Tempo {
+            bpm: 96.0,
+            numerator: 6,
+            denominator: 8,
+        })
+        .unwrap();
         s.do_op(Op::Delete { clip: right }).unwrap();
-        assert_eq!(s.dto().history.len(), 12, "the import and eleven edits, one step each");
-        assert!(s.do_op(Op::Split { clip: clip.clone(), at: 0 }).is_err(), "a cut at the clip's edge is refused and leaves nothing behind");
-        assert!(s.do_op(Op::Trim { clip: clip.clone(), start: 10, end: 5 }).is_err());
+        assert_eq!(
+            s.dto().history.len(),
+            12,
+            "the import and eleven edits, one step each"
+        );
+        assert!(
+            s.do_op(Op::Split {
+                clip: clip.clone(),
+                at: 0
+            })
+            .is_err(),
+            "a cut at the clip's edge is refused and leaves nothing behind"
+        );
+        assert!(s
+            .do_op(Op::Trim {
+                clip: clip.clone(),
+                start: 10,
+                end: 5
+            })
+            .is_err());
         assert_eq!(s.dto().history.len(), 12);
         for _ in 0..11 {
             s.undo().unwrap();
         }
         let back = s.dto();
-        assert_eq!((back.tracks, back.tempo), (start.tracks, start.tempo), "undo restores everything the edits changed");
+        assert_eq!(
+            (back.tracks, back.tempo),
+            (start.tracks, start.tempo),
+            "undo restores everything the edits changed"
+        );
+    }
+
+    #[test]
+    fn a_channel_strip_is_an_edit_that_undoes_saves_and_is_heard() {
+        let mut s = Studio::new();
+        s.import(vec![prepared("a", 48_000)], None).unwrap();
+        let id = s.dto().tracks[0].id.clone();
+        let heard = |s: &Studio| {
+            let mut out = vec![[0.0f32; 2]; 4800];
+            s.live().render(9600, &mut out);
+            out
+        };
+        let before = heard(&s);
+        // as the interface sends it
+        let op = |balance: f64| {
+            let mut strip = serde_json::to_value(session_model::Strip::default()).unwrap();
+            strip["balance"] = balance.into();
+            strip["comp"]["enabled"] = true.into();
+            strip["comp"]["thresholdDb"] = (-50.0).into();
+            serde_json::from_value::<Op>(
+                serde_json::json!({ "op": "setStrip", "id": id, "strip": strip }),
+            )
+            .unwrap()
+        };
+        s.do_op(op(0.5)).unwrap();
+        assert!(heard(&s) != before);
+        let text = session_model::to_text(&s.live().lock().session).unwrap();
+        assert_eq!(
+            session_model::parse(&text).unwrap().tracks,
+            s.dto().tracks,
+            "the strip is saved with the work"
+        );
+        assert!(s.do_op(op(7.0)).is_err(), "out of range is refused");
+        s.undo().unwrap();
+        assert!(heard(&s) == before, "undo gives back the exact audio");
+        assert!(s.dto().tracks[0].strip.is_default());
     }
 
     #[test]
@@ -1155,61 +2146,156 @@ mod tests {
         let mut s = Studio::new();
         s.import(vec![prepared("Take", 96_000)], None).unwrap();
         let track = s.dto().tracks[0].id.clone();
-        s.do_op(Op::AddBus { name: Some("Verb".into()) }).unwrap();
-        let bus = s.dto().tracks.iter().find(|t| t.kind == TrackKind::Bus).unwrap().id.clone();
+        s.do_op(Op::AddBus {
+            name: Some("Verb".into()),
+            fx: None,
+        })
+        .unwrap();
+        let bus = s
+            .dto()
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Bus)
+            .unwrap()
+            .id
+            .clone();
         let order: Vec<_> = s.dto().tracks.iter().map(|t| t.kind).collect();
-        assert_eq!(order, [TrackKind::Audio, TrackKind::Bus, TrackKind::Master], "a bus sits after the audio tracks and before the master");
+        assert_eq!(
+            order,
+            [TrackKind::Audio, TrackKind::Bus, TrackKind::Master],
+            "a bus sits after the audio tracks and before the master"
+        );
 
         // a send of -6 dB, post-fader, from the track to the bus: the master hears the track and its send, summed
         let live = s.live();
         let mut plain = vec![[0.0f32; 2]; 2];
         live.render(48_000, &mut plain);
-        s.do_op(Op::SetSend { id: track.clone(), target: bus.clone(), gain_db: Some(-6.0206), pre_fader: Some(false) }).unwrap();
+        s.do_op(Op::SetSend {
+            id: track.clone(),
+            target: bus.clone(),
+            gain_db: Some(-6.0206),
+            pre_fader: Some(false),
+        })
+        .unwrap();
         let mut with_send = vec![[0.0f32; 2]; 2];
         live.render(48_000, &mut with_send);
-        assert!((with_send[0][0] - plain[0][0] * 1.5).abs() < 3e-3, "{plain:?} {with_send:?}");
-        assert!(s.do_op(Op::SetSend { id: track.clone(), target: "master".into(), gain_db: None, pre_fader: None }).is_err(), "a send goes to a bus only");
+        assert!(
+            (with_send[0][0] - plain[0][0] * 1.5).abs() < 3e-3,
+            "{plain:?} {with_send:?}"
+        );
+        assert!(
+            s.do_op(Op::SetSend {
+                id: track.clone(),
+                target: "master".into(),
+                gain_db: None,
+                pre_fader: None
+            })
+            .is_err(),
+            "a send goes to a bus only"
+        );
 
         // the track goes to the bus instead of the master: its direct path is gone, the send still feeds the bus
-        s.do_op(Op::SetRoute { id: track.clone(), output: Some(bus.clone()) }).unwrap();
+        s.do_op(Op::SetRoute {
+            id: track.clone(),
+            output: Some(bus.clone()),
+        })
+        .unwrap();
         assert_eq!(s.dto().tracks[0].output.as_deref(), Some(bus.as_str()));
-        s.do_op(Op::SetRoute { id: track.clone(), output: None }).unwrap();
+        s.do_op(Op::SetRoute {
+            id: track.clone(),
+            output: None,
+        })
+        .unwrap();
 
         // automation: the level of the track falls to silence, the master follows
-        s.do_op(Op::RemoveSend { id: track.clone(), target: bus.clone() }).unwrap();
-        s.do_op(Op::Lane { track: track.clone(), param: "gain".into(), points: vec![
-            session_model::Point { frame: 0, value: 0.0, curve: session_model::Curve::Linear },
-            session_model::Point { frame: 96_000, value: -150.0, curve: session_model::Curve::Linear },
-        ] }).unwrap();
+        s.do_op(Op::RemoveSend {
+            id: track.clone(),
+            target: bus.clone(),
+        })
+        .unwrap();
+        s.do_op(Op::Lane {
+            track: track.clone(),
+            param: "gain".into(),
+            points: vec![
+                session_model::Point {
+                    frame: 0,
+                    value: 0.0,
+                    curve: session_model::Curve::Linear,
+                },
+                session_model::Point {
+                    frame: 96_000,
+                    value: -150.0,
+                    curve: session_model::Curve::Linear,
+                },
+            ],
+        })
+        .unwrap();
         assert_eq!(s.dto().automation.len(), 1);
         let mut faded = vec![[0.0f32; 2]; 2];
         live.render(72_000, &mut faded);
         let mut level = vec![[0.0f32; 2]; 2];
         s.undo().unwrap();
         live.render(72_000, &mut level);
-        assert!(faded[0][0].abs() < level[0][0].abs() * 0.5, "automation lowers the level late in the clip: {faded:?} {level:?}");
+        assert!(
+            faded[0][0].abs() < level[0][0].abs() * 0.5,
+            "automation lowers the level late in the clip: {faded:?} {level:?}"
+        );
         s.redo().unwrap();
-        assert!(s.do_op(Op::Lane { track: track.clone(), param: "reverb".into(), points: vec![] }).is_err());
-        s.do_op(Op::Lane { track: track.clone(), param: "gain".into(), points: vec![] }).unwrap();
+        assert!(s
+            .do_op(Op::Lane {
+                track: track.clone(),
+                param: "reverb".into(),
+                points: vec![]
+            })
+            .is_err());
+        s.do_op(Op::Lane {
+            track: track.clone(),
+            param: "gain".into(),
+            points: vec![],
+        })
+        .unwrap();
         assert!(s.dto().automation.is_empty(), "no points removes the lane");
 
         // markers stay in order
-        s.do_op(Op::AddMarker { name: None, frame: 48_000 }).unwrap();
-        s.do_op(Op::AddMarker { name: Some("Start".into()), frame: 0 }).unwrap();
+        s.do_op(Op::AddMarker {
+            name: None,
+            frame: 48_000,
+        })
+        .unwrap();
+        s.do_op(Op::AddMarker {
+            name: Some("Start".into()),
+            frame: 0,
+        })
+        .unwrap();
         let names: Vec<_> = s.dto().markers.iter().map(|m| m.name.clone()).collect();
         assert_eq!(names, ["Start", "Marker 1"]);
         let id = s.dto().markers[1].id.clone();
-        s.do_op(Op::MoveMarker { id: id.clone(), frame: 10 }).unwrap();
+        s.do_op(Op::MoveMarker {
+            id: id.clone(),
+            frame: 10,
+        })
+        .unwrap();
         assert_eq!(s.dto().markers[1].frame, 10);
         s.do_op(Op::RemoveMarker { id }).unwrap();
         assert_eq!(s.dto().markers.len(), 1);
 
         // deleting the bus sends what went to it to the master and leaves a valid session
-        s.do_op(Op::SetRoute { id: track.clone(), output: Some(bus.clone()) }).unwrap();
+        s.do_op(Op::SetRoute {
+            id: track.clone(),
+            output: Some(bus.clone()),
+        })
+        .unwrap();
         s.do_op(Op::RemoveBus { id: bus.clone() }).unwrap();
-        assert!(s.dto().tracks.iter().all(|t| t.kind != TrackKind::Bus) && s.dto().tracks[0].output.is_none());
+        assert!(
+            s.dto().tracks.iter().all(|t| t.kind != TrackKind::Bus)
+                && s.dto().tracks[0].output.is_none()
+        );
         s.undo().unwrap();
-        assert_eq!(s.dto().tracks[0].output.as_deref(), Some(bus.as_str()), "undo brings the bus and the route back");
+        assert_eq!(
+            s.dto().tracks[0].output.as_deref(),
+            Some(bus.as_str()),
+            "undo brings the bus and the route back"
+        );
     }
 
     #[test]
@@ -1244,29 +2330,96 @@ mod tests {
         let mut s = Studio::new();
         s.import(vec![prepared("Take", 96_000)], None).unwrap();
         let track = s.dto().tracks[0].id.clone();
-        s.do_op(Op::Colour { id: track.clone(), colour: Some("#AABBCC".into()) }).unwrap();
+        s.do_op(Op::Colour {
+            id: track.clone(),
+            colour: Some("#AABBCC".into()),
+        })
+        .unwrap();
         assert_eq!(s.dto().tracks[0].colour.as_deref(), Some("#aabbcc"));
-        assert!(s.do_op(Op::Colour { id: track.clone(), colour: Some("red".into()) }).is_err());
-        s.do_op(Op::AddBus { name: Some("Drums".into()) }).unwrap();
-        let bus = s.dto().tracks.iter().find(|t| t.kind == TrackKind::Bus).unwrap().id.clone();
-        s.do_op(Op::Folder { id: track.clone(), folder: Some(bus.clone()) }).unwrap();
+        assert!(s
+            .do_op(Op::Colour {
+                id: track.clone(),
+                colour: Some("red".into())
+            })
+            .is_err());
+        s.do_op(Op::AddBus {
+            name: Some("Drums".into()),
+            fx: None,
+        })
+        .unwrap();
+        let bus = s
+            .dto()
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Bus)
+            .unwrap()
+            .id
+            .clone();
+        s.do_op(Op::Folder {
+            id: track.clone(),
+            folder: Some(bus.clone()),
+        })
+        .unwrap();
         assert_eq!(s.dto().tracks[0].folder.as_deref(), Some(bus.as_str()));
-        assert!(s.do_op(Op::Folder { id: track.clone(), folder: Some(track.clone()) }).is_err(), "a folder is a bus");
-        s.do_op(Op::Notes { text: "Tracked in room B".into() }).unwrap();
+        assert!(
+            s.do_op(Op::Folder {
+                id: track.clone(),
+                folder: Some(track.clone())
+            })
+            .is_err(),
+            "a folder is a bus"
+        );
+        s.do_op(Op::Notes {
+            text: "Tracked in room B".into(),
+        })
+        .unwrap();
         assert_eq!(s.dto().notes, "Tracked in room B");
 
         // versions: a second one starts as a copy; changing it leaves the first as it was; switching back brings the first back
         let clip = clips(&s)[0].0.clone();
-        s.do_op(Op::PlaylistNew { track: track.clone(), name: Some("Alt".into()) }).unwrap();
+        s.do_op(Op::PlaylistNew {
+            track: track.clone(),
+            name: Some("Alt".into()),
+        })
+        .unwrap();
         assert_eq!(s.dto().playlists.len(), 2);
         s.do_op(Op::Delete { clip }).unwrap();
         assert!(clips(&s).is_empty());
-        let first = s.dto().playlists.iter().find(|p| !p.active).unwrap().id.clone();
-        s.do_op(Op::PlaylistSwitch { track: track.clone(), id: first.clone() }).unwrap();
+        let first = s
+            .dto()
+            .playlists
+            .iter()
+            .find(|p| !p.active)
+            .unwrap()
+            .id
+            .clone();
+        s.do_op(Op::PlaylistSwitch {
+            track: track.clone(),
+            id: first.clone(),
+        })
+        .unwrap();
         assert_eq!(clips(&s).len(), 1, "the first version is back");
-        assert!(s.do_op(Op::PlaylistDelete { track: track.clone(), id: first.clone() }).is_err(), "the version in use is not deleted");
-        let other = s.dto().playlists.iter().find(|p| !p.active).unwrap().id.clone();
-        s.do_op(Op::PlaylistSwitch { track: track.clone(), id: other.clone() }).unwrap();
+        assert!(
+            s.do_op(Op::PlaylistDelete {
+                track: track.clone(),
+                id: first.clone()
+            })
+            .is_err(),
+            "the version in use is not deleted"
+        );
+        let other = s
+            .dto()
+            .playlists
+            .iter()
+            .find(|p| !p.active)
+            .unwrap()
+            .id
+            .clone();
+        s.do_op(Op::PlaylistSwitch {
+            track: track.clone(),
+            id: other.clone(),
+        })
+        .unwrap();
         assert!(clips(&s).is_empty(), "the alternate version has no clips");
         s.undo().unwrap();
         assert_eq!(clips(&s).len(), 1, "undo puts the first version back");
@@ -1282,10 +2435,22 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         let wav = src.join("tone.wav");
         let n = 24_000usize;
-        let buf = audio_types::AudioBuffer { spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo), samples: (0..n).flat_map(|i| { let v = 0.4 * (i as f32 * 0.05).sin(); [v, v] }).collect() };
+        let buf = audio_types::AudioBuffer {
+            spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo),
+            samples: (0..n)
+                .flat_map(|i| {
+                    let v = 0.4 * (i as f32 * 0.05).sin();
+                    [v, v]
+                })
+                .collect(),
+        };
         audio_export::write_wav(&wav, &buf, audio_export::WavFormat::Float32, false).unwrap();
         let mut s = Studio::new();
-        s.import(vec![prepare_file(&wav.display().to_string()).unwrap()], None).unwrap();
+        s.import(
+            vec![prepare_file(&wav.display().to_string()).unwrap()],
+            None,
+        )
+        .unwrap();
         let mut before = vec![[0.0f32; 2]; 2_000];
         s.live().render(1_000, &mut before);
         let session = s.live().lock().session.clone();
@@ -1315,57 +2480,160 @@ mod tests {
         let project = root.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let wav = project.join("tone.wav");
-        let buf = audio_types::AudioBuffer { spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo), samples: vec![0.1; 4_800] };
+        let buf = audio_types::AudioBuffer {
+            spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo),
+            samples: vec![0.1; 4_800],
+        };
         audio_export::write_wav(&wav, &buf, audio_export::WavFormat::Float32, false).unwrap();
         // a private file beside the project, which a session someone else wrote could name as its "media"
         let secret = root.join("secret.txt");
         std::fs::write(&secret, b"private key material").unwrap();
         let mut s = Studio::new();
-        s.import(vec![prepare_file(&wav.display().to_string()).unwrap()], None).unwrap();
+        s.import(
+            vec![prepare_file(&wav.display().to_string()).unwrap()],
+            None,
+        )
+        .unwrap();
         let good = s.live().lock().session.clone();
 
         let mut direct = good.clone();
         direct.media[0].path = secret.display().to_string();
         let e = write_archive(direct, None, &root.join("a1")).unwrap_err();
         assert!(e.contains("not an audio file"), "{e}");
-        assert!(!root.join("a1").join("media").read_dir().unwrap().any(|_| true), "nothing was copied");
+        assert!(
+            !root
+                .join("a1")
+                .join("media")
+                .read_dir()
+                .unwrap()
+                .any(|_| true),
+            "nothing was copied"
+        );
 
         let mut escaping = good.clone();
         escaping.media[0].path = root.join("gone.wav").display().to_string();
         escaping.media[0].relative = Some("../secret.txt".into());
-        assert!(write_archive(escaping, Some(&project), &root.join("a2")).is_err(), "a relative path cannot leave the project folder");
-        assert!(!root.join("a2").join("media").read_dir().unwrap().any(|_| true));
+        assert!(
+            write_archive(escaping, Some(&project), &root.join("a2")).is_err(),
+            "a relative path cannot leave the project folder"
+        );
+        assert!(!root
+            .join("a2")
+            .join("media")
+            .read_dir()
+            .unwrap()
+            .any(|_| true));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn gate_rg06_a_saved_and_reopened_session_renders_identically_with_routing_automation_and_versions() {
+    fn gate_rg06_a_saved_and_reopened_session_renders_identically_with_routing_automation_and_versions(
+    ) {
         let root = std::env::temp_dir().join(format!("vyom-rg06-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let wav = root.join("tone.wav");
         let n = 96_000usize;
-        let buf = audio_types::AudioBuffer { spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo), samples: (0..n).flat_map(|i| { let v = 0.5 * (i as f32 * 0.031).sin(); [v, -v * 0.7] }).collect() };
+        let buf = audio_types::AudioBuffer {
+            spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo),
+            samples: (0..n)
+                .flat_map(|i| {
+                    let v = 0.5 * (i as f32 * 0.031).sin();
+                    [v, -v * 0.7]
+                })
+                .collect(),
+        };
         audio_export::write_wav(&wav, &buf, audio_export::WavFormat::Float32, false).unwrap();
         let mut s = Studio::new();
-        s.import(vec![prepare_file(&wav.display().to_string()).unwrap(), prepare_file(&wav.display().to_string()).unwrap()], None).unwrap();
+        s.import(
+            vec![
+                prepare_file(&wav.display().to_string()).unwrap(),
+                prepare_file(&wav.display().to_string()).unwrap(),
+            ],
+            None,
+        )
+        .unwrap();
         let (t1, t2) = (s.dto().tracks[0].id.clone(), s.dto().tracks[1].id.clone());
-        s.do_op(Op::AddBus { name: Some("Verb".into()) }).unwrap();
-        let bus = s.dto().tracks.iter().find(|t| t.kind == TrackKind::Bus).unwrap().id.clone();
-        s.do_op(Op::SetSend { id: t1.clone(), target: bus.clone(), gain_db: Some(-9.0), pre_fader: Some(true) }).unwrap();
-        s.do_op(Op::SetRoute { id: t2.clone(), output: Some(bus.clone()) }).unwrap();
-        s.do_op(Op::SetTrack { id: t2.clone(), name: None, gain_db: Some(-4.0), pan: Some(0.35), mute: None, solo: None }).unwrap();
-        s.do_op(Op::Lane { track: t1.clone(), param: "pan".into(), points: vec![
-            session_model::Point { frame: 0, value: -1.0, curve: session_model::Curve::Smooth },
-            session_model::Point { frame: 80_000, value: 1.0, curve: session_model::Curve::Linear },
-        ] }).unwrap();
+        s.do_op(Op::AddBus {
+            name: Some("Verb".into()),
+            fx: None,
+        })
+        .unwrap();
+        let bus = s
+            .dto()
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Bus)
+            .unwrap()
+            .id
+            .clone();
+        s.do_op(Op::SetSend {
+            id: t1.clone(),
+            target: bus.clone(),
+            gain_db: Some(-9.0),
+            pre_fader: Some(true),
+        })
+        .unwrap();
+        s.do_op(Op::SetRoute {
+            id: t2.clone(),
+            output: Some(bus.clone()),
+        })
+        .unwrap();
+        s.do_op(Op::SetTrack {
+            id: t2.clone(),
+            name: None,
+            gain_db: Some(-4.0),
+            pan: Some(0.35),
+            mute: None,
+            solo: None,
+        })
+        .unwrap();
+        s.do_op(Op::Lane {
+            track: t1.clone(),
+            param: "pan".into(),
+            points: vec![
+                session_model::Point {
+                    frame: 0,
+                    value: -1.0,
+                    curve: session_model::Curve::Smooth,
+                },
+                session_model::Point {
+                    frame: 80_000,
+                    value: 1.0,
+                    curve: session_model::Curve::Linear,
+                },
+            ],
+        })
+        .unwrap();
         let clip = clips(&s)[0].0.clone();
-        s.do_op(Op::Split { clip: clip.clone(), at: 30_000 }).unwrap();
-        s.do_op(Op::PlaylistNew { track: t1.clone(), name: None }).unwrap();
-        s.do_op(Op::AddMarker { name: Some("A".into()), frame: 1_000 }).unwrap();
+        s.do_op(Op::Split {
+            clip: clip.clone(),
+            at: 30_000,
+        })
+        .unwrap();
+        s.do_op(Op::PlaylistNew {
+            track: t1.clone(),
+            name: None,
+        })
+        .unwrap();
+        s.do_op(Op::AddMarker {
+            name: Some("A".into()),
+            frame: 1_000,
+        })
+        .unwrap();
         s.set_loop(Some((10_000, 60_000)));
-        let render = |st: &Studio| { let mut out = vec![[0.0f32; 2]; 96_000]; for k in 0..(96_000 / 4_000) { st.live().render(k as u64 * 4_000, &mut out[k * 4_000..(k + 1) * 4_000]); } out };
+        let render = |st: &Studio| {
+            let mut out = vec![[0.0f32; 2]; 96_000];
+            for k in 0..(96_000 / 4_000) {
+                st.live()
+                    .render(k as u64 * 4_000, &mut out[k * 4_000..(k + 1) * 4_000]);
+            }
+            out
+        };
         let before = render(&s);
-        assert!(before.iter().any(|f| f[0].abs() > 0.05), "there is sound to compare");
+        assert!(
+            before.iter().any(|f| f[0].abs() > 0.05),
+            "there is sound to compare"
+        );
         let file = root.join("round.vydsession");
         s.save(&file).unwrap();
         let mut t = Studio::new();
@@ -1375,7 +2643,11 @@ mod tests {
         assert_eq!(t.dto().playlists, s.dto().playlists);
         assert_eq!(t.dto().markers, s.dto().markers);
         assert_eq!(t.dto().loop_range, s.dto().loop_range);
-        assert_eq!(render(&t), before, "the reopened work renders sample for sample the same");
+        assert_eq!(
+            render(&t),
+            before,
+            "the reopened work renders sample for sample the same"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1399,11 +2671,23 @@ mod tests {
         // a real file: a short stereo WAV written with the engine's own writer
         let wav = dir.join("tone.wav");
         let n = 24_000usize;
-        let buf = audio_types::AudioBuffer { spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo), samples: (0..n).flat_map(|i| { let v = 0.4 * (i as f32 * 0.05).sin(); [v, v] }).collect() };
+        let buf = audio_types::AudioBuffer {
+            spec: audio_types::AudioSpec::new(RATE, audio_types::ChannelLayout::Stereo),
+            samples: (0..n)
+                .flat_map(|i| {
+                    let v = 0.4 * (i as f32 * 0.05).sin();
+                    [v, v]
+                })
+                .collect(),
+        };
         audio_export::write_wav(&wav, &buf, audio_export::WavFormat::Float32, false).unwrap();
 
         let mut s = Studio::new();
-        s.import(vec![prepare_file(&wav.display().to_string()).unwrap()], None).unwrap();
+        s.import(
+            vec![prepare_file(&wav.display().to_string()).unwrap()],
+            None,
+        )
+        .unwrap();
         let clip = clips(&s)[0].0.clone();
         s.do_op(Op::Split { clip, at: 8000 }).unwrap();
         let file = dir.join("work.vydsession");
@@ -1419,14 +2703,20 @@ mod tests {
         assert!(after.missing.is_empty());
         let mut second = vec![[0.0f32; 2]; 24_000];
         t.live().render(0, &mut second);
-        assert_eq!(first, second, "playback after reopening matches what was saved");
+        assert_eq!(
+            first, second,
+            "playback after reopening matches what was saved"
+        );
         // the folder is moved: the media are found through the relative path
         let moved = std::env::temp_dir().join(format!("vyom-studio-moved-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&moved);
         std::fs::rename(&dir, &moved).unwrap();
         let mut u = Studio::new();
         u.open(&moved.join("work.vydsession")).unwrap();
-        assert!(u.dto().missing.is_empty(), "a moved project folder still finds its audio");
+        assert!(
+            u.dto().missing.is_empty(),
+            "a moved project folder still finds its audio"
+        );
         // and a missing file is reported, not fatal
         std::fs::remove_file(moved.join("tone.wav")).unwrap();
         let mut v = Studio::new();
@@ -1445,7 +2735,17 @@ mod tests {
     }
 
     fn autosaves(dir: &Path) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("autosave-")).collect();
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("autosave-")
+            })
+            .collect();
         v.sort();
         v
     }
@@ -1454,17 +2754,56 @@ mod tests {
     fn worked(dir: &Path) -> Studio {
         let mut s = Studio::new();
         s.start_recovery(dir.to_path_buf());
-        s.import(vec![prepared("Drums", 480_000), prepared("Bass", 240_000)], None).unwrap();
+        s.import(
+            vec![prepared("Drums", 480_000), prepared("Bass", 240_000)],
+            None,
+        )
+        .unwrap();
         let first = clips(&s)[0].0.clone();
-        s.do_op(Op::Split { clip: first.clone(), at: 100_000 }).unwrap();
+        s.do_op(Op::Split {
+            clip: first.clone(),
+            at: 100_000,
+        })
+        .unwrap();
         let right = clips(&s).iter().find(|c| c.1 == 100_000).unwrap().0.clone();
-        s.do_op(Op::Move { clip: right.clone(), start: 150_000, track: None }).unwrap();
-        s.do_op(Op::Fades { clip: right.clone(), fade_in: 480, fade_out: 960 }).unwrap();
-        s.do_op(Op::Gain { clip: right.clone(), db: -4.5 }).unwrap();
-        s.do_op(Op::Mute { clip: first, mute: true }).unwrap();
+        s.do_op(Op::Move {
+            clip: right.clone(),
+            start: 150_000,
+            track: None,
+        })
+        .unwrap();
+        s.do_op(Op::Fades {
+            clip: right.clone(),
+            fade_in: 480,
+            fade_out: 960,
+        })
+        .unwrap();
+        s.do_op(Op::Gain {
+            clip: right.clone(),
+            db: -4.5,
+        })
+        .unwrap();
+        s.do_op(Op::Mute {
+            clip: first,
+            mute: true,
+        })
+        .unwrap();
         let track = s.dto().tracks[1].id.clone();
-        s.do_op(Op::SetTrack { id: track, name: Some("Low end".into()), gain_db: Some(-3.0), pan: Some(-0.4), mute: None, solo: Some(true) }).unwrap();
-        s.do_op(Op::Tempo { bpm: 96.0, numerator: 6, denominator: 8 }).unwrap();
+        s.do_op(Op::SetTrack {
+            id: track,
+            name: Some("Low end".into()),
+            gain_db: Some(-3.0),
+            pan: Some(-0.4),
+            mute: None,
+            solo: Some(true),
+        })
+        .unwrap();
+        s.do_op(Op::Tempo {
+            bpm: 96.0,
+            numerator: 6,
+            denominator: 8,
+        })
+        .unwrap();
         s
     }
 
@@ -1482,11 +2821,25 @@ mod tests {
         assert_eq!((offer.tracks, offer.clips), (2, 3));
         next.resolve_recovery(true).unwrap();
         let after = next.dto();
-        assert_eq!(serde_json::to_string(&after.tracks).unwrap(), serde_json::to_string(&before.tracks).unwrap(), "every clip, fade, gain, mute, pan and track setting");
-        assert_eq!(serde_json::to_string(&after.tempo).unwrap(), serde_json::to_string(&before.tempo).unwrap());
-        assert_eq!(serde_json::to_string(&after.media).unwrap(), serde_json::to_string(&before.media).unwrap(), "the references to the original audio files");
+        assert_eq!(
+            serde_json::to_string(&after.tracks).unwrap(),
+            serde_json::to_string(&before.tracks).unwrap(),
+            "every clip, fade, gain, mute, pan and track setting"
+        );
+        assert_eq!(
+            serde_json::to_string(&after.tempo).unwrap(),
+            serde_json::to_string(&before.tempo).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_string(&after.media).unwrap(),
+            serde_json::to_string(&before.media).unwrap(),
+            "the references to the original audio files"
+        );
         assert!(after.dirty, "restored work is unsaved until it is saved");
-        assert!(autosaves(&dir).is_empty(), "the recovered copies are cleared once restored");
+        assert!(
+            autosaves(&dir).is_empty(),
+            "the recovered copies are cleared once restored"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1499,17 +2852,41 @@ mod tests {
         s.autosave_tick(1_000);
         assert_eq!(autosaves(&dir).len(), 1, "nothing changed");
         let track = s.dto().tracks[0].id.clone();
-        s.do_op(Op::SetTrack { id: track, name: None, gain_db: Some(-1.0), pan: None, mute: None, solo: None }).unwrap();
+        s.do_op(Op::SetTrack {
+            id: track,
+            name: None,
+            gain_db: Some(-1.0),
+            pan: None,
+            mute: None,
+            solo: None,
+        })
+        .unwrap();
         s.autosave_tick(2_000);
-        assert_eq!(autosaves(&dir).len(), 1, "changed, but the last autosave is too recent");
+        assert_eq!(
+            autosaves(&dir).len(),
+            1,
+            "changed, but the last autosave is too recent"
+        );
         s.autosave_tick(3_000);
         assert_eq!(autosaves(&dir).len(), 2);
         for t in [7_000, 9_000, 12_000] {
             let id = s.dto().tracks[0].id.clone();
-            s.do_op(Op::SetTrack { id, name: None, gain_db: Some(t as f64 / -10_000.0), pan: None, mute: None, solo: None }).unwrap();
+            s.do_op(Op::SetTrack {
+                id,
+                name: None,
+                gain_db: Some(t as f64 / -10_000.0),
+                pan: None,
+                mute: None,
+                solo: None,
+            })
+            .unwrap();
             s.autosave_tick(t);
         }
-        assert_eq!(autosaves(&dir).len(), session_model::recovery::KEEP, "only the newest few are kept");
+        assert_eq!(
+            autosaves(&dir).len(),
+            session_model::recovery::KEEP,
+            "only the newest few are kept"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1530,7 +2907,13 @@ mod tests {
 
         let mut next = Studio::new();
         next.start_recovery(dir.clone());
-        assert_eq!(next.pending_dto().expect("the earlier autosave is offered").clips, 3, "the state before the delete");
+        assert_eq!(
+            next.pending_dto()
+                .expect("the earlier autosave is offered")
+                .clips,
+            3,
+            "the state before the delete"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1542,7 +2925,10 @@ mod tests {
         s.end_recovery(); // closed with unsaved edits
         let mut next = Studio::new();
         next.start_recovery(dir.clone());
-        assert!(next.pending_dto().is_some(), "unsaved work survives a normal close");
+        assert!(
+            next.pending_dto().is_some(),
+            "unsaved work survives a normal close"
+        );
         next.resolve_recovery(false).unwrap();
         assert!(autosaves(&dir).is_empty(), "discarding clears it");
 
@@ -1551,7 +2937,10 @@ mod tests {
         s.end_recovery(); // closed with everything saved
         let mut next = Studio::new();
         next.start_recovery(dir.clone());
-        assert!(next.pending_dto().is_none(), "nothing to recover after a save and a normal close");
+        assert!(
+            next.pending_dto().is_none(),
+            "nothing to recover after a save and a normal close"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1570,10 +2959,21 @@ mod tests {
         let mut next = Studio::new();
         next.start_recovery(dir.clone());
         let offer = next.pending_dto().unwrap();
-        assert_eq!(offer.path.as_deref(), song.to_str(), "it knows where the work was saved before");
-        assert_eq!(offer.clips, 2, "the unsaved delete is in the recovered copy");
+        assert_eq!(
+            offer.path.as_deref(),
+            song.to_str(),
+            "it knows where the work was saved before"
+        );
+        assert_eq!(
+            offer.clips, 2,
+            "the unsaved delete is in the recovered copy"
+        );
         next.resolve_recovery(true).unwrap();
-        assert_eq!(std::fs::read(&song).unwrap(), saved_bytes, "the saved file is exactly as it was");
+        assert_eq!(
+            std::fs::read(&song).unwrap(),
+            saved_bytes,
+            "the saved file is exactly as it was"
+        );
         assert_eq!(next.dto().path.as_deref(), song.to_str());
         let _ = std::fs::remove_dir_all(&dir);
     }

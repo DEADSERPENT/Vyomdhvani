@@ -1,0 +1,24 @@
+Effects on buses in the real application, 23 Dec 2026 (frontend/scripts/fx-real.mjs, volume at 0).
+pass  the menu adds the three returns, set to give only their effect
+pass  a drag on each send bar reaches it  ([-21,-21,-21])
+pass  the track and all three returns sound  (68 / 79 / 37 / 34)
+pass  past the last clip the track is silent, the reverb rings on and dies away  (32 looks, 00:03.160,0,44.379119014795634 to 00:05.110,0,28.25736701950838; the clock went on to 00:05.110)
+pass  no underruns  (0)
+pass  the export is written and validated
+pass  the exported mix holds the tail as well  (11.72 s from a 2 s clip)
+all checks passed
+
+The sound itself: cargo test --release -p audio-timeline --test strip
+test tests::parallel_branches_are_delay_compensated_to_line_up ... ok
+test a_return_mixes_the_processed_send_back_beside_the_dry_signal ... ok
+test parallel_branches_with_different_latency_line_up_to_the_sample ... ok
+test parallel_branches_sum_to_the_analytic_result_and_are_deterministic ... ok
+test compression_blends_with_the_untouched_signal ... ok
+test a_delay_return_gives_the_repeats_alone_and_on_time ... ok
+test a_parallel_bus_adds_up_with_no_comb_even_when_it_looks_ahead ... ok
+test switching_an_effect_while_it_plays_does_not_click ... ok
+test a_reverb_return_decays_in_the_time_set_and_answers_on_both_sides ... ok
+test the_sound_goes_on_after_the_last_clip_only_while_there_is_some ... ok
+test effects_sound_the_same_live_and_exported_in_blocks_of_any_size ... ok
+
+32 full strips and a return with delay and reverb: 38 % of the block, a jump 75 ms

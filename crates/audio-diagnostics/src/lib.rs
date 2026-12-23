@@ -142,6 +142,10 @@ pub fn channel_tone_hz(p: SpeakerPosition) -> f64 {
         SpeakerPosition::SideRight => 1000.0,
         SpeakerPosition::FrontLeftOfCenter => 1100.0,
         SpeakerPosition::FrontRightOfCenter => 1200.0,
+        SpeakerPosition::TopFrontLeft => 1300.0,
+        SpeakerPosition::TopFrontRight => 1400.0,
+        SpeakerPosition::TopBackLeft => 1500.0,
+        SpeakerPosition::TopBackRight => 1600.0,
     }
 }
 

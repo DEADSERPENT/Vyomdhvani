@@ -11,7 +11,7 @@ await page.goto(BASE, { waitUntil: "domcontentloaded", timeout: 60000 });
 await new Promise((r) => setTimeout(r, 2500));
 await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => /^\s*open\s*$/i.test(b.textContent))?.click());
 await new Promise((r) => setTimeout(r, 1800));
-await page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), process.env.PAGE ?? "01");
+await page.evaluate((n) => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith(n))?.click(), process.env.PAGE ?? "08");
 await new Promise((r) => setTimeout(r, 1200));
 if (process.env.OBJ) { await page.evaluate(() => [...document.querySelectorAll("button")].filter((b) => /^\s*3D\s*$/.test(b.textContent)).pop()?.click()); await new Promise((r) => setTimeout(r, 1500)); }
 const out = await page.evaluate(() => {

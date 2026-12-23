@@ -5,9 +5,10 @@ use audio_types::ChannelLayout;
 use windows::core::{Interface, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, EDataFlow, IAudioClient, IAudioClient3, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE,
-    AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    eCapture, eConsole, eRender, EDataFlow, IAudioClient, IAudioClient3, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_E_UNSUPPORTED_FORMAT,
+    AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
+    WAVEFORMATEXTENSIBLE,
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
@@ -68,6 +69,43 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>> {
         out.push(DeviceInfo {
             is_default: default_id.as_deref() == Some(id.as_str()),
             name: device_name(&d),
+            id,
+        });
+    }
+    Ok(out)
+}
+
+/// An active capture endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputInfo {
+    pub id: String,
+    pub name: String,
+    /// Channels of its shared-mode format.
+    pub channels: u16,
+    pub is_default: bool,
+}
+
+/// The microphones and line inputs that can be recorded from.
+pub fn list_inputs() -> Result<Vec<InputInfo>> {
+    let _com = ComGuard::new()?;
+    let en = enumerator()?;
+    let default_id = unsafe { en.GetDefaultAudioEndpoint(eCapture, eConsole) }
+        .ok()
+        .and_then(|d| device_id(&d).ok());
+    let coll = unsafe { en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)? };
+    let n = unsafe { coll.GetCount()? };
+    let mut out = Vec::new();
+    for i in 0..n {
+        let d = unsafe { coll.Item(i)? };
+        let id = device_id(&d)?;
+        let client: IAudioClient = unsafe { d.Activate(CLSCTX_ALL, None)? };
+        let mix = unsafe { client.GetMixFormat()? };
+        let format = unsafe { crate::parse_format(mix) };
+        unsafe { CoTaskMemFree(Some(mix as *const _)) };
+        out.push(InputInfo {
+            is_default: default_id.as_deref() == Some(id.as_str()),
+            name: device_name(&d),
+            channels: format.channels,
             id,
         });
     }

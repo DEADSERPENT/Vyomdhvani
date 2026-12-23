@@ -9,6 +9,7 @@ use audio_dsp::{BandKind, EqBand};
 use audio_engine::{
     BinauralOrbitParams, GraphParams, HrtfAvailability, PlayState, SpatialMode, Status, TrackInfo,
 };
+use audio_engine::{Motion, Room, Scene, SpaceParams};
 use audio_graph::{EqSettings, ObjectPos, ObjectsParams, MAX_OBJECTS};
 use audio_output_wasapi::{ProbeReport, Support};
 use audio_spatial::OrbitParams;
@@ -21,6 +22,7 @@ pub fn parse_layout(s: &str) -> Result<ChannelLayout, String> {
         "stereo" => Ok(ChannelLayout::Stereo),
         "5.1" => Ok(ChannelLayout::Surround51),
         "7.1" => Ok(ChannelLayout::Surround71),
+        "7.1.4" => Ok(ChannelLayout::Surround714),
         o => Err(format!("unknown layout '{o}'")),
     }
 }
@@ -49,6 +51,12 @@ pub enum ModeDto {
         lfe: bool,
         #[serde(default = "five_one")]
         layout: String,
+        #[serde(default = "rear_delay")]
+        rear_delay_ms: f32,
+        #[serde(default = "rear_cut")]
+        rear_high_cut_hz: f32,
+        #[serde(default = "unity")]
+        front_width: f32,
     },
     BinauralOrbit {
         period_secs: f32,
@@ -61,6 +69,31 @@ pub enum ModeDto {
         decorrelation: f32,
         #[serde(default = "five_one")]
         layout: String,
+        #[serde(default = "rear_delay")]
+        rear_delay_ms: f32,
+        #[serde(default = "rear_cut")]
+        rear_high_cut_hz: f32,
+        #[serde(default = "unity")]
+        front_width: f32,
+    },
+    /// A stereo song split into parts and placed around the listener. `scene` is "stage", "wide", "surround" or "dome";
+    /// `room` "dry", "studio" or "hall"; `motion` "still", "drift" or "rotate"; `turn_dir` "right" or "left"; `target`
+    /// "headphones", "5.1", "7.1" or "7.1.4".
+    Space3d {
+        scene: String,
+        width: f32,
+        height: f32,
+        distance: f32,
+        focus: f32,
+        around: f32,
+        above: f32,
+        room: String,
+        motion: String,
+        turn_secs: f32,
+        turn_dir: String,
+        target: String,
+        #[serde(default)]
+        listener_yaw: f32,
     },
     /// Every input channel is a source with its own position. `target` is "headphones", "5.1" or "7.1".
     Objects {
@@ -95,6 +128,53 @@ fn five_one() -> String {
     "5.1".into()
 }
 
+fn rear_delay() -> f32 {
+    12.0
+}
+
+fn rear_cut() -> f32 {
+    7500.0
+}
+
+fn unity() -> f32 {
+    1.0
+}
+
+fn space_target(t: &str) -> Result<ChannelLayout, String> {
+    match t {
+        "7.1.4" => Ok(ChannelLayout::Surround714),
+        o => objects_target(o).map_err(|_| format!("unknown 3D target '{o}'")),
+    }
+}
+
+fn space_scene(s: &str) -> Result<Scene, String> {
+    match s {
+        "stage" => Ok(Scene::Stage),
+        "wide" => Ok(Scene::Wide),
+        "surround" => Ok(Scene::Surround),
+        "dome" => Ok(Scene::Dome),
+        o => Err(format!("unknown scene '{o}'")),
+    }
+}
+
+fn space_room(s: &str) -> Result<Room, String> {
+    match s {
+        "dry" => Ok(Room::Dry),
+        "studio" => Ok(Room::Studio),
+        "hall" => Ok(Room::Hall),
+        o => Err(format!("unknown room '{o}'")),
+    }
+}
+
+fn space_motion(s: &str) -> Result<Motion, String> {
+    match s {
+        "still" => Ok(Motion::Still),
+        "drift" => Ok(Motion::Drift),
+        "rotate" => Ok(Motion::Rotate),
+        o => Err(format!("unknown movement '{o}'")),
+    }
+}
+
 impl ModeDto {
     /// Speaker layout chosen for the stereo upmix (`None` for other modes).
     pub fn surround_layout(&self) -> Option<ChannelLayout> {
@@ -107,6 +187,19 @@ impl ModeDto {
 
     /// Checks that cannot be expressed in the type.
     pub fn validate(&self) -> Result<(), String> {
+        if let Self::Space3d {
+            scene,
+            room,
+            motion,
+            target,
+            ..
+        } = self
+        {
+            space_scene(scene)?;
+            space_room(room)?;
+            space_motion(motion)?;
+            space_target(target)?;
+        }
         if let Self::Objects {
             target, objects, ..
         } = self
@@ -140,6 +233,9 @@ impl ModeDto {
                 surround_level,
                 decorrelation,
                 lfe,
+                rear_delay_ms,
+                rear_high_cut_hz,
+                front_width,
                 ..
             } => SpatialMode::Upmix(UpmixParams {
                 centre_level: *centre_level,
@@ -153,6 +249,9 @@ impl ModeDto {
                 } else {
                     LfeMode::Off
                 },
+                rear_delay_ms: *rear_delay_ms,
+                rear_cut_hz: *rear_high_cut_hz,
+                front_width: *front_width,
             }),
             Self::BinauralOrbit {
                 period_secs,
@@ -168,12 +267,18 @@ impl ModeDto {
                 surround_level,
                 decorrelation,
                 layout,
+                rear_delay_ms,
+                rear_high_cut_hz,
+                front_width,
             } => {
                 let p = UpmixParams {
                     centre_level: *centre_level,
                     surround_level: *surround_level,
                     decorrelation: *decorrelation,
                     lfe: LfeMode::Off,
+                    rear_delay_ms: *rear_delay_ms,
+                    rear_cut_hz: *rear_high_cut_hz,
+                    front_width: *front_width,
                 };
                 if layout == "7.1" {
                     SpatialMode::VirtualSurround71(p)
@@ -181,6 +286,39 @@ impl ModeDto {
                     SpatialMode::VirtualSurround(p)
                 }
             }
+            Self::Space3d {
+                scene,
+                width,
+                height,
+                distance,
+                focus,
+                around,
+                above,
+                room,
+                motion,
+                turn_secs,
+                turn_dir,
+                target,
+                listener_yaw,
+            } => SpatialMode::Space3d(
+                SpaceParams {
+                    // unknown names are refused by `validate` before this is reached
+                    scene: space_scene(scene).unwrap_or_default(),
+                    width_deg: *width,
+                    height_deg: *height,
+                    distance: *distance,
+                    focus: *focus,
+                    around: *around,
+                    above: *above,
+                    room: space_room(room).unwrap_or_default(),
+                    motion: space_motion(motion).unwrap_or_default(),
+                    turn_secs: *turn_secs,
+                    turn_right: turn_dir != "left",
+                    listener_yaw_deg: *listener_yaw,
+                    target: space_target(target).unwrap_or(ChannelLayout::Stereo),
+                }
+                .sanitised(),
+            ),
             Self::Objects {
                 target,
                 listener_yaw,
@@ -316,6 +454,7 @@ impl ParamsDto {
             limiter_ceiling_db: self.limiter_ceiling_db.clamp(-12.0, 0.0),
             bass_management: self.bass_management,
             fx: self.fx.to_settings(),
+            monitor: Default::default(),
         })
     }
 }
@@ -867,6 +1006,8 @@ pub struct ExportResultDto {
     pub integrated_lufs: Option<f64>,
     /// Loudness range (EBU Tech 3342), LU; none if too short.
     pub loudness_range_lu: Option<f64>,
+    /// Whether the true-peak limiter was in the chain. An untouched export leaves it out.
+    pub limited: bool,
 }
 
 impl ExportResultDto {
@@ -887,6 +1028,7 @@ impl ExportResultDto {
             sample_peak_db: -120.0,
             integrated_lufs: None,
             loudness_range_lu: None,
+            limited: false,
         }
     }
 }

@@ -96,7 +96,7 @@ check(after.missing.length === 0, "every audio file was found and read again");
 const peaks = await call(page, "studio_waveform", { media: after.media[0].id, from: 0, to: 480_000, buckets: 64 });
 check(peaks.some((v) => Math.abs(v) > 0.01), "the restored clips have their audio back", `${peaks.length} peak values`);
 check(!(await page.evaluate(() => !!document.querySelector('[role="alertdialog"]'))), "the prompt is gone");
-check((await page.evaluate(() => document.querySelector("nav button[aria-current=page]")?.title ?? "")).startsWith("03"), "the Studio page is shown");
+check((await page.evaluate(() => document.querySelector("nav button[aria-current=page]")?.title ?? "")).startsWith("02"), "the Studio page is shown");
 check(autosaves().length === 1 && autosaves()[0] === "autosave-0000000001.vydsession", "the old copies are cleared, and the restored (still unsaved) work is kept afresh", JSON.stringify(folder()));
 
 // ---- run 2 continues: more work, then a kill with the newest autosave damaged

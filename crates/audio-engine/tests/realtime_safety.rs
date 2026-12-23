@@ -48,16 +48,60 @@ const RATE: u32 = 48_000;
 fn session(frames: u64) -> Session {
     let mut s = Session::new("Stress", "test");
     s.id = "stress".into();
-    s.media = vec![Media { id: "m".into(), path: "C:\\m.wav".into(), relative: None, sample_rate: RATE, channels: 2, frames, fingerprint: None }];
+    s.media = vec![Media {
+        id: "m".into(),
+        path: "C:\\m.wav".into(),
+        relative: None,
+        sample_rate: RATE,
+        channels: 2,
+        frames,
+        fingerprint: None,
+    }];
     let mut tracks = Vec::new();
     for k in 0..8 {
         tracks.push(Track {
-            id: format!("t{k}"), name: format!("T{k}"), kind: TrackKind::Audio, channels: 2, gain_db: -(k as f64), pan: (k as f64 - 3.5) / 4.0, mute: false, solo: false, colour: None,
-            folder: None, output: None, sends: vec![],
-            clips: vec![Clip { id: format!("c{k}"), media: "m".into(), start: 0, offset: 0, length: frames, gain_db: 0.0, fade_in: 480, fade_out: 480, mute: false }],
+            id: format!("t{k}"),
+            name: format!("T{k}"),
+            kind: TrackKind::Audio,
+            channels: 2,
+            gain_db: -(k as f64),
+            pan: (k as f64 - 3.5) / 4.0,
+            mute: false,
+            solo: false,
+            colour: None,
+            folder: None,
+            output: None,
+            sends: vec![],
+            strip: Default::default(),
+            clips: vec![Clip {
+                id: format!("c{k}"),
+                media: "m".into(),
+                start: 0,
+                offset: 0,
+                length: frames,
+                gain_db: 0.0,
+                fade_in: 480,
+                fade_out: 480,
+                mute: false,
+            }],
         });
     }
-    tracks.push(Track { id: "master".into(), name: "Master".into(), kind: TrackKind::Master, channels: 2, gain_db: 0.0, pan: 0.0, mute: false, solo: false, colour: None, folder: None, output: None, sends: vec![], clips: vec![] });
+    tracks.push(Track {
+        id: "master".into(),
+        name: "Master".into(),
+        kind: TrackKind::Master,
+        channels: 2,
+        gain_db: 0.0,
+        pan: 0.0,
+        mute: false,
+        solo: false,
+        colour: None,
+        folder: None,
+        output: None,
+        sends: vec![],
+        strip: Default::default(),
+        clips: vec![],
+    });
     s.tracks = tracks;
     s
 }
@@ -66,7 +110,16 @@ fn session(frames: u64) -> Session {
 fn gate_rg01_no_allocation_on_the_render_path_under_stress() {
     let frames = (RATE as u64) * 40;
     let mut m = MemoryMedia::new();
-    m.insert("m", 2, &(0..frames as usize).flat_map(|i| { let t = i as f32; [0.2 * (t * 0.011).sin(), 0.2 * (t * 0.017).cos()] }).collect::<Vec<f32>>());
+    m.insert(
+        "m",
+        2,
+        &(0..frames as usize)
+            .flat_map(|i| {
+                let t = i as f32;
+                [0.2 * (t * 0.011).sin(), 0.2 * (t * 0.017).cos()]
+            })
+            .collect::<Vec<f32>>(),
+    );
     let live = Live::new(session(frames), m);
     let mut e = Engine::new(SinkKind::Manual { sample_rate: RATE });
     e.set_volume(1.0);
@@ -86,9 +139,21 @@ fn gate_rg01_no_allocation_on_the_render_path_under_stress() {
     for round in 0..4_000u32 {
         // control side, not counted: change the processing and move around while the callbacks run
         match round % 500 {
-            100 => { let mut p = GraphParams::default(); p.limiter_enabled = !p.limiter_enabled; e.set_params(p).unwrap(); }
-            200 => { e.seek(1.0 + (round as f64) * 0.001).unwrap(); }
-            300 => { let mut p = GraphParams::default(); p.gain_db = -3.0; e.set_params(p).unwrap(); }
+            100 => {
+                let mut p = GraphParams::default();
+                p.limiter_enabled = !p.limiter_enabled;
+                e.set_params(p).unwrap();
+            }
+            200 => {
+                e.seek(1.0 + (round as f64) * 0.001).unwrap();
+            }
+            300 => {
+                let p = GraphParams {
+                    gain_db: -3.0,
+                    ..Default::default()
+                };
+                e.set_params(p).unwrap();
+            }
             _ => {}
         }
         ALLOCATIONS.with(|n| n.set(0));

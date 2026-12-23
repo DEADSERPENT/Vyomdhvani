@@ -39,6 +39,8 @@ pub struct AppState {
     pub autosave_id: String,
     /// The production studio: the multitrack session being edited and its undo history.
     pub studio: Mutex<crate::studio::Studio>,
+    /// The recording in progress, if there is one.
+    pub recording: Mutex<Option<crate::record::Recording>>,
 }
 
 impl AppState {
@@ -69,7 +71,15 @@ impl AppState {
             recovery: Mutex::new(None),
             pending_recovery: Mutex::new(None),
             studio: Mutex::new(crate::studio::Studio::new()),
-            autosave_id: format!("w-{:x}-{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0), std::process::id()),
+            recording: Mutex::new(None),
+            autosave_id: format!(
+                "w-{:x}-{:x}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0),
+                std::process::id()
+            ),
         }
     }
 }

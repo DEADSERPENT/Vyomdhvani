@@ -8,7 +8,7 @@ import {
 } from "../lib/studio";
 import { bridge } from "../services/audioBridge";
 
-export const HEAD_W = 236;
+export const HEAD_W = 288;
 export const RULER_H = 48;
 export const LANE_H = 66;
 const EDGE = 7;
@@ -588,6 +588,7 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
               onPointerDown={(e) => onLaneDown(e, i)} onPointerMove={(e) => onLaneMove(e, i)}
               aria-label={`Track ${t.name}: clips`}
             />
+            <Recording track={t.id} ppf={ppf} height={laneH} />
           </div>
           {autoOpen[t.id] && (
             <AutomationLane
@@ -600,6 +601,19 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
         <Playhead doc={doc} ppf={ppf} scroll={scroll} height={Math.max(innerH, size.h - 14)} />
       </div>
     </div>
+  );
+}
+
+/** The audio being recorded on an armed lane, from where it started to now. */
+function Recording({ track, ppf, height }: { track: string; ppf: number; height: number }) {
+  const rec = useStore((s) => s.recording);
+  const take = rec?.takes.find((t) => t.track === track);
+  if (!rec || !take) return null;
+  return (
+    <div
+      className="tl-rec" data-testid="recording" aria-hidden
+      style={{ left: HEAD_W + rec.at * ppf, width: Math.max(2, rec.frames * ppf), height, ["--peak" as string]: `${Math.min(100, Math.sqrt(take.peak) * 100)}%` }}
+    />
   );
 }
 
@@ -640,6 +654,8 @@ function Playhead({ doc, ppf, scroll, height }: { doc: StudioDoc; ppf: number; s
 
 /** The left edge of a lane: colour, number, name and level. A short lane holds it all on one row; a tall one gives it two. */
 function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: StudioTrack; index: number; laneH: number; auto: boolean; hasLane: boolean; onAuto: () => void; folder: { name: string; folded: boolean; hidden: number } | null }) {
+  const armed = useStore((s) => !!s.armed[t.id]);
+  const recording = useStore((s) => !!s.recording);
   const [editing, setEditing] = useState(false);
   const [level, setLevel] = useState<number | null>(null);
   const shown = level ?? t.gainDb;
@@ -657,6 +673,7 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
   );
   const ms = (
     <>
+      <button type="button" className="tl-ms" aria-pressed={armed} data-on={armed} disabled={recording} title={armed ? "Armed: this track records (click to disarm)" : "Arm for recording"} aria-label={`Arm ${t.name} for recording`} onClick={() => actions.toggleArm(t.id)}>R</button>
       <button type="button" className="tl-ms" aria-pressed={t.mute} data-on={t.mute} title="Mute track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, mute: !t.mute })}>M</button>
       <button type="button" className="tl-ms" aria-pressed={t.solo} data-on={t.solo} data-tone="solo" title="Solo track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, solo: !t.solo })}>S</button>
     </>
@@ -682,7 +699,7 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
       <span className="tl-strip" aria-hidden />
       {compact ? (
         <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-2 pl-2">
-          <button type="button" className="num w-4 shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`Select track ${t.name}`} title="Track settings" onClick={pick}>{index + 1}</button>
+          <button type="button" className="num h-[24px] w-4 shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`Select track ${t.name}`} title="Track settings" onClick={pick}>{index + 1}</button>
           {nameEl}
           {ms}
           {autoKey}
@@ -693,7 +710,7 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
       ) : (
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-[7px] py-1 pr-3 pl-3">
           <div className="flex items-baseline gap-2">
-            <button type="button" className="num cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`Select track ${t.name}`} title="Track settings" onClick={pick}>{String(index + 1).padStart(2, "0")}</button>
+            <button type="button" className="num -my-[6px] h-[24px] cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`Select track ${t.name}`} title="Track settings" onClick={pick}>{String(index + 1).padStart(2, "0")}</button>
             {nameEl}
             <span className="num shrink-0 text-[11px] leading-none text-bone-dim" title="Track level">{db}</span>
           </div>

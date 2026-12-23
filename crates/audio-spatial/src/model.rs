@@ -119,17 +119,27 @@ pub fn speaker_direction(p: SpeakerPosition, layout: ChannelLayout) -> Option<Sp
         SideLeft => -90.0,
         FrontLeftOfCenter => -15.0,
         FrontRightOfCenter => 15.0,
+        TopFrontLeft => -45.0,
+        TopFrontRight => 45.0,
+        TopBackLeft => -135.0,
+        TopBackRight => 135.0,
         SideRight => 90.0,
         // Rear speakers sit at 110 degrees in 5.1 (they are the surrounds) and 150 in 7.1.
         BackLeft => {
-            if layout == ChannelLayout::Surround71 {
+            if matches!(
+                layout,
+                ChannelLayout::Surround71 | ChannelLayout::Surround714
+            ) {
                 -150.0
             } else {
                 -110.0
             }
         }
         BackRight => {
-            if layout == ChannelLayout::Surround71 {
+            if matches!(
+                layout,
+                ChannelLayout::Surround71 | ChannelLayout::Surround714
+            ) {
                 150.0
             } else {
                 110.0
@@ -137,10 +147,16 @@ pub fn speaker_direction(p: SpeakerPosition, layout: ChannelLayout) -> Option<Sp
         }
     };
     // Mono is a centre source; a mono layout is not a stereo pair.
-    Some(Spherical::new(az, 0.0, NOMINAL_RADIUS_M))
+    let el = match p {
+        TopFrontLeft | TopFrontRight | TopBackLeft | TopBackRight => TOP_ELEVATION_DEG,
+        _ => 0.0,
+    };
+    Some(Spherical::new(az, el, NOMINAL_RADIUS_M))
 }
 
 pub const NOMINAL_RADIUS_M: f64 = 2.0;
+/// How high the overhead speakers of a 7.1.4 layout sit (ITU-R BS.2051).
+pub const TOP_ELEVATION_DEG: f64 = 45.0;
 
 /// One channel of a speaker layout.
 #[derive(Clone, Debug, PartialEq)]

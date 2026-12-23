@@ -7,7 +7,7 @@ import puppeteer from "puppeteer-core";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:1421";
 const CHROME = process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
-const PAGES = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "04obj"];
+const PAGES = ["08", "03", "02", "01", "04", "05", "06", "09", "07", "10", "11", "01obj"];
 const NAMES = ["bench", "library", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings", "spatial-objects"];
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox"] });

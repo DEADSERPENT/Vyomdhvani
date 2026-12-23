@@ -375,7 +375,10 @@ fn soak_two_hours_of_audio_with_continuous_graph_and_automation_changes() {
     // A graph is adopted in about one block in ten here, so an operating-system stall of 14 ms sometimes lands on an
     // adoption block by chance. What the engine guarantees is that the adoption itself is short: assert that.
     let block_us = 256.0 * 1e6 / 48_000.0;
-    println!("soak: slowest graph adoption {:.1} us against a block period of {block_us:.0} us", r.swap_max_us);
+    println!(
+        "soak: slowest graph adoption {:.1} us against a block period of {block_us:.0} us",
+        r.swap_max_us
+    );
     assert!(
         r.swap_max_us <= block_us * 0.1,
         "a graph adoption took {:.1} us, more than 10 % of a block",

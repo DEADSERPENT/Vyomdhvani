@@ -24,13 +24,13 @@ const clickLabel = (label) => page.evaluate((l) => { const b = document.querySel
 const results = [];
 const ok = (name, v) => { results.push([name, !!v]); console.log(v ? "ok  " : "FAIL", name); };
 
-await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("03"))?.click());
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("02"))?.click());
 await wait(800);
 for (let i = 0; i < 3; i++) { await click("button", /import/i); await wait(350); }
 ok("tracks imported", (await page.$$eval('[data-testid="timeline"] .tl-head', (e) => e.length)) >= 3);
 
 // bus, send and route
-await clickLabel("Add a bus"); await wait(300);
+await clickLabel("Add a bus"); await wait(200); await page.keyboard.press("Enter"); await wait(300);
 ok("a bus strip", (await page.$$eval(".mx-strip", (e) => e.length)) >= 5);
 await page.evaluate(() => document.querySelector('button[aria-label^="Sends of"]')?.click()); await wait(250);
 ok("sends popover", await page.$('[role="dialog"][aria-label^="Sends of"]'));
