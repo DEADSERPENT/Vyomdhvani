@@ -1,4 +1,4 @@
-// The routing matrix in the real application, volume at 0: connections made in it, measured in the exported mix, and loops refused while it plays (RG-13).
+// The routing matrix in the real application, the speakers muted: connections made in it, measured in the exported mix, and loops refused while it plays (RG-13).
 //   node scripts/routing-real.mjs <exe> <folder for the test tones and exports>
 // It leaves its files where they are and says so if the application kept any unsaved work.
 import { spawn, execFileSync } from "node:child_process";
@@ -12,7 +12,7 @@ const check = (n, ok, d = "") => { console.log(`${ok ? "pass" : "FAIL"}  ${n}${d
 const recovery = path.join(process.env.APPDATA ?? "", "dev.vyomdhvani.studio", "recovery-studio");
 const kept = () => (fs.existsSync(recovery) ? fs.readdirSync(recovery) : []);
 if (kept().length) { console.log("unsaved work is waiting; nothing was started"); process.exit(3); }
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_VOLUME: "0" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1" }, stdio: "ignore" });
 try {
   let page;
   for (let i = 0; i < 80 && !page; i++) {
@@ -79,6 +79,8 @@ try {
   // loops, asked for behind the matrix's back while it plays
   await wait(500);
   await inv("studio_prepare");
+  // what is played is not heard: this mutes the speakers only, not the session or an export
+  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_monitor", { check: "off", solo: 0, mute: 0xffff }));
   await page.evaluate(() => document.querySelector('button[aria-label="Play"]')?.click()); await wait(700);
   const said = [];
   for (let i = 0; i < 10; i++) {

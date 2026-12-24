@@ -235,6 +235,7 @@ mod tests {
             fx: crate::dto::FxDto::default(),
             eq_solo: None,
             eq_auto_gain: false,
+            downmix: Default::default(),
         }
     }
 

@@ -1,4 +1,4 @@
-The full-size mixer view in the real application, 23 Dec 2026 (frontend/scripts/mix-real.mjs, 24 tracks, volume at 0).
+The full-size mixer view in the real application, 23 Dec 2026 (frontend/scripts/mix-real.mjs, 24 tracks).
 pass  24 tracks and the master: the whole bridge and the master are in sight  ({"ch":25,"master":true,"bridge":25,"seen":25,"w":1659})
 pass  a track panned hard left lights its left ladder only  (37.63927862299442 / 0, centred 33.355541482096754 / 33.355541482096754)
 pass  a click on the bridge brings a far channel into view, only the strips move, and no peak or bar is cut  ({"in":true,"sel":"true","moved":[],"cut":0,"bars":0,"right":16})

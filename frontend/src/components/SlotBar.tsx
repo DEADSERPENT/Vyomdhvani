@@ -2,7 +2,7 @@ import { ArrowLeftRight, Copy, RotateCcw } from "lucide-react";
 import { changedGroups, type SlotId } from "../lib/slots";
 import { actions, useStore } from "../lib/store";
 
-const GROUP_NAME: Record<string, string> = { eq: "EQ", fx: "effects", gainDb: "gain", eqAutoGain: "auto-gain", eqSolo: "solo" };
+const GROUP_NAME: Record<string, string> = { eq: "EQ", fx: "effects", gainDb: "gain", eqAutoGain: "auto-gain", eqSolo: "solo", downmix: "downmix" };
 
 const iconBtn = "grid h-[24px] w-[24px] cursor-pointer place-items-center border border-rule-strong bg-transparent text-mute transition-colors hover:text-bone disabled:cursor-not-allowed disabled:opacity-35";
 

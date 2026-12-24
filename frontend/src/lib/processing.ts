@@ -35,7 +35,8 @@ export function processingStages(params: Params, mode: Mode, custom: CustomLayou
 
   const spatialDetail = custom
     ? `Custom array: ${custom.speakers.length} speakers to ${channelCount(custom)} channels`
-    : mode.kind === "upmix" || mode.kind === "virtualSurround" ? `${SPATIAL_LABEL[mode.kind]}, ${mode.layout}`
+    : mode.kind === "upmix" && (mode.layout as string) === "stereo" ? "Speaker layout: stereo"
+    : mode.kind === "upmix" || mode.kind === "virtualSurround" ? `${SPATIAL_LABEL[mode.kind]}, ${mode.layout}${mode.decode === "matrix" ? ", matrix decoding" : ""}`
     : mode.kind === "space3d" ? `3D, ${mode.scene} scene (${mode.target === "headphones" ? "headphones, HRTF" : `${mode.target} speakers, VBAP`})`
     : mode.kind === "objects" ? `${SPATIAL_LABEL.objects} (${mode.objects.length} sources to ${mode.target === "headphones" ? "headphones, HRTF" : `${mode.target} speakers, VBAP`})`
     : SPATIAL_LABEL[mode.kind];

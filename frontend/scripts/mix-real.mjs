@@ -1,4 +1,4 @@
-// The full-size mixer in the real application: 24 tracks, volume at 0.
+// The full-size mixer in the real application: 24 tracks, the speakers muted.
 //   node scripts/mix-real.mjs <exe> <folder for the test tones>
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -10,7 +10,7 @@ let bad = 0;
 const check = (n, ok, d = "") => { console.log(`${ok ? "pass" : "FAIL"}  ${n}${d ? `  (${d})` : ""}`); if (!ok) bad++; };
 const recovery = path.join(process.env.APPDATA ?? "", "dev.vyomdhvani.studio", "recovery-studio");
 if (fs.existsSync(recovery) && fs.readdirSync(recovery).length) { console.log("unsaved work is waiting; nothing was started"); process.exit(3); }
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_VOLUME: "0" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1" }, stdio: "ignore" });
 try {
   let page;
   for (let i = 0; i < 80 && !page; i++) {
@@ -37,6 +37,8 @@ try {
   const look = await page.evaluate(() => { const m = document.querySelector('.ms-ch[data-kind="master"]').getBoundingClientRect(), b = [...document.querySelectorAll(".ms-bcell")].map((e) => e.getBoundingClientRect()); return { ch: document.querySelectorAll(".ms-ch").length, master: m.left > 0 && m.right <= innerWidth, bridge: b.length, seen: b.filter((r) => r.left >= 0 && r.right <= innerWidth).length, w: innerWidth }; });
   check("24 tracks and the master: the whole bridge and the master are in sight", look.ch === 25 && look.master && look.seen === 25, JSON.stringify(look));
   await inv("studio_prepare");
+  // what is played is not heard: this mutes the speakers only, not the session or an export
+  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_monitor", { check: "off", solo: 0, mute: 0xffff }));
   await page.evaluate(() => document.querySelector('button[aria-label="Play"]')?.click());
   await wait(2500);
   const lvl = (id, k) => page.evaluate((id, k) => { const e = document.querySelector(`[data-channel="${id}"] .ms-sides .mx-meter:nth-child(${k})`); return parseFloat(e.style.getPropertyValue("--lvl")); }, id, k);

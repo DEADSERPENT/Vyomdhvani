@@ -8,8 +8,10 @@
 //! Latency compensation: HRTF modes add one 128-frame block of delay. A chain can be padded to a common latency (`pad_latency`), so
 //! switching modes never comb-filters during the crossfade.
 
+mod convert;
 pub mod objects;
 pub mod space;
+pub use convert::{FoldSettings, LFE_OFF_DB};
 pub use objects::{ObjectPos, ObjectsParams, ObjectsProc, MAX_OBJECTS};
 pub use space::{Motion, Room, Scene, SpaceParams};
 

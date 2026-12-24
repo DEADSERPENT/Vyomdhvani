@@ -154,6 +154,7 @@ impl SpaceParams {
             rear_delay_ms: 12.0,
             rear_cut_hz: 9000.0,
             front_width: 1.0,
+            decode: Default::default(),
         }
     }
 

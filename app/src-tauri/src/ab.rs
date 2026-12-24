@@ -296,6 +296,7 @@ mod tests {
             fx: FxDto::default(),
             eq_solo: None,
             eq_auto_gain: auto,
+            downmix: Default::default(),
         };
         let src = music_like(10.0);
         let measure = |p: ParamsDto| {

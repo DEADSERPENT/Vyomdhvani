@@ -17,7 +17,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const SIZES = [[1280, 680], [1366, 700], [1536, 800], [1600, 900], [1920, 1000]];
 const NAMES = ["bench", "library", "studio", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings"];
 
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_DEVICE: "Realtek", VYOM_VOLUME: "0.05" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_DEVICE: "Realtek" }, stdio: "ignore" });
 let browser, page;
 for (let i = 0; i < 80 && !page; i++) {
   await wait(500);

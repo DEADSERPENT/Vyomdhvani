@@ -18,12 +18,15 @@ mod history;
 pub mod media;
 mod migrate;
 pub mod recovery;
+pub mod scenes;
 mod strip;
 mod validate;
 
 pub use groups::{Group, GroupKind, Links};
 pub use history::{apply, Command, History, HistoryItem};
 pub use migrate::migrate_text;
+pub use scenes::{Scene, SceneChannel};
+pub use strip::check as check_strip;
 pub use strip::{
     Band, BandShape, ChannelDelay, ChannelEq, ChannelLimiter, ChannelReverb, Comp, Gate, Strip,
 };
@@ -59,6 +62,9 @@ pub struct Session {
     /// VCAs and linked channels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Group>,
+    /// Mixer settings kept under a name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<Scene>,
     #[serde(default)]
     pub automation: Vec<Lane>,
     #[serde(default)]
@@ -94,6 +100,7 @@ impl Session {
             media: Vec::new(),
             tracks: Vec::new(),
             groups: Vec::new(),
+            scenes: Vec::new(),
             automation: Vec::new(),
             tempo: vec![TempoPoint {
                 frame: 0,

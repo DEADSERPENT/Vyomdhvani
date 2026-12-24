@@ -21,6 +21,7 @@ import { migrateMode, MONITOR_OFF, SPACE_DEFAULT, UPMIX_DEFAULT, VIRTUAL_DEFAULT
 import { useSyncExternalStore } from "react";
 import { bridge } from "../services/audioBridge";
 import type {
+  Downmix,
   Analysis, Band, ChannelTestEvent, Device, ExportFormat, ExportProgress, ExportResult, Fx, HrtfStatus, Mode, ModeKind, MonitorState, Params, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Status, SystemVolume, Track, Venue,
 } from "../services/types";
 
@@ -38,8 +39,10 @@ export const DEFAULT_BANDS: Band[] = [
   { kind: "highShelf", freq: 12000, gainDb: 0, q: 0.71 },
 ];
 
+export const DEFAULT_DOWNMIX: Downmix = { centreDb: -3, surroundDb: -3, heightDb: -3, lfeDb: -60, headroom: true };
+
 export const DEFAULT_PARAMS: Params = {
-  gainDb: 0, limiterEnabled: true, limiterCeilingDb: -1, bassManagement: false, eq: DEFAULT_BANDS, fx: cloneFx(), eqSolo: null, eqAutoGain: false,
+  gainDb: 0, limiterEnabled: true, limiterCeilingDb: -1, bassManagement: false, eq: DEFAULT_BANDS, fx: cloneFx(), eqSolo: null, eqAutoGain: false, downmix: DEFAULT_DOWNMIX,
 };
 
 export const DEFAULT_MODES = {
@@ -73,11 +76,11 @@ export interface ExportJob {
   error?: string;
 }
 
-/** One render of a batch: the same source written in one way. "current" uses the processing chain and mode as they are; the others make a surround render. */
+/** One render of a batch: the same source written in one way. "current" uses the processing chain and mode as they are; the others write that speaker layout. */
 export interface ExportRender {
   id: string;
   name: string;
-  kind: "current" | "5.1" | "7.1";
+  kind: "current" | "stereo" | "5.1" | "7.1";
   format: ExportFormat;
   /** "src" or a rate in Hz. */
   rate: string;
@@ -88,6 +91,7 @@ export const RENDER_PRESETS: Record<string, Omit<ExportRender, "id" | "enabled">
   master: { name: "Master", kind: "current", format: "float32", rate: "src" },
   surround51: { name: "5.1 render", kind: "5.1", format: "pcm24", rate: "48000" },
   surround71: { name: "7.1 render", kind: "7.1", format: "pcm24", rate: "48000" },
+  stereo: { name: "Stereo render", kind: "stereo", format: "pcm24", rate: "48000" },
   flac: { name: "FLAC copy", kind: "current", format: "flac24", rate: "src" },
 };
 

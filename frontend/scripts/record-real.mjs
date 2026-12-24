@@ -21,7 +21,7 @@ const kept = fs.existsSync(recovery) ? fs.readdirSync(recovery) : [];
 if (kept.length) { console.log(`unsaved work is waiting in ${recovery}: ${kept.join(", ")}. Nothing was started.`); process.exit(3); }
 fs.mkdirSync(dir, { recursive: true });
 
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_VOLUME: "0" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1" }, stdio: "ignore" });
 let browser, page;
 try {
   for (let i = 0; i < 80 && !page; i++) {

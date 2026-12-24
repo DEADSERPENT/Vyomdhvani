@@ -276,6 +276,30 @@ fn presets_dir(app: &AppHandle) -> CmdResult<PathBuf> {
         .map_err(|e| e.to_string())
 }
 
+fn strips_dir(app: &AppHandle) -> CmdResult<PathBuf> {
+    Ok(presets_dir(app)?.with_file_name("channel-presets"))
+}
+
+#[tauri::command]
+pub fn list_strip_presets(app: AppHandle) -> CmdResult<Vec<crate::strip_presets::StripPreset>> {
+    Ok(crate::strip_presets::list(&strips_dir(&app)?))
+}
+
+#[tauri::command]
+pub fn save_strip_preset(
+    app: AppHandle,
+    name: String,
+    strip: session_model::Strip,
+    overwrite: bool,
+) -> CmdResult<()> {
+    crate::strip_presets::save(&strips_dir(&app)?, &name, strip, overwrite)
+}
+
+#[tauri::command]
+pub fn delete_strip_preset(app: AppHandle, name: String) -> CmdResult<()> {
+    crate::strip_presets::delete(&strips_dir(&app)?, &name)
+}
+
 #[tauri::command]
 pub fn list_presets(app: AppHandle) -> CmdResult<Vec<crate::presets::PresetSummary>> {
     Ok(crate::presets::list(&presets_dir(&app)?))
@@ -1803,6 +1827,8 @@ fn mode_suffix(m: &audio_engine::SpatialMode, surround: ChannelLayout) -> &'stat
         M::Upmix(_) => {
             if surround == ChannelLayout::Surround71 {
                 "_7.1"
+            } else if surround == ChannelLayout::Stereo {
+                "_stereo"
             } else {
                 "_5.1"
             }
@@ -3577,6 +3603,67 @@ mod tests {
             .iter()
             .all(|v| v.abs() < 1e-5));
         let _ = std::fs::remove_file(out);
+    }
+
+    /// F02-008: a 5.1 file is written as stereo or 7.1, each with the right channels and speakers.
+    #[test]
+    fn a_surround_source_is_exported_to_other_layouts() {
+        // a level of its own on every channel
+        let levels = [0.10f32, 0.12, 0.20, 0.30, 0.08, 0.06];
+        let src = AudioBuffer {
+            spec: audio_types::AudioSpec {
+                sample_rate: 48_000,
+                channels: 6,
+                layout: Some(ChannelLayout::Surround51),
+            },
+            samples: levels.repeat(4800),
+        };
+        let write = |kind: &str, downmix: &str| {
+            let mode: ModeDto = serde_json::from_str(&format!(
+                r#"{{"kind":"upmix","centreLevel":0.6,"surroundLevel":0.5,"decorrelation":0.3,"lfe":false,"layout":"{kind}"}}"#
+            ))
+            .unwrap();
+            let mut params = GraphParams {
+                limiter_enabled: false,
+                ..Default::default()
+            };
+            params.fold = serde_json::from_str::<crate::dto::DownmixDto>(downmix)
+                .unwrap()
+                .to_fold();
+            let out = tmp(&format!("convert_{kind}.wav"));
+            let r = export_audio(
+                src.clone(),
+                "five".into(),
+                &out,
+                mode.to_mode(),
+                mode.surround_layout().unwrap(),
+                params,
+                OutFormat::Wav(WavFormat::Float32),
+                None,
+                true,
+                &std::sync::atomic::AtomicBool::new(false),
+                &mut |_| {},
+            )
+            .unwrap();
+            let (back, _) = audio_decode::decode_file(&out).unwrap();
+            let _ = std::fs::remove_file(out);
+            assert_eq!(back.samples.len() / r.channels as usize, 4800);
+            (
+                r.channels,
+                r.channel_mask,
+                back.samples[..r.channels as usize].to_vec(),
+            )
+        };
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        let a = std::f32::consts::FRAC_1_SQRT_2;
+        let (ch, mask, v) = write("stereo", r#"{"headroom":false}"#);
+        assert_eq!((ch, mask), (2, 3));
+        assert!(near(&v, &[0.10 + a * 0.28, 0.12 + a * 0.26]), "{v:?}");
+        let (.., v) = write("stereo", r#"{"headroom":false,"centreDb":-60,"lfeDb":0}"#);
+        assert!(near(&v, &[0.40 + a * 0.08, 0.42 + a * 0.06]), "{v:?}");
+        let (ch, mask, v) = write("7.1", "{}");
+        assert_eq!((ch, mask), (8, 0x63f));
+        assert_eq!(v, [0.10, 0.12, 0.20, 0.30, 0.0, 0.0, 0.08, 0.06]);
     }
 
     #[test]

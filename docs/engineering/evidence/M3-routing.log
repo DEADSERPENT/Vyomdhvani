@@ -1,4 +1,4 @@
-Routing matrix in the real application, 24 Dec 2026 (frontend/scripts/routing-real.mjs, volume at 0). Levels of a 220 Hz and an 880 Hz track read back from the exported file, in dB.
+Routing matrix in the real application, 24 Dec 2026 (frontend/scripts/routing-real.mjs). Levels of a 220 Hz and an 880 Hz track read back from the exported file, in dB.
 pass  a drag in the application routes the track to the bus
 pass  the mix is the same through a bus at unity  (-16.99 / -16.99 to -16.99 / -16.99)
 pass  the bus fader moves only what goes through it  (-22.99 / -16.99)

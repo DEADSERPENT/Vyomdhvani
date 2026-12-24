@@ -26,6 +26,8 @@ use audio_hrtf::BinauralOrbitParams;
 
 pub(crate) mod nodes;
 
+use crate::convert::{Converter, FoldSettings};
+
 pub const CROSSFADE_MS: f64 = 30.0;
 
 /// Latency (frames) of the HRTF modes; use as `pad_latency` to make every mode match.
@@ -38,7 +40,7 @@ pub enum Mode {
     Bypass,
     /// Equal-power stereo pan trajectory.
     Orbit(OrbitParams),
-    /// Stereo to 5.1 / 7.1 (target layout selects which).
+    /// To the target layout: stereo is upmixed to 5.1 / 7.1, and a source with more channels is converted.
     Upmix(UpmixParams),
     /// 8D orbit rendered with a real HRTF (full 360 degrees). Headphones.
     BinauralOrbit(BinauralOrbitParams),
@@ -217,6 +219,8 @@ pub struct GraphParams {
     pub fx: FxSettings,
     /// Listening checks. Only the live output sets this: exports are built without it.
     pub monitor: Monitor,
+    /// How channels without a speaker of their own are folded into the others.
+    pub fold: FoldSettings,
 }
 
 impl Default for GraphParams {
@@ -229,6 +233,7 @@ impl Default for GraphParams {
             bass_management: false,
             fx: FxSettings::OFF,
             monitor: Monitor::OFF,
+            fold: FoldSettings::DEFAULT,
         }
     }
 }
@@ -284,6 +289,7 @@ impl Delay {
 
 enum Proc {
     Bypass,
+    Convert(Box<Converter>),
     Orbit(OrbitProcessor),
     Upmix(Upmixer),
     Binaural(BinauralOrbit),
@@ -325,6 +331,11 @@ impl Chain {
     pub(crate) fn set_monitor(&mut self, m: Monitor) {
         if let Proc::VirtualSurround { monitor, .. } = &mut self.proc {
             monitor.set(m);
+        }
+    }
+    pub(crate) fn set_fold(&mut self, f: FoldSettings) {
+        if let Proc::Convert(c) = &mut self.proc {
+            c.set_fold(f);
         }
     }
     /// Total latency in frames, including any compensation padding.
@@ -370,10 +381,16 @@ pub fn prepare_chain_padded(
                     "bypass of a stereo source to a {target} target is not defined; use upmix"
                 ));
             }
-            if ChannelLayout::from_channel_count(in_channels).is_none() {
-                return Err(format!("{in_channels}-channel source has no known layout"));
+            let from = ChannelLayout::from_channel_count(in_channels)
+                .ok_or_else(|| format!("{in_channels}-channel source has no known layout"))?;
+            if in_channels > 2 && in_channels != out_ch {
+                (
+                    Proc::Convert(Box::new(Converter::new(sample_rate, from, target))),
+                    0,
+                )
+            } else {
+                (Proc::Bypass, 0)
             }
-            (Proc::Bypass, 0)
         }
         Mode::Orbit(p) => {
             if target != ChannelLayout::Stereo {
@@ -386,9 +403,17 @@ pub fn prepare_chain_padded(
         }
         Mode::Upmix(p) => {
             if in_channels > 2 {
-                return Err("upmix requires a mono or stereo source".into());
+                let from = ChannelLayout::from_channel_count(in_channels)
+                    .ok_or_else(|| format!("{in_channels}-channel source has no known layout"))?;
+                (
+                    Proc::Convert(Box::new(Converter::new(sample_rate, from, target))),
+                    0,
+                )
+            } else if target == ChannelLayout::Stereo {
+                (Proc::Bypass, 0)
+            } else {
+                (Proc::Upmix(Upmixer::new(sample_rate, target, p)?), 0)
             }
-            (Proc::Upmix(Upmixer::new(sample_rate, target, p)?), 0)
         }
         Mode::BinauralOrbit(p) => {
             if target != ChannelLayout::Stereo {
@@ -486,37 +511,6 @@ fn widen(src: &[f32], in_ch: usize, dst: &mut [f32]) -> usize {
     } else {
         dst[..src.len()].copy_from_slice(src);
         in_ch
-    }
-}
-
-/// ITU-style fold-down of a 5.1/7.1 signal to stereo; normalised so full-scale content cannot clip.
-fn fold_to_stereo(src: &[f32], n: usize, frames: usize, dst: &mut [f32]) {
-    let layout = ChannelLayout::from_channel_count(n).unwrap_or(ChannelLayout::Surround51);
-    let pos = layout.positions();
-    let norm = 1.0 / (1.0 + std::f32::consts::FRAC_1_SQRT_2 + std::f32::consts::FRAC_1_SQRT_2);
-    for f in 0..frames {
-        let (mut l, mut r) = (0.0f32, 0.0f32);
-        for (c, p) in pos.iter().enumerate() {
-            let s = src[f * n + c];
-            use audio_types::SpeakerPosition::*;
-            match p {
-                FrontLeft | FrontLeftOfCenter => l += s,
-                FrontRight | FrontRightOfCenter => r += s,
-                FrontCenter => {
-                    l += s * std::f32::consts::FRAC_1_SQRT_2;
-                    r += s * std::f32::consts::FRAC_1_SQRT_2
-                }
-                BackLeft | SideLeft | TopFrontLeft | TopBackLeft => {
-                    l += s * std::f32::consts::FRAC_1_SQRT_2
-                }
-                BackRight | SideRight | TopFrontRight | TopBackRight => {
-                    r += s * std::f32::consts::FRAC_1_SQRT_2
-                }
-                Lfe => {}
-            }
-        }
-        dst[f * 2] = l * norm;
-        dst[f * 2 + 1] = r * norm;
     }
 }
 
@@ -644,6 +638,7 @@ impl Graph {
         }
         self.monitor.set(p.monitor);
         self.chain.set_monitor(p.monitor);
+        self.chain.set_fold(p.fold);
         self.params = *p;
     }
 
@@ -685,7 +680,9 @@ impl Graph {
                 s.set_params(p);
                 true
             }
-            (Proc::Bypass, Mode::Bypass) => true,
+            (Proc::Bypass | Proc::Convert(_), Mode::Bypass | Mode::Upmix(_)) => {
+                std::mem::discriminant(&self.chain.mode) == std::mem::discriminant(&mode)
+            }
             _ => false,
         };
         if ok {
@@ -712,6 +709,7 @@ impl Graph {
         let total = ((CROSSFADE_MS * 0.001 * self.sample_rate as f64) as usize).max(1);
         let mut new = new;
         new.set_monitor(self.params.monitor);
+        new.set_fold(self.params.fold);
         let old = std::mem::replace(&mut self.chain, new);
         let spill = self.fading.take().map(|(prev, _, _)| prev);
         self.fading = Some((old, total, total));
@@ -733,11 +731,10 @@ impl Graph {
     ) {
         match &mut chain.proc {
             Proc::Bypass => {
-                if in_ch_norm == out_ch {
-                    out[..frames * out_ch].copy_from_slice(&norm[..frames * out_ch]);
-                } else if out_ch == 2 && in_ch_norm > 2 {
-                    fold_to_stereo(norm, in_ch_norm, frames, out);
-                }
+                out[..frames * out_ch].copy_from_slice(&norm[..frames * out_ch]);
+            }
+            Proc::Convert(c) => {
+                c.process(&norm[..frames * in_ch_norm], &mut out[..frames * out_ch])
             }
             Proc::Orbit(o) => {
                 out[..frames * 2].copy_from_slice(&norm[..frames * 2]);
@@ -1075,8 +1072,9 @@ mod tests {
         let cfg = GraphConfig::new(Mode::Orbit(OrbitParams::default()));
         assert!(Graph::new(48000, 2, ChannelLayout::Surround51, cfg, 256).is_err());
         let cfg = GraphConfig::new(Mode::Upmix(UpmixParams::default()));
-        assert!(Graph::new(48000, 6, ChannelLayout::Surround51, cfg, 256).is_err());
-        assert!(Graph::new(48000, 2, ChannelLayout::Stereo, cfg, 256).is_err());
+        assert!(Graph::new(48000, 5, ChannelLayout::Surround51, cfg, 256).is_err());
+        let cfg = GraphConfig::new(Mode::Bypass);
+        assert!(Graph::new(48000, 2, ChannelLayout::Surround51, cfg, 256).is_err());
     }
 
     #[test]

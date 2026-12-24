@@ -9,7 +9,7 @@
 //! [`Command::Batch`]: one history step, all or nothing.
 
 use crate::{
-    validate, Clip, Group, Lane, Marker, Media, Playback, Playlist, Point, Session, Target,
+    validate, Clip, Group, Lane, Marker, Media, Playback, Playlist, Point, Scene, Session, Target,
     TempoPoint, Track,
 };
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,9 @@ pub enum Command {
     SetGroups {
         groups: Vec<Group>,
     },
+    SetScenes {
+        scenes: Vec<Scene>,
+    },
     SetPlayback {
         playback: Playback,
     },
@@ -114,12 +117,13 @@ impl Command {
             Command::SetMarkers { .. } => "SetMarkers",
             Command::SetPlaylists { .. } => "SetPlaylists",
             Command::SetGroups { .. } => "SetGroups",
+            Command::SetScenes { .. } => "SetScenes",
             Command::SetPlayback { .. } => "SetPlayback",
             Command::Batch { .. } => "Batch",
         }
     }
 
-    pub const NAMES: [&'static str; 20] = [
+    pub const NAMES: [&'static str; 21] = [
         "SetMeta",
         "InsertMedia",
         "RemoveMedia",
@@ -138,6 +142,7 @@ impl Command {
         "SetMarkers",
         "SetPlaylists",
         "SetGroups",
+        "SetScenes",
         "SetPlayback",
         "Batch",
     ];
@@ -155,6 +160,7 @@ impl Command {
                 | Command::SetTempo { .. }
                 | Command::SetMarkers { .. }
                 | Command::SetGroups { .. }
+                | Command::SetScenes { .. }
                 | Command::SetPlayback { .. }
         )
     }
@@ -341,6 +347,9 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
         }),
         Command::SetGroups { groups } => Ok(Command::SetGroups {
             groups: std::mem::replace(&mut s.groups, groups.clone()),
+        }),
+        Command::SetScenes { scenes } => Ok(Command::SetScenes {
+            scenes: std::mem::replace(&mut s.scenes, scenes.clone()),
         }),
         Command::SetPlayback { playback } => Ok(Command::SetPlayback {
             playback: std::mem::replace(&mut s.playback, playback.clone()),

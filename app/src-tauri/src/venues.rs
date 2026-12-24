@@ -386,6 +386,7 @@ mod tests {
                     fx: v.fx.clone(),
                     eq_solo: None,
                     eq_auto_gain: false,
+                    downmix: Default::default(),
                 }
                 .to_params()
                 .unwrap();

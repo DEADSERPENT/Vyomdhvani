@@ -48,8 +48,8 @@ export const PROFILES: Record<Exclude<UpmixProfile, "custom">, Pick<UpmixMode, "
   ambient: { centreLevel: 0.45, surroundLevel: 0.6, decorrelation: 0.55, rearDelayMs: 12, rearHighCutHz: 7500, frontWidth: 1 },
 };
 
-export const UPMIX_DEFAULT: UpmixMode = { kind: "upmix", ...PROFILES.clean, profile: "clean", lfe: false, layout: "5.1" };
-export const VIRTUAL_DEFAULT: VirtualMode = { kind: "virtualSurround", ...PROFILES.clean, profile: "clean", layout: "5.1" };
+export const UPMIX_DEFAULT: UpmixMode = { kind: "upmix", ...PROFILES.clean, profile: "clean", lfe: false, layout: "5.1", decode: "ambience" };
+export const VIRTUAL_DEFAULT: VirtualMode = { kind: "virtualSurround", ...PROFILES.clean, profile: "clean", layout: "5.1", decode: "ambience" };
 
 /**
  * A mode saved by an earlier version, brought up to date: the two orbit modes are now 3D with Rotate, keeping their

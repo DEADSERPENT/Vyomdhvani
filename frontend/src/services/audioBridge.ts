@@ -10,7 +10,8 @@ import type {
 import type { LibraryItem, LibraryScan } from "../lib/library";
 import type { AbMatch, SessionLoad, StemImport, StemSet, RecoveryInfo, BackupItem, TemplateItem, RelinkMatch, Consolidated } from "../lib/session";
 import type { EngineHealth, GraphStatus } from "./types";
-import type { ArmSetting, RecordInput, Recorded, RecordStatus, StudioDoc, StudioOp, StudioRecoveryInfo } from "../lib/studio";
+import type { ArmSetting, RecordInput, Recorded, RecordStatus, StudioDoc, StudioOp, StudioRecoveryInfo, StudioStrip } from "../lib/studio";
+import type { StripPreset } from "../lib/stripPresets";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -52,6 +53,9 @@ export const bridge = {
   setAutoSwitch: (enabled: boolean) => call<void>("set_auto_switch", { enabled }),
 
   // ---- presets
+  listStripPresets: () => call<StripPreset[]>("list_strip_presets"),
+  saveStripPreset: (name: string, strip: StudioStrip, overwrite: boolean) => call<void>("save_strip_preset", { name, strip, overwrite }),
+  deleteStripPreset: (name: string) => call<void>("delete_strip_preset", { name }),
   listPresets: () => call<PresetSummary[]>("list_presets"),
   listVenues: () => call<Venue[]>("list_venues"),
   savePreset: (name: string, mode: Mode, params: Params, overwrite: boolean) => call<void>("save_preset", { name, mode, params, overwrite }),

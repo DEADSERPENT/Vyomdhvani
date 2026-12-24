@@ -283,6 +283,19 @@ pub enum Op {
     /// Take a VCA or a link away. The sound stays: a VCA hands its level to its members.
     #[serde(rename_all = "camelCase")]
     GroupRemove { id: String },
+    /// Keep the mixer as it stands under a new name, or under the scene `id`.
+    #[serde(rename_all = "camelCase")]
+    SceneSave {
+        name: Option<String>,
+        id: Option<String>,
+    },
+    /// Bring a scene back.
+    #[serde(rename_all = "camelCase")]
+    SceneRecall { id: String },
+    #[serde(rename_all = "camelCase")]
+    SceneRename { id: String, name: String },
+    #[serde(rename_all = "camelCase")]
+    SceneRemove { id: String },
     /// The colour of a track, `#rrggbb`; its clips are drawn in it. `None` returns the track to its own colour.
     #[serde(rename_all = "camelCase")]
     Colour { id: String, colour: Option<String> },
@@ -330,7 +343,12 @@ impl Studio {
                 || g.session
                     .tracks
                     .iter()
-                    .any(|t| t.id == id || t.clips.iter().any(|c| c.id == id));
+                    .any(|t| t.id == id || t.clips.iter().any(|c| c.id == id))
+                || g.session.scenes.iter().any(|x| {
+                    x.id == id
+                        || x.channels.iter().any(|c| c.track == id)
+                        || x.groups.iter().any(|y| y.id == id)
+                });
             if !used {
                 return id;
             }
@@ -1052,6 +1070,59 @@ impl Studio {
                     let commands = session_model::groups::dissolve(s, &id)?;
                     ("Ungroup".into(), Command::Batch { commands })
                 }
+                Op::SceneSave { name, id } => {
+                    let mut scenes = s.scenes.clone();
+                    let name = name.map(|n| n.trim().to_string());
+                    match id {
+                        // keep the mixer under a scene that is there
+                        Some(id) => {
+                            let x = scenes
+                                .iter_mut()
+                                .find(|x| x.id == id)
+                                .ok_or("there is no such scene")?;
+                            let name = name.unwrap_or_else(|| x.name.clone());
+                            *x = session_model::scenes::take(s, id, name);
+                            ("Update scene".to_string(), Command::SetScenes { scenes })
+                        }
+                        None => {
+                            let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| {
+                                (1..)
+                                    .map(|k| format!("Scene {k}"))
+                                    .find(|n| scenes.iter().all(|x| x.name != *n))
+                                    .unwrap_or_default()
+                            });
+                            let id = id_after(s, "s", self.counter);
+                            scenes.push(session_model::scenes::take(s, id, name));
+                            ("Keep scene".to_string(), Command::SetScenes { scenes })
+                        }
+                    }
+                }
+                Op::SceneRecall { id } => {
+                    let x = s
+                        .scenes
+                        .iter()
+                        .find(|x| x.id == id)
+                        .ok_or("there is no such scene")?;
+                    let commands = session_model::scenes::recall(s, x);
+                    if commands.is_empty() {
+                        return Ok(());
+                    }
+                    (format!("Recall {}", x.name), Command::Batch { commands })
+                }
+                Op::SceneRename { id, name } => {
+                    let mut scenes = s.scenes.clone();
+                    scenes
+                        .iter_mut()
+                        .find(|x| x.id == id)
+                        .ok_or("there is no such scene")?
+                        .name = name.trim().to_string();
+                    ("Rename scene".into(), Command::SetScenes { scenes })
+                }
+                Op::SceneRemove { id } => {
+                    let mut scenes = s.scenes.clone();
+                    scenes.retain(|x| x.id != id);
+                    ("Delete scene".into(), Command::SetScenes { scenes })
+                }
                 Op::Notes { text } => {
                     if text.chars().count() > 20_000 {
                         return Err("the notes are too long".into());
@@ -1438,6 +1509,15 @@ impl Studio {
             sample_rate: s.sample_rate,
             tracks: s.tracks.clone(),
             groups: s.groups.clone(),
+            scenes: s
+                .scenes
+                .iter()
+                .map(|x| SceneDto {
+                    id: x.id.clone(),
+                    name: x.name.clone(),
+                    current: session_model::scenes::recall(s, x).is_empty(),
+                })
+                .collect(),
             media: s.media.clone(),
             tempo: s.tempo.clone(),
             markers: s.markers.clone(),
@@ -1811,6 +1891,12 @@ fn id_after(s: &Session, prefix: &str, from: u64) -> String {
                 .iter()
                 .any(|t| t.id == id || t.clips.iter().any(|c| c.id == id))
             || s.groups.iter().any(|g| g.id == id)
+            // a scene may still speak of a channel that is gone: a new one must not be taken for it
+            || s.scenes.iter().any(|x| {
+                x.id == id
+                    || x.channels.iter().any(|c| c.track == id)
+                    || x.groups.iter().any(|g| g.id == id)
+            })
             || s.playlists
                 .iter()
                 .any(|p| p.id == id || p.clips.iter().any(|c| c.id == id));
@@ -1835,6 +1921,16 @@ pub struct MissingDto {
     pub reason: String,
 }
 
+/// A mixer scene, as the interface lists it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneDto {
+    pub id: String,
+    pub name: String,
+    /// The mixer stands as this scene has it.
+    pub current: bool,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct StudioDto {
@@ -1842,6 +1938,7 @@ pub struct StudioDto {
     pub sample_rate: u32,
     pub tracks: Vec<Track>,
     pub groups: Vec<session_model::Group>,
+    pub scenes: Vec<SceneDto>,
     pub media: Vec<Media>,
     pub tempo: Vec<TempoPoint>,
     pub markers: Vec<Marker>,
@@ -2380,6 +2477,71 @@ mod tests {
         s.undo().unwrap();
         assert!(heard(&s) == before, "undo gives back the exact audio");
         assert!(s.dto().tracks[0].strip.is_default());
+    }
+
+    #[test]
+    fn a_scene_is_kept_recalled_undone_and_saved_with_the_session() {
+        let mut s = Studio::new();
+        s.import(vec![prepared("a", 48_000), prepared("b", 48_000)], Some(0))
+            .unwrap();
+        let op = |v: serde_json::Value| serde_json::from_value::<Op>(v).unwrap();
+        let render = |s: &Studio| {
+            let mut out = vec![[0.0f32; 2]; 4800];
+            s.live().render(0, &mut out);
+            out
+        };
+        let id = s.dto().tracks[0].id.clone();
+        let fader = |db: f64| serde_json::json!({ "op": "setTrack", "id": id, "gainDb": db, "pan": db / 24.0 });
+        s.do_op(op(fader(-6.0))).unwrap();
+        s.do_op(op(serde_json::json!({ "op": "sceneSave" })))
+            .unwrap();
+        let verse = render(&s);
+        s.do_op(op(fader(-12.0))).unwrap();
+        s.do_op(op(
+            serde_json::json!({ "op": "sceneSave", "name": " Chorus " }),
+        ))
+        .unwrap();
+        let chorus = render(&s);
+        assert!(verse != chorus);
+        let list = s.dto().scenes;
+        let names: Vec<_> = list.iter().map(|x| (x.name.as_str(), x.current)).collect();
+        assert_eq!(names, vec![("Scene 1", false), ("Chorus", true)]);
+
+        let recall = |s: &mut Studio, k: usize| {
+            s.do_op(op(
+                serde_json::json!({ "op": "sceneRecall", "id": list[k].id }),
+            ))
+        };
+        recall(&mut s, 0).unwrap();
+        assert!(render(&s) == verse, "the sound of the first scene is back");
+        let steps = s.dto().history.len();
+        recall(&mut s, 0).unwrap();
+        assert_eq!(s.dto().history.len(), steps, "nothing to do is no step");
+        s.undo().unwrap();
+        assert!(render(&s) == chorus);
+
+        // keeping it again under the same scene, then a rename and a delete
+        s.do_op(op(
+            serde_json::json!({ "op": "sceneSave", "id": list[0].id }),
+        ))
+        .unwrap();
+        assert!(s.dto().scenes[0].current && s.dto().scenes[0].name == "Scene 1");
+        s.do_op(op(
+            serde_json::json!({ "op": "sceneRename", "id": list[0].id, "name": "Verse" }),
+        ))
+        .unwrap();
+        assert!(s
+            .do_op(op(
+                serde_json::json!({ "op": "sceneRename", "id": list[0].id, "name": "  " })
+            ))
+            .is_err());
+        s.do_op(op(
+            serde_json::json!({ "op": "sceneRemove", "id": list[1].id }),
+        ))
+        .unwrap();
+        assert_eq!(s.dto().scenes.len(), 1);
+        assert_eq!(s.dto().scenes[0].name, "Verse");
+        assert!(recall(&mut s, 1).is_err());
     }
 
     /// RG-13: a loop is refused with a message that names the channel, and what plays goes on exactly as it was.

@@ -37,6 +37,8 @@ export const HELP: HelpTopic[] = [
     body: [
       "The upmixer distributes the two existing stereo channels across a 5.1 or 7.1 output layout, including separate side and back speakers. It derives additional speaker feeds from the stereo signal; it cannot recover discrete surround recordings that are not present in the source.",
       "The centre is extracted from correlated, centred content. Surround feeds are derived from the decorrelated difference signal and are muted for phase-inverted input.",
+      "Surround from: Ambience suits any stereo recording. Matrix Lt/Rt is for stereo that has surround encoded in it, such as film sound on two channels: what is out of phase between left and right goes back to the surrounds, what is in phase to the centre, and the stronger one is steered away from the other speakers.",
+      "A 5.1, 7.1 or 7.1.4 file is converted instead. Every channel goes to its own speaker, and those without one are folded into the nearest. With Keep headroom off, 5.1 to 7.1 and back is the same audio.",
       "The LFE channel remains silent unless you enable the synthetic LFE feed, which uses the mid signal low-passed at 120 Hz. Bass management is a separate function: it redirects low frequencies from the main channels to the LFE at 80 Hz.",
       "A stereo endpoint cannot reproduce discrete 5.1 or 7.1 speaker outputs. Windows may accept a multichannel stream and downmix it to the available output layout. Run the channel test on the Devices page to check which physical speakers actually receive each channel.",
     ],
@@ -124,6 +126,26 @@ export const HELP: HelpTopic[] = [
       "Reverb: combines early reflections with a diffuse tail. Decay describes the time for the tail to fall by 60 dB at low frequencies (RT60). Damping makes high frequencies decay sooner. Reverb can increase signal level, so match loudness when comparing it with the bypassed signal.",
       "Venues are room-character presets built from the available processors. Each venue's reverb time is measured from its rendered impulse response. These presets describe an acoustic character; they are not recordings or physical simulations of named buildings. Selecting a venue does not change the spatial mode.",
       "Processing order: equaliser, followed by the eight effects in the order shown in the Signal chain panel, then spatial processing, bass management, output gain and limiter. The default effects order is filters, compressor, saturation, width, crossfeed, modulation, delay and reverb. Use the move controls to change the order. Order matters: for example, saturation before a filter produces a different result from saturation after it. Bypass turns an effect off without discarding its settings. Playback is briefly ducked during order changes to reduce transition artefacts.",
+    ],
+  },
+  {
+    id: "downmix",
+    group: "Spatial",
+    title: "Downmix and speaker layouts",
+    body: [
+      "When a file has more channels than the output, each extra channel is folded into the nearest speakers. The Downmix controls set how loud the centre, the surrounds, the height channels and the LFE are in that mix. They start at the ITU-R BS.775 levels, 3 dB down with the LFE left out, and are heard as you turn them.",
+      "Keep headroom turns the whole mix down by as much as the channels could add up to. Switch it off for full level and let the limiter hold the peaks.",
+      "To write another layout, add a Stereo, 5.1 or 7.1 render on the Export page. The controls are there too, and are kept in presets and in A and B.",
+    ],
+  },
+  {
+    id: "scenes",
+    group: "Processing",
+    title: "Channel presets and mixer scenes",
+    body: [
+      "Presets in the title of a channel strip put a whole strip on the channel: gate, EQ, compressor, delay, reverb and limiter. Pick one that comes with the application, or keep your own under a name and use it in any session. The channel's own sidechain keys stay as they are.",
+      "The scene key in the Studio's toolbar keeps the whole mixer: every fader, pan, mute, solo, strip, output, send, VCA and link. Click a scene to bring it back. That is one step in the history, so Ctrl+Z returns to where you were.",
+      "Clips, names and automation are not part of a scene. Tracks added after it was kept stay as they are.",
     ],
   },
   {

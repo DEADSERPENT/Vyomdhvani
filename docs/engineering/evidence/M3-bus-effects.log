@@ -1,4 +1,4 @@
-Effects on buses in the real application, 23 Dec 2026 (frontend/scripts/fx-real.mjs, volume at 0).
+Effects on buses in the real application, 23 Dec 2026 (frontend/scripts/fx-real.mjs).
 pass  the menu adds the three returns, set to give only their effect
 pass  a drag on each send bar reaches it  ([-21,-21,-21])
 pass  the track and all three returns sound  (68 / 79 / 37 / 34)

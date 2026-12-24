@@ -6,6 +6,7 @@ import { GroupKey } from "../components/Groups";
 import { AddBusKey, Mixer } from "../components/Mixer";
 import { MixStudio } from "../components/MixStudio";
 import { Routing } from "../components/Routing";
+import { ScenesKey } from "../components/Scenes";
 import { HEAD_W, MAX_PPS, MIN_PPS, RULER_H, Timeline, type Tool } from "../components/Timeline";
 import { Panel, Segmented, Spec } from "../components/ui";
 import { actions, notify, store, useStore } from "../lib/store";
@@ -470,6 +471,7 @@ export default function Studio() {
             <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "addTrack" })} aria-label="Add a track" title="Add an empty track"><Plus size={12} /></button>
             <AddBusKey />
             <GroupKey doc={doc} />
+            <ScenesKey doc={doc} />
             <button type="button" className="btn btn-signal btn-sm" disabled={!!busy} onClick={() => void actions.studioImport()}><AudioLines size={11} /> Import</button>
             <span className="mx-0.5 h-4 w-px bg-rule" aria-hidden />
             <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.studioNew()} aria-label="New session" title="New session"><FilePlus2 size={12} /></button>

@@ -1,4 +1,4 @@
-// The channel strip in the real application, on real songs with the volume at 0: opened from the mixer, switched on, heard by the engine
+// The channel strip in the real application, on real songs with the speakers muted: opened from the mixer, switched on, heard by the engine
 // (its own gain-reduction readings), saved, reopened, undone.   node scripts/strip-real.mjs <exe> <folder for the session> <song> <song>
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -11,7 +11,7 @@ const check = (n, ok, d = "") => { console.log(`${ok ? "pass" : "FAIL"}  ${n}${d
 const recovery = path.join(process.env.APPDATA ?? "", "dev.vyomdhvani.studio", "recovery-studio");
 if (fs.existsSync(recovery) && fs.readdirSync(recovery).length) { console.log("unsaved work is waiting; nothing was started"); process.exit(3); }
 fs.mkdirSync(dir, { recursive: true });
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_VOLUME: "0" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1" }, stdio: "ignore" });
 try {
   let page;
   for (let i = 0; i < 80 && !page; i++) {
@@ -37,6 +37,8 @@ try {
   const s = d.tracks[0].strip;
   check("the session has what the panel shows", s?.gate.enabled && s.eq.enabled && s.comp.enabled && s.limiter.enabled && s.comp.thresholdDb < -25, JSON.stringify(s?.comp));
   await inv("studio_prepare");
+  // what is played is not heard: this mutes the speakers only, not the session or an export
+  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_monitor", { check: "off", solo: 0, mute: 0xffff }));
   await page.evaluate(() => document.querySelector('button[aria-label="Play"], button[title^="Play"]')?.click());
   let gr = 0, text = "";
   for (let i = 0; i < 40; i++) { await wait(150); const t = await page.evaluate(() => document.querySelector('.cs-panel section[aria-label="Compressor"] .cs-gr')?.textContent); if (t) { text = t; gr++; } }

@@ -3,6 +3,7 @@
 // devices; it does not produce audio.
 
 import { cloneFx } from "../lib/fxDefaults";
+import type { StudioStrip } from "../lib/studio";
 import { studioMock } from "./studioMock";
 import type { Analysis, Band, ChannelTestEvent, Mode, Params, Sofa, Status, Track, Venue } from "./types";
 
@@ -245,6 +246,18 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
       return null;
     case "set_auto_switch":
       return null;
+    case "list_strip_presets":
+      return [...mockStrips].map(([name, strip]) => ({ name, strip })).sort((x, y) => x.name.localeCompare(y.name));
+    case "save_strip_preset": {
+      const name = String(a.name).trim();
+      if (!name || /[\\/:*?"<>|]/.test(name)) throw new Error("preset name may only contain letters, digits, spaces and _ - . ( )");
+      if (mockStrips.has(name) && !a.overwrite) throw new Error(`a preset named '${name}' already exists`);
+      const strip = JSON.parse(JSON.stringify(a.strip)) as StudioStrip;
+      strip.gate.key = null; strip.comp.key = null;
+      mockStrips.set(name, strip);
+      return null;
+    }
+    case "delete_strip_preset": mockStrips.delete(String(a.name)); return null;
     case "list_presets":
       return [...mockPresets.values()].map((p) => ({ name: p.name, modeKind: p.mode.kind })).sort((x, y) => x.name.localeCompare(y.name));
     case "save_preset": {
@@ -548,4 +561,5 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
 }
 let mockStop = false;
 const mockPresets = new Map<string, { version: number; name: string; mode: Mode; params: Params }>();
+const mockStrips = new Map<string, StudioStrip>();
 let mockExportCancel = false;

@@ -634,8 +634,9 @@ mod tests {
         let c = GraphConfig::new(Mode::Orbit(OrbitParams::default()));
         assert!(Graph::new(48000, 2, ChannelLayout::Surround51, c, 256).is_err());
         let c = GraphConfig::new(Mode::Upmix(UpmixParams::default()));
-        assert!(Graph::new(48000, 6, ChannelLayout::Surround51, c, 256).is_err());
-        assert!(Graph::new(48000, 2, ChannelLayout::Stereo, c, 256).is_err());
+        assert!(Graph::new(48000, 5, ChannelLayout::Surround51, c, 256).is_err());
+        let c = GraphConfig::new(Mode::Bypass);
+        assert!(Graph::new(48000, 2, ChannelLayout::Surround51, c, 256).is_err());
     }
 
     #[test]

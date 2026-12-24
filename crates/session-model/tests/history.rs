@@ -540,7 +540,7 @@ fn random_command(r: &mut Rng, s: &Session, n: &mut u64) -> Command {
         notes: String::new(),
         sample_rate: 48_000,
     };
-    match r.below(20) {
+    match r.below(21) {
         0 => Command::SetMeta {
             name: format!("name{}", r.below(50)),
             notes: format!("note{}", r.below(9)),
@@ -711,6 +711,11 @@ fn random_command(r: &mut Rng, s: &Session, n: &mut u64) -> Command {
                     solo: false,
                     links: Links::default(),
                 })
+                .collect(),
+        },
+        19 => Command::SetScenes {
+            scenes: (0..r.below(3))
+                .map(|i| scenes::take(s, format!("s{i}"), format!("scene {}", r.below(9))))
                 .collect(),
         },
         17 => Command::SetPlaylists {

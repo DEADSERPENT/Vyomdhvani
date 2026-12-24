@@ -20,7 +20,7 @@ const say = (s) => { console.log(s); lines.push(s); };
 let failed = 0;
 const check = (name, ok, detail = "") => { say(`${ok ? "pass" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`); if (!ok) failed++; };
 
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_VOLUME: "0.05" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1" }, stdio: "ignore" });
 let browser, page;
 for (let i = 0; i < 80 && !page; i++) {
   await wait(500);
@@ -82,6 +82,8 @@ await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) 
 await wait(500);
 await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("02"))?.click());
 await wait(1200);
+// what is played is not heard: this mutes the speakers only, not the session or an export
+await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_monitor", { check: "off", solo: 0, mute: 0xffff }));
 await page.evaluate(() => document.querySelector('button[aria-label="Play"]')?.click());
 const positions = await page.evaluate(async () => {
   const out = [];

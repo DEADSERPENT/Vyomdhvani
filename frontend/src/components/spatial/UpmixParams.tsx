@@ -6,6 +6,7 @@ import { heard, PROFILES } from "../../lib/spatial";
 import { actions, useStore } from "../../lib/store";
 import type { UpmixMode, UpmixProfile, VirtualMode } from "../../services/types";
 import { Segmented, Switch } from "../ui";
+import { DownmixParams } from "./Downmix";
 
 const KNOBS = [
   ["mode.surround.centreLevel", "centreLevel", "Centre"],
@@ -52,6 +53,9 @@ function Speakers({ layout, speakers }: { layout: string; speakers: boolean }) {
 export function UpmixParams({ mode }: { mode: UpmixMode | VirtualMode }) {
   const bassManagement = useStore((s) => s.params.bassManagement);
   const speakers = mode.kind === "upmix";
+  const channels = useStore((s) => s.track?.channels) ?? 2;
+  // a source that has its surrounds already is converted: there is nothing to derive
+  const convert = speakers && channels > 2;
   const setProfile = (profile: UpmixProfile) => actions.patchMode(profile === "custom" ? { profile } : { profile, ...PROFILES[profile] });
   return (
     <div className="flex flex-col gap-2.5">
@@ -60,22 +64,26 @@ export function UpmixParams({ mode }: { mode: UpmixMode | VirtualMode }) {
           <span className="label">Speaker layout</span>
           <Segmented id="surround-layout" value={mode.layout} onChange={(layout) => actions.patchMode({ layout })} options={[{ value: "5.1", label: "5.1" }, { value: "7.1", label: "7.1" }]} />
         </div>
-        <div className="flex flex-col gap-1">
+        {!convert && <div className="flex flex-col gap-1">
           <span className="label">Profile</span>
           <Segmented id="upmix-profile" value={mode.profile} onChange={setProfile} options={[{ value: "clean", label: "Clean" }, { value: "ambient", label: "Ambient" }, { value: "custom", label: "Custom" }]} />
-        </div>
+        </div>}
       </div>
 
-      <div className="hair-t pt-2">
+      {convert ? <div className="hair-t pt-2"><DownmixParams channels={channels} /></div> : <div className="hair-t pt-2">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="label" title="Matrix decoding steers what is out of phase between left and right to the surrounds, where an encoder put it">Surround from</span>
+          <Segmented id="upmix-decode" value={mode.decode ?? "ambience"} onChange={(decode) => actions.patchMode({ decode })} options={[{ value: "ambience", label: "Ambience" }, { value: "matrix", label: "Matrix Lt/Rt" }]} />
+        </div>
         {[KNOBS.slice(0, 3), KNOBS.slice(3)].map((row, i) => (
           <ParamGroup key={i}>
             {row.map(([id, field, label]) => <ParamKnob size={34} key={id} id={id} label={label} value={mode[field]} onChange={(v) => actions.patchMode({ [field]: v, profile: "custom" })} />)}
           </ParamGroup>
         ))}
-      </div>
+      </div>}
 
       <div className="hair-t grid grid-cols-2 gap-4 pt-2">
-        <Switch label="Synthetic LFE" on={mode.kind === "upmix" && mode.lfe} disabled={!speakers} onChange={(v) => actions.patchMode({ lfe: v })} hint="Low end below 120 Hz to the subwoofer" />
+        <Switch label="Synthetic LFE" on={mode.kind === "upmix" && mode.lfe && !convert} disabled={!speakers || convert} onChange={(v) => actions.patchMode({ lfe: v })} hint="Low end below 120 Hz to the subwoofer" />
         <Switch label="Bass manager" on={speakers && bassManagement} disabled={!speakers} onChange={(v) => actions.patchParams({ bassManagement: v })} hint="For small speakers, crossover 80 Hz" />
       </div>
 

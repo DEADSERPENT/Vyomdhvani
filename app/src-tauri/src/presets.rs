@@ -172,6 +172,7 @@ mod tests {
             fx: Default::default(),
             eq_solo: None,
             eq_auto_gain: false,
+            downmix: Default::default(),
         }
     }
 

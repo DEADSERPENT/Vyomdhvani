@@ -138,6 +138,9 @@ export function groupsOf(doc: StudioDoc, id: string): { g: StudioGroup; tag: str
   return (doc.groups ?? []).map((g) => ({ g, tag: `${g.kind === "vca" ? "V" : "L"}${++n[g.kind]}` })).filter((x) => x.g.members.includes(id));
 }
 
+/** The whole mixer kept under a name; `current` when it stands that way now. */
+export interface StudioScene { id: string; name: string; current: boolean }
+
 export type LaneParam = "gain" | "pan" | "mute";
 
 export interface LanePoint {
@@ -185,6 +188,7 @@ export interface StudioDoc {
   sampleRate: number;
   tracks: StudioTrack[];
   groups: StudioGroup[];
+  scenes: StudioScene[];
   media: StudioMedia[];
   tempo: TempoPoint[];
   markers: StudioMarker[];
@@ -233,6 +237,10 @@ export type StudioOp =
   | { op: "groupNew"; kind: "bus" | "vca" | "link"; tracks: string[]; name?: string | null }
   | { op: "groupSet"; id: string; name?: string; colour?: string; members?: string[]; gainDb?: number; mute?: boolean; solo?: boolean; links?: GroupLinks }
   | { op: "groupRemove"; id: string }
+  | { op: "sceneSave"; name?: string | null; id?: string | null }
+  | { op: "sceneRecall"; id: string }
+  | { op: "sceneRename"; id: string; name: string }
+  | { op: "sceneRemove"; id: string }
   | { op: "notes"; text: string }
   | { op: "playlistNew"; track: string; name?: string | null }
   | { op: "playlistSwitch"; track: string; id: string }

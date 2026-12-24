@@ -29,8 +29,8 @@ enum Feed {
 
 pub use audio_graph::{
     current_hrtf, hrtf_availability, select_default_hrtf, select_sofa, BinauralOrbitParams,
-    EqSettings, GraphParams, HrtfAvailability, HrtfChoice, Mode as SpatialMode, Monitor,
-    MonitorCheck, Motion, Room, Scene, SpaceParams,
+    EqSettings, FoldSettings, GraphParams, HrtfAvailability, HrtfChoice, Mode as SpatialMode,
+    Monitor, MonitorCheck, Motion, Room, Scene, SpaceParams,
 };
 
 const MAX_BLOCK: usize = 2048;

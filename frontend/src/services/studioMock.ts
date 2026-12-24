@@ -7,22 +7,25 @@ import type { StudioClip, StudioDoc, StudioOp, StudioTrack } from "../lib/studio
 const RATE = 48_000;
 const COLOURS = ["#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8"];
 
-interface Snap { tracks: StudioTrack[]; groups: StudioDoc["groups"]; media: StudioDoc["media"]; tempo: StudioDoc["tempo"]; markers: StudioDoc["markers"]; automation: StudioDoc["automation"]; playlists: StudioDoc["playlists"]; notes: string }
+/** What a scene holds, by its id. */
+type Kept = { channels: Pick<StudioTrack, "id" | "gainDb" | "pan" | "mute" | "solo" | "output" | "sends" | "strip">[]; groups: StudioDoc["groups"] };
+interface Snap { scenes: StudioDoc["scenes"]; kept: Record<string, Kept>; tracks: StudioTrack[]; groups: StudioDoc["groups"]; media: StudioDoc["media"]; tempo: StudioDoc["tempo"]; markers: StudioDoc["markers"]; automation: StudioDoc["automation"]; playlists: StudioDoc["playlists"]; notes: string }
 
 const fresh = (): StudioDoc => ({
   name: "Untitled", sampleRate: RATE, tracks: [{ id: "master", name: "Master", kind: "master", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: null, output: null, sends: [], clips: [] }],
-  groups: [], media: [], tempo: [{ frame: 0, bpm: 120, numerator: 4, denominator: 4 }], markers: [], playlists: [], notes: "", automation: [], loopRange: null, end: 0, canUndo: false, canRedo: false, dirty: false, history: [], path: null, missing: [],
+  groups: [], scenes: [], media: [], tempo: [{ frame: 0, bpm: 120, numerator: 4, denominator: 4 }], markers: [], playlists: [], notes: "", automation: [], loopRange: null, end: 0, canUndo: false, canRedo: false, dirty: false, history: [], path: null, missing: [],
 });
 
 let doc = fresh();
+let kept: Record<string, Kept> = {};
 let past: { label: string; snap: Snap }[] = [];
 let future: { label: string; snap: Snap }[] = [];
 let saved = 0;
 let n = 0;
 const seeds = new Map<string, number>();
 
-const take = (): Snap => JSON.parse(JSON.stringify({ tracks: doc.tracks, groups: doc.groups, media: doc.media, tempo: doc.tempo, markers: doc.markers, automation: doc.automation, playlists: doc.playlists, notes: doc.notes }));
-const put = (s: Snap) => { doc.tracks = s.tracks; doc.groups = s.groups; doc.media = s.media; doc.tempo = s.tempo; doc.markers = s.markers; doc.automation = s.automation; doc.playlists = s.playlists; doc.notes = s.notes; };
+const take = (): Snap => JSON.parse(JSON.stringify({ scenes: doc.scenes, kept, tracks: doc.tracks, groups: doc.groups, media: doc.media, tempo: doc.tempo, markers: doc.markers, automation: doc.automation, playlists: doc.playlists, notes: doc.notes }));
+const put = (s: Snap) => { doc.scenes = s.scenes; kept = s.kept; doc.tracks = s.tracks; doc.groups = s.groups; doc.media = s.media; doc.tempo = s.tempo; doc.markers = s.markers; doc.automation = s.automation; doc.playlists = s.playlists; doc.notes = s.notes; };
 const freeName = (d: StudioDoc, base: string) => { let name = base; for (let k = 2; d.tracks.some((t) => t.name === name); k++) name = `${base} ${k}`; return name; };
 const busStrip = (fx?: BusFx | null): StudioStrip | undefined => {
   if (!fx) return undefined;
@@ -35,6 +38,30 @@ const busStrip = (fx?: BusFx | null): StudioStrip | undefined => {
 const id = (p: string) => `${p}-${++n}`;
 const hash = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 
+const mixer = (): Kept => JSON.parse(JSON.stringify({ channels: doc.tracks.map(({ id, gainDb, pan, mute, solo, output, sends, strip }) => ({ id, gainDb, pan, mute, solo, output, sends, strip })), groups: doc.groups }));
+function recallScene(k: Kept) {
+  const has = (x: string | null | undefined) => doc.tracks.some((t) => t.id === x);
+  for (const c of JSON.parse(JSON.stringify(k.channels)) as Kept["channels"]) {
+    const t = doc.tracks.find((x) => x.id === c.id);
+    if (!t) continue;
+    Object.assign(t, c, { output: has(c.output) ? c.output : null, sends: c.sends.filter((s) => has(s.target)) });
+    for (const s of [t.strip?.gate, t.strip?.comp]) if (s?.key && !has(s.key)) { s.key = null; s.enabled = false; }
+  }
+  const known = k.channels.map((c) => c.id), least = (g: StudioDoc["groups"][number]) => g.members.length >= (g.kind === "link" ? 2 : 1);
+  doc.groups = [
+    ...k.groups.map((g) => ({ ...g, members: g.members.filter(has) })),
+    ...doc.groups.filter((g) => !k.groups.some((x) => x.id === g.id)).map((g) => ({ ...g, members: g.members.filter((m) => !known.includes(m)) })),
+  ].filter(least);
+}
+/** Whether bringing a scene back would change nothing. */
+function stands(k: Kept): boolean {
+  const before = take(), now = JSON.stringify(mixer());
+  recallScene(k);
+  const same = JSON.stringify(mixer()) === now;
+  put(before);
+  return same;
+}
+
 function commit(label: string, edit: () => void) {
   const before = take();
   edit();
@@ -45,7 +72,7 @@ function commit(label: string, edit: () => void) {
 function view(): StudioDoc {
   const end = Math.max(0, ...doc.tracks.flatMap((t) => t.clips.map((c) => c.start + c.length)));
   return {
-    ...JSON.parse(JSON.stringify(doc)), end, canUndo: past.length > 0, canRedo: future.length > 0, dirty: saved !== past.length,
+    ...JSON.parse(JSON.stringify(doc)), scenes: doc.scenes.map((x) => ({ ...x, current: stands(kept[x.id]) })), end, canUndo: past.length > 0, canRedo: future.length > 0, dirty: saved !== past.length,
     history: [...past.map((p) => ({ label: p.label, done: true })), ...[...future].reverse().map((p) => ({ label: p.label, done: false }))],
   };
 }
@@ -275,6 +302,30 @@ function applyOp(o: StudioOp) {
       doc.groups = doc.groups.filter((x) => x !== g);
       return "Ungroup";
     }
+    case "sceneSave": {
+      const old = doc.scenes.find((x) => x.id === o.id);
+      if (o.id && !old) throw new Error("there is no such scene");
+      let k = 1;
+      while (doc.scenes.some((x) => x.name === `Scene ${k}`)) k++;
+      const x = old ?? { id: id("s"), name: o.name || `Scene ${k}`, current: true };
+      if (!old) doc.scenes.push(x);
+      kept[x.id] = mixer();
+      return old ? "Update scene" : "Keep scene";
+    }
+    case "sceneRecall": {
+      const x = doc.scenes.find((s) => s.id === o.id);
+      if (!x) throw new Error("there is no such scene");
+      if (stands(kept[x.id])) return "";
+      recallScene(kept[x.id]);
+      return `Recall ${x.name}`;
+    }
+    case "sceneRename": {
+      const x = doc.scenes.find((s) => s.id === o.id);
+      if (!x) throw new Error("there is no such scene");
+      x.name = o.name;
+      return "Rename scene";
+    }
+    case "sceneRemove": doc.scenes = doc.scenes.filter((x) => x.id !== o.id); return "Delete scene";
     case "notes": doc.notes = o.text; return "Edit notes";
     case "playlistNew": {
       const t = doc.tracks.find((x) => x.id === o.track && x.kind === "audio");
@@ -384,6 +435,7 @@ export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
       const before = take();
       let label = "";
       try { label = applyOp(o); } catch (e) { put(before); throw e; }
+      if (!label) return view();
       past.push({ label, snap: before }); future = [];
       return view();
     }

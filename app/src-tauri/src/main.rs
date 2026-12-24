@@ -13,6 +13,7 @@ mod record;
 mod session;
 mod state;
 mod stems;
+mod strip_presets;
 mod studio;
 mod venues;
 
@@ -353,6 +354,9 @@ fn main() {
             commands::import_stems,
             commands::take_launch_file,
             commands::log_dir,
+            commands::list_strip_presets,
+            commands::save_strip_preset,
+            commands::delete_strip_preset,
             commands::list_presets,
             commands::save_preset,
             commands::load_preset,

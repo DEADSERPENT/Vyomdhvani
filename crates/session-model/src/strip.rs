@@ -229,7 +229,7 @@ impl Default for ChannelLimiter {
 }
 
 /// Every number in range, or the name of the first one that is not.
-pub(crate) fn check(s: &Strip) -> Result<(), &'static str> {
+pub fn check(s: &Strip) -> Result<(), &'static str> {
     let g = &s.gate;
     let c = &s.comp;
     let l = &s.limiter;

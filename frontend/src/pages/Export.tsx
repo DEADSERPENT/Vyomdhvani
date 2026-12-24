@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Empty, Panel, Segmented, Spec, Switch } from "../components/ui";
 import { fmtDb, fmtTime } from "../lib/format";
 import { describeExportQuality } from "../lib/exportQuality";
+import { DownmixParams } from "../components/spatial/Downmix";
 import { exportLayout, processingStages } from "../lib/processing";
 import { actions, activeCustomLayout, DEFAULT_MODES, RENDER_PRESETS, STUDIO_MIX, useStore, type ExportRender } from "../lib/store";
 import type { ExportFormat, Mode } from "../services/types";
@@ -96,7 +97,7 @@ function Renders() {
             <button type="button" role="checkbox" aria-checked={r.enabled} aria-label={`Include ${r.name}`} className="check !h-[22px] !w-[22px]" data-on={r.enabled} disabled={running} onClick={() => actions.updateRender(r.id, { enabled: !r.enabled })}>{r.enabled ? "✓" : ""}</button>
             <button type="button" className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit]" aria-pressed={sel === r.id} onClick={() => actions.selectRender(r.id)}>
               <span className="block truncate text-[13px] text-bone">{r.name}</span>
-              <span className="label block truncate normal-case tracking-normal">{FORMAT_NAME[r.format]} · {rateText(r.rate)}{r.kind === "current" ? "" : ` · ${r.kind === "5.1" ? 6 : 8} channels`}</span>
+              <span className="label block truncate normal-case tracking-normal">{FORMAT_NAME[r.format]} · {rateText(r.rate)}{r.kind === "current" ? "" : ` · ${{ stereo: 2, "5.1": 6, "7.1": 8 }[r.kind]} channels`}</span>
             </button>
             {renders.length > 1 && (
               <button type="button" className="btn btn-ghost h-6 w-6 shrink-0 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Remove ${r.name}`} disabled={running} onClick={() => actions.removeRender(r.id)}><X size={12} /></button>
@@ -281,6 +282,7 @@ export default function Export() {
             <Spec k="Output layout" v={outLayout} tone="oxide" />
             <Spec k="Destination" v="Chosen at render" />
           </dl>
+          {!custom && (track?.channels ?? 2) > 2 && effMode.kind === "upmix" && <div className="hair-t mt-3 pt-2.5"><DownmixParams channels={track?.channels ?? 2} /></div>}
         </Panel>
 
       </div>

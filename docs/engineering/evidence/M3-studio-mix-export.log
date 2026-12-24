@@ -1,4 +1,4 @@
-Studio mix export in the real application, 23 Dec 2026 (frontend/scripts/mix-export-real.mjs; 20 s of two real songs, volume at 0, exported while playing and while a track was muted).
+Studio mix export in the real application, 23 Dec 2026 (frontend/scripts/mix-export-real.mjs; 20 s of two real songs, exported while playing and while a track was muted).
 pass  the Studio's export key opens the Export page with the mix in the queue
 pass  float32.wav is written and validated  (960000 frames, true peak 5.82 dBTP, -4.97 LUFS, limiter out)
 pass  pcm24.wav is written and validated  (960000 frames, true peak -1.20 dBTP, -8.44 LUFS, limiter in)

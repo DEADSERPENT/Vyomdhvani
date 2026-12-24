@@ -1,0 +1,154 @@
+Channel presets, mixer scenes, pan, mute and solo, downmix, layout conversion, matrix decoding, speaker names and LFE in the real application, 24 Dec 2026 (frontend/scripts/finish-real.mjs, in a profile of its own, what it plays muted). Levels read back from exported files.
+pass  pan moves a track at constant power, the centre untouched  (-1.000/1.414/0.000  -0.500/1.307/0.541  0.000/1.000/1.000  0.500/0.541/1.307  1.000/0.000/1.414)
+pass  mute silences, solo leaves the soloed ones, mute wins  (1,1 0,1 1,0 1,1 0,1)
+pass  each preset that comes with it goes on the channel  (11 names, 11 different strips in the session)
+pass  your own is kept as a file
+pass  and goes on another channel as it was
+pass  deleted, its file is gone
+pass  a scene brings the mix back sample for sample  (311518 frames)
+pass  one undo takes it away again
+pass  scenes are saved with the session
+pass  twenty scenes in two seconds while it plays, no underruns  (0)
+pass  5.1 to stereo at the ITU levels, the LFE left out  (1.000,0.000,0.707,0.000,0.707,0.000)
+pass  each level as it is set  (1.000,0.000,0.501,0.316,0.000,0.000)
+pass  5.1 to 7.1: every channel on its own speaker
+pass  7.1 to 5.1 with the headroom kept is 6 dB down, where sides and backs could add up
+pass  and back to 5.1: the same samples  (192000 frames)
+pass  the LFE is silent until it is asked for, then holds only the low end  (40 Hz -14.1 dB, 1 kHz -87.7 dB)
+pass  bass management moves the lows there and out of the mains  (centre 40 Hz -24.6 dB)
+pass  a sound encoded to the back comes from the surrounds  (-0.01 dB, 90 dB over the rest)
+pass  one encoded to the centre from the centre  (-0.00 dB, 90 dB over the rest)
+pass  Ambience stays what it was: it keeps out-of-phase sound in front
+pass  a source panned over 5.1 comes from the speakers beside it  (-30°: 0, 30°: 1, 0°: 2, -110°: 4, 110°: 5, -70°: 0+4)
+pass  at one power all the way round  (1.000,1.000,1.000,1.000,1.000,1.000)
+pass  a speaker keeps the name it was given  (Balcony links,FR,FC,LFE,BL,BR)
+pass  the name is on its stem and in the manifest  (five_01_Balcony links.wav)
+pass  and the stem holds that speaker
+all checks passed
+
+The maths: cargo test --release -p session-model --test scenes; -p audio-graph --test convert; -p audio-upmix --test matrix; -p vyomdhvani-app (a_scene_is, channel_presets, a_surround_source)
+test a_change_of_the_fold_glides_without_a_step ... ok
+test five_one_to_seven_one_and_back_is_the_same_audio ... ok
+test the_stereo_fold_is_the_itu_one_and_each_level_can_be_set ... ok
+test every_layout_converts_to_every_other_and_nothing_is_lost_or_changes_sides ... ok
+test full_scale_on_every_channel_never_clips_with_the_headroom_kept ... ok
+test switching_the_decoder_while_it_plays_makes_no_click ... ok
+test a_plain_stereo_image_keeps_its_power_and_its_sides ... ok
+test each_direction_comes_back_alone_and_at_its_level ... ok
+test channels_that_came_or_went_since_are_no_obstacle ... ok
+test a_scene_brings_every_control_back_and_leaves_the_rest_alone ... ok
+test scenes_are_saved_with_the_session_and_checked ... ok
+test recalling_any_scene_in_any_routing_is_always_possible ... ok
+test commands::tests::a_surround_source_is_exported_to_other_layouts ... ok
+test strip_presets::tests::channel_presets_come_back_as_they_were_kept_and_bad_files_are_passed_over ... ok
+test studio::tests::a_scene_is_kept_recalled_undone_and_saved_with_the_session ... ok
+
+The screen in four window sizes: frontend/scripts/finish-check.mjs
+pass  1100x700: the presets open whole  (11)
+pass  1100x700: accessibility rules, the presets
+pass  1100x700: a preset sets the whole strip
+pass  1100x700: the strip is kept under a name
+pass  1100x700: a name in use asks before it is replaced
+pass  1100x700: Escape closes the presets and leaves the strip open
+pass  1100x700: and comes back as it was
+pass  1100x700: a preset can be deleted
+pass  1100x700: Escape again closes the strip
+pass  1100x700: the scenes open whole
+pass  1100x700: scenes are kept, with a name of their own when none is given  (Verse:true,Scene 1:true)
+pass  1100x700: a moved fader leaves both  (Verse:false,Scene 1:false)
+pass  1100x700: accessibility rules, the scenes
+pass  1100x700: a scene brings the fader back  (0 Verse:true,Scene 1:false)
+pass  1100x700: and the other one too  (-3)
+pass  1100x700: rename and delete  (Intro:false)
+pass  1100x700: the toolbar has room for it  ({"over":false,"right":true,"up":true,"page":true})
+pass  1100x700: the decoder is chosen
+pass  1100x700: accessibility rules, the upmix
+pass  1100x700: a 5.1 source has the downmix in place of the upmix knobs
+pass  1100x700: Original offers the levels of the fold  (null −3.0 dB,null −3.0 dB,null Off)
+pass  1100x700: a knob changes it  ({"centreDb":-3.1,"surroundDb":-3,"heightDb":-3,"lfeDb":-60,"headroom":true})
+pass  1100x700: accessibility rules, Original with a 5.1 file
+pass  1100x700: nothing in it is cut off  (0)
+pass  1100x700: Export writes it as stereo, with the levels beside it  (✓ Master WAV · 32-bit float · source rate | ✓ Stereo render WAV · 24-bit · 48 kHz · 2 channels)
+pass  1100x700: accessibility rules, Export
+pass  1100x700: no errors
+pass  1280x720: the presets open whole  (11)
+pass  1280x720: accessibility rules, the presets
+pass  1280x720: a preset sets the whole strip
+pass  1280x720: the strip is kept under a name
+pass  1280x720: a name in use asks before it is replaced
+pass  1280x720: Escape closes the presets and leaves the strip open
+pass  1280x720: and comes back as it was
+pass  1280x720: a preset can be deleted
+pass  1280x720: Escape again closes the strip
+pass  1280x720: the scenes open whole
+pass  1280x720: scenes are kept, with a name of their own when none is given  (Verse:true,Scene 1:true)
+pass  1280x720: a moved fader leaves both  (Verse:false,Scene 1:false)
+pass  1280x720: accessibility rules, the scenes
+pass  1280x720: a scene brings the fader back  (0 Verse:true,Scene 1:false)
+pass  1280x720: and the other one too  (-3)
+pass  1280x720: rename and delete  (Intro:false)
+pass  1280x720: the toolbar has room for it  ({"over":false,"right":true,"up":true,"page":true})
+pass  1280x720: the decoder is chosen
+pass  1280x720: accessibility rules, the upmix
+pass  1280x720: a 5.1 source has the downmix in place of the upmix knobs
+pass  1280x720: Original offers the levels of the fold  (null −3.0 dB,null −3.0 dB,null Off)
+pass  1280x720: a knob changes it  ({"centreDb":-3.1,"surroundDb":-3,"heightDb":-3,"lfeDb":-60,"headroom":true})
+pass  1280x720: accessibility rules, Original with a 5.1 file
+pass  1280x720: nothing in it is cut off  (0)
+pass  1280x720: Export writes it as stereo, with the levels beside it  (✓ Master WAV · 32-bit float · source rate | ✓ Stereo render WAV · 24-bit · 48 kHz · 2 channels)
+pass  1280x720: accessibility rules, Export
+pass  1280x720: no errors
+pass  1659x960: the presets open whole  (11)
+pass  1659x960: accessibility rules, the presets
+pass  1659x960: a preset sets the whole strip
+pass  1659x960: the strip is kept under a name
+pass  1659x960: a name in use asks before it is replaced
+pass  1659x960: Escape closes the presets and leaves the strip open
+pass  1659x960: and comes back as it was
+pass  1659x960: a preset can be deleted
+pass  1659x960: Escape again closes the strip
+pass  1659x960: the scenes open whole
+pass  1659x960: scenes are kept, with a name of their own when none is given  (Verse:true,Scene 1:true)
+pass  1659x960: a moved fader leaves both  (Verse:false,Scene 1:false)
+pass  1659x960: accessibility rules, the scenes
+pass  1659x960: a scene brings the fader back  (0 Verse:true,Scene 1:false)
+pass  1659x960: and the other one too  (-3)
+pass  1659x960: rename and delete  (Intro:false)
+pass  1659x960: the toolbar has room for it  ({"over":false,"right":true,"up":true,"page":true})
+pass  1659x960: the decoder is chosen
+pass  1659x960: accessibility rules, the upmix
+pass  1659x960: a 5.1 source has the downmix in place of the upmix knobs
+pass  1659x960: Original offers the levels of the fold  (null −3.0 dB,null −3.0 dB,null Off)
+pass  1659x960: a knob changes it  ({"centreDb":-3.1,"surroundDb":-3,"heightDb":-3,"lfeDb":-60,"headroom":true})
+pass  1659x960: accessibility rules, Original with a 5.1 file
+pass  1659x960: nothing in it is cut off  (0)
+pass  1659x960: Export writes it as stereo, with the levels beside it  (✓ Master WAV · 32-bit float · source rate | ✓ Stereo render WAV · 24-bit · 48 kHz · 2 channels)
+pass  1659x960: accessibility rules, Export
+pass  1659x960: no errors
+pass  2560x1300: the presets open whole  (11)
+pass  2560x1300: accessibility rules, the presets
+pass  2560x1300: a preset sets the whole strip
+pass  2560x1300: the strip is kept under a name
+pass  2560x1300: a name in use asks before it is replaced
+pass  2560x1300: Escape closes the presets and leaves the strip open
+pass  2560x1300: and comes back as it was
+pass  2560x1300: a preset can be deleted
+pass  2560x1300: Escape again closes the strip
+pass  2560x1300: the scenes open whole
+pass  2560x1300: scenes are kept, with a name of their own when none is given  (Verse:true,Scene 1:true)
+pass  2560x1300: a moved fader leaves both  (Verse:false,Scene 1:false)
+pass  2560x1300: accessibility rules, the scenes
+pass  2560x1300: a scene brings the fader back  (0 Verse:true,Scene 1:false)
+pass  2560x1300: and the other one too  (-3)
+pass  2560x1300: rename and delete  (Intro:false)
+pass  2560x1300: the toolbar has room for it  ({"over":false,"right":true,"up":true,"page":true})
+pass  2560x1300: the decoder is chosen
+pass  2560x1300: accessibility rules, the upmix
+pass  2560x1300: a 5.1 source has the downmix in place of the upmix knobs
+pass  2560x1300: Original offers the levels of the fold  (null −3.0 dB,null −3.0 dB,null Off)
+pass  2560x1300: a knob changes it  ({"centreDb":-3.1,"surroundDb":-3,"heightDb":-3,"lfeDb":-60,"headroom":true})
+pass  2560x1300: accessibility rules, Original with a 5.1 file
+pass  2560x1300: nothing in it is cut off  (0)
+pass  2560x1300: Export writes it as stereo, with the levels beside it  (✓ Master WAV · 32-bit float · source rate | ✓ Stereo render WAV · 24-bit · 48 kHz · 2 channels)
+pass  2560x1300: accessibility rules, Export
+pass  2560x1300: no errors

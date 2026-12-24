@@ -9,6 +9,7 @@ import { bridge } from "../../services/audioBridge";
 import type { MonitorState, Scope } from "../../services/types";
 import { scopePoint } from "../../visualizers/Vectorscope";
 import { Segmented } from "../ui";
+import { DownmixParams } from "./Downmix";
 
 export interface LiveStereo {
   scope: Scope | null;
@@ -58,6 +59,7 @@ export function OriginalParams({ live }: { live: LiveStereo }) {
   const track = useStore((s) => s.track);
   const check = useStore((s) => s.monitor.check);
   const { scope, image } = live;
+  const folded = !!track && track.channels > 2 && track.outputLayout === "stereo";
   const c = scope?.correlation ?? null;
   const balance = scope?.balanceDb ?? null;
   const balanceAt = balance === null ? 50 : 50 - Math.max(-12, Math.min(12, balance)) / 24 * 100;
@@ -72,10 +74,10 @@ export function OriginalParams({ live }: { live: LiveStereo }) {
     <div className="flex flex-col gap-3">
       <div>
         <div className="flex items-center justify-between gap-2">
-          <span className="label-b">Plays the file as it is</span>
-          <span className="chip text-oxide">Bit-exact path</span>
+          <span className="label-b">{folded ? "Folded to stereo" : "Plays the file as it is"}</span>
+          {!folded && <span className="chip text-oxide">Bit-exact path</span>}
         </div>
-        <p className="cap m-0 mt-1 leading-[1.6]">Nothing is moved or mixed. Press AB to compare with 3D or the upmix at the same loudness.</p>
+        <p className="cap m-0 mt-1 leading-[1.6]">{folded ? "Every channel is heard from the two speakers, at the levels below." : "Nothing is moved or mixed."} Press AB to compare with 3D or the upmix at the same loudness.</p>
       </div>
 
       <div className="hair-t pt-2.5">
@@ -87,6 +89,8 @@ export function OriginalParams({ live }: { live: LiveStereo }) {
           {fact("Out", track ? (track.outputRate / 1000).toFixed(0) : "—", "kHz")}
         </div>
       </div>
+
+      {track && track.channels > 2 && <div className="hair-t pt-2.5"><DownmixParams channels={track.channels} /></div>}
 
       <div className="hair-t pt-2.5">
         <div className="mb-1.5 flex justify-between"><span className="label">Stereo image</span><span className="cap">live</span></div>

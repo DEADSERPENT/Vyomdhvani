@@ -120,6 +120,7 @@ pub(crate) struct ModeNode {
     meters: Arc<Meters>,
     phase_warning: Arc<AtomicBool>,
     listen: Monitor,
+    fold: crate::convert::FoldSettings,
 }
 
 impl ModeNode {
@@ -149,6 +150,7 @@ impl ModeNode {
             meters,
             phase_warning,
             listen: Monitor::OFF,
+            fold: Default::default(),
         }
     }
 
@@ -195,7 +197,9 @@ impl ModeNode {
                 s.set_params(p);
                 true
             }
-            (Proc::Bypass, Mode::Bypass) => true,
+            (Proc::Bypass | Proc::Convert(_), Mode::Bypass | Mode::Upmix(_)) => {
+                std::mem::discriminant(&self.chain.mode) == std::mem::discriminant(&mode)
+            }
             _ => false,
         };
         if ok {
@@ -214,6 +218,8 @@ impl Processor for ModeNode {
         if let Some(p) = msg.downcast_ref::<GraphParams>() {
             self.listen = p.monitor;
             self.chain.set_monitor(p.monitor);
+            self.fold = p.fold;
+            self.chain.set_fold(p.fold);
             return true;
         }
         let Some(m) = msg.downcast_mut::<ModeMsg>() else {
@@ -229,6 +235,7 @@ impl Processor for ModeNode {
                 match slot.take() {
                     Some(mut new) if self.accepts(&new) => {
                         new.set_monitor(self.listen);
+                        new.set_fold(self.fold);
                         let total =
                             ((CROSSFADE_MS * 0.001 * self.sample_rate as f64) as usize).max(1);
                         let old = std::mem::replace(&mut self.chain, new);

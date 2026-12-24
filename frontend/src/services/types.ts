@@ -67,6 +67,8 @@ interface UpmixControls {
   rearHighCutHz: number;
   /** 1 leaves FL and FR as they are. */
   frontWidth: number;
+  /** What the surrounds are taken from: the ambience of any stereo recording, or surround encoded into two channels (Lt/Rt). */
+  decode?: "ambience" | "matrix";
   /** Which preset the knobs are on; the engine does not read it. */
   profile: UpmixProfile;
 }
@@ -153,6 +155,16 @@ export interface Spectrum {
   post: number[];
 }
 
+/** How channels without a speaker of their own are folded into the others, dB; -60 leaves them out. */
+export interface Downmix {
+  centreDb: number;
+  surroundDb: number;
+  heightDb: number;
+  lfeDb: number;
+  /** Turn the result down by as much as could add up, so it cannot clip. */
+  headroom: boolean;
+}
+
 export interface Params {
   gainDb: number;
   limiterEnabled: boolean;
@@ -164,6 +176,7 @@ export interface Params {
   eqSolo?: number | null;
   /** Lower the output by the loudness the EQ adds, so changes can be judged at the same level. */
   eqAutoGain?: boolean;
+  downmix?: Downmix;
 }
 
 export interface Device {

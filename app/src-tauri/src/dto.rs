@@ -10,11 +10,11 @@ use audio_engine::{
     BinauralOrbitParams, GraphParams, HrtfAvailability, PlayState, SpatialMode, Status, TrackInfo,
 };
 use audio_engine::{Motion, Room, Scene, SpaceParams};
-use audio_graph::{EqSettings, ObjectPos, ObjectsParams, MAX_OBJECTS};
+use audio_graph::{EqSettings, FoldSettings, ObjectPos, ObjectsParams, MAX_OBJECTS};
 use audio_output_wasapi::{ProbeReport, Support};
 use audio_spatial::OrbitParams;
 use audio_types::ChannelLayout;
-use audio_upmix::{LfeMode, UpmixParams};
+use audio_upmix::{Decode, LfeMode, UpmixParams};
 use serde::{Deserialize, Serialize};
 
 pub fn parse_layout(s: &str) -> Result<ChannelLayout, String> {
@@ -29,6 +29,24 @@ pub fn parse_layout(s: &str) -> Result<ChannelLayout, String> {
 
 pub fn layout_name(l: ChannelLayout) -> String {
     l.to_string()
+}
+
+/// What an upmix takes the surrounds of a stereo source from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DecodeDto {
+    #[default]
+    Ambience,
+    Matrix,
+}
+
+impl DecodeDto {
+    fn to_decode(self) -> Decode {
+        match self {
+            Self::Ambience => Decode::Ambience,
+            Self::Matrix => Decode::Matrix,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -57,6 +75,8 @@ pub enum ModeDto {
         rear_high_cut_hz: f32,
         #[serde(default = "unity")]
         front_width: f32,
+        #[serde(default)]
+        decode: DecodeDto,
     },
     BinauralOrbit {
         period_secs: f32,
@@ -75,6 +95,8 @@ pub enum ModeDto {
         rear_high_cut_hz: f32,
         #[serde(default = "unity")]
         front_width: f32,
+        #[serde(default)]
+        decode: DecodeDto,
     },
     /// A stereo song split into parts and placed around the listener. `scene` is "stage", "wide", "surround" or "dome";
     /// `room` "dry", "studio" or "hall"; `motion` "still", "drift" or "rotate"; `turn_dir` "right" or "left"; `target`
@@ -180,6 +202,7 @@ impl ModeDto {
     pub fn surround_layout(&self) -> Option<ChannelLayout> {
         match self {
             Self::Upmix { layout, .. } if layout == "7.1" => Some(ChannelLayout::Surround71),
+            Self::Upmix { layout, .. } if layout == "stereo" => Some(ChannelLayout::Stereo),
             Self::Upmix { .. } => Some(ChannelLayout::Surround51),
             _ => None,
         }
@@ -236,6 +259,7 @@ impl ModeDto {
                 rear_delay_ms,
                 rear_high_cut_hz,
                 front_width,
+                decode,
                 ..
             } => SpatialMode::Upmix(UpmixParams {
                 centre_level: *centre_level,
@@ -252,6 +276,7 @@ impl ModeDto {
                 rear_delay_ms: *rear_delay_ms,
                 rear_cut_hz: *rear_high_cut_hz,
                 front_width: *front_width,
+                decode: decode.to_decode(),
             }),
             Self::BinauralOrbit {
                 period_secs,
@@ -270,6 +295,7 @@ impl ModeDto {
                 rear_delay_ms,
                 rear_high_cut_hz,
                 front_width,
+                decode,
             } => {
                 let p = UpmixParams {
                     centre_level: *centre_level,
@@ -279,6 +305,7 @@ impl ModeDto {
                     rear_delay_ms: *rear_delay_ms,
                     rear_cut_hz: *rear_high_cut_hz,
                     front_width: *front_width,
+                    decode: decode.to_decode(),
                 };
                 if layout == "7.1" {
                     SpatialMode::VirtualSurround71(p)
@@ -400,6 +427,64 @@ pub struct ParamsDto {
     /// EQ change can be compared at the same level. See `audio_dsp::eq_loudness_change_db`.
     #[serde(default)]
     pub eq_auto_gain: bool,
+    /// How channels without a speaker of their own are folded into the others.
+    #[serde(default)]
+    pub downmix: DownmixDto,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DownmixDto {
+    pub centre_db: f32,
+    pub surround_db: f32,
+    pub height_db: f32,
+    /// The LFE channel into left and right; -60 leaves it out.
+    pub lfe_db: f32,
+    pub headroom: bool,
+}
+
+impl Default for DownmixDto {
+    fn default() -> Self {
+        let d = FoldSettings::DEFAULT;
+        Self {
+            centre_db: d.centre_db,
+            surround_db: d.surround_db,
+            height_db: d.height_db,
+            lfe_db: d.lfe_db,
+            headroom: d.headroom,
+        }
+    }
+}
+
+impl DownmixDto {
+    fn validate(&self) -> Result<(), String> {
+        for (what, v, hi) in [
+            ("centre", self.centre_db, 0.0),
+            ("surround", self.surround_db, 0.0),
+            ("height", self.height_db, 0.0),
+            ("LFE", self.lfe_db, 10.0),
+        ] {
+            within(&format!("the {what} level of the downmix"), v, -60.0, hi)?;
+        }
+        Ok(())
+    }
+
+    pub fn to_fold(self) -> FoldSettings {
+        let level = |v: f32, hi: f32| {
+            if v.is_finite() {
+                v.clamp(-60.0, hi)
+            } else {
+                -60.0
+            }
+        };
+        FoldSettings {
+            centre_db: level(self.centre_db, 0.0),
+            surround_db: level(self.surround_db, 0.0),
+            height_db: level(self.height_db, 0.0),
+            lfe_db: level(self.lfe_db, 10.0),
+            headroom: self.headroom,
+        }
+    }
 }
 
 impl ParamsDto {
@@ -414,6 +499,7 @@ impl ParamsDto {
             return Err("limiter ceiling must be within -12..0 dB".into());
         }
         self.fx.validate()?;
+        self.downmix.validate()?;
         if self.eq.len() > audio_dsp::MAX_EQ_BANDS {
             return Err(format!(
                 "at most {} EQ bands are supported",
@@ -455,6 +541,7 @@ impl ParamsDto {
             bass_management: self.bass_management,
             fx: self.fx.to_settings(),
             monitor: Default::default(),
+            fold: self.downmix.to_fold(),
         })
     }
 }

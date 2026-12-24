@@ -6,7 +6,7 @@ import puppeteer from "puppeteer-core";
 
 const exe = path.resolve(process.argv[2] ?? "../dist/Vyomdhvani.exe");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_DEVICE: "Realtek", VYOM_VOLUME: "0.05" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_DEVICE: "Realtek" }, stdio: "ignore" });
 const t0 = Date.now();
 const T0 = t0;
 const winwatch = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\//, "")), "_winwatch.ps1"), String(child.pid), "9000"], { stdio: ["ignore", "pipe", "ignore"] });

@@ -1,4 +1,4 @@
-Groups in the real application, 24 Dec 2026 (frontend/scripts/groups-real.mjs, volume at 0). Levels are read back from the exported file, in dB, for tones at 220 / 880 / 3520 Hz.
+Groups in the real application, 24 Dec 2026 (frontend/scripts/groups-real.mjs). Levels are read back from the exported file, in dB, for tones at 220 / 880 / 3520 Hz.
 pass  a VCA from the panel, its fader at -6 dB, the tracks' own faders untouched
 pass  in the export its two tracks are 6 dB down and the third is not  (-18.064 / -18.064 / -18.064 to -24.064 / -24.064 / -18.064)
 pass  its solo leaves only its tracks  (-24.064 / -24.064 / -197.392)

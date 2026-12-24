@@ -1,4 +1,4 @@
-Channel strip in the real application, 23 Dec 2026 (frontend/scripts/strip-real.mjs, two real songs, volume at 0), and in the interface at three window sizes (strip-check.mjs).
+Channel strip in the real application, 23 Dec 2026 (frontend/scripts/strip-real.mjs, two real songs), and in the interface at three window sizes (strip-check.mjs).
 pass  the songs are on their tracks
 pass  the strip opens from the mixer
 pass  the session has what the panel shows  ({"enabled":true,"thresholdDb":-30,"ratio":3,"attackMs":10,"releaseMs":120,"kneeDb":6,"makeupDb":0})

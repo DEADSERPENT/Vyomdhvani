@@ -1,4 +1,4 @@
-// Regenerates docs/reference/Vyomdhvani-screens new UI.pdf from the running interface.
+// Regenerates docs/reference/Vyomdhvani-screens UI.pdf from the running interface.
 //
 //   1. npm run dev -- --port 1421        (browser preview with the simulated audio engine)
 //   2. BASE=http://127.0.0.1:1421 node scripts/screens-pdf.mjs <out-dir>
@@ -28,16 +28,17 @@ const page = await browser.newPage();
 await page.setViewport({ width: W, height: H, deviceScaleFactor: 2 });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const clickText = (selector, re) =>
-  page.evaluate((selector, re) => {
-    const el = [...document.querySelectorAll(selector)].find((x) => new RegExp(re, "i").test((x.getAttribute("aria-label") || x.textContent).replace(/\s+/g, " ").trim()));
+// a click that finds nothing stops the run, so no page can show something else than its caption
+const clickText = async (selector, re) => {
+  const hit = await page.evaluate((selector, re) => {
+    const el = [...document.querySelectorAll(selector)].find((x) => x.getClientRects().length && [x.getAttribute("aria-label"), x.textContent].some((t) => t && new RegExp(re, "i").test(t.replace(/\s+/g, " ").trim())));
     el?.click();
     return !!el;
   }, selector, re);
+  if (!hit) throw new Error(`nothing to click: ${selector} ${re}`);
+};
 // the top bar: every section is a tab titled "NN Name"
 const nav = (n) => page.evaluate((n) => [...document.querySelectorAll("nav button")].find((x) => (x.title || "").startsWith(n))?.click(), n);
-const scrollTo = (re) => page.evaluate((re) => { [...document.querySelectorAll("h2")].find((x) => new RegExp(re, "i").test(x.textContent))?.scrollIntoView({ block: "start" }); }, re);
-const scrollPanes = (to) => page.evaluate((to) => { for (const el of document.querySelectorAll("main div")) if (el.scrollHeight > el.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(el).overflowY)) el.scrollTop = to < 0 ? el.scrollHeight : to; }, to);
 
 // A small library so the Library page has something to show. Paths are demonstration entries.
 const library = [
@@ -67,95 +68,146 @@ const snap = async (title, sub) => {
   PAGES[id] = [title, sub];
 };
 
-// Bench: idle, then playing (the signal path is the engine graph, live)
-await snap("Bench", "Idle: the first screen, before any track is loaded. Star dust drifts across the whole workspace and settles onto the still lines of a ringing tone, then re-forms into the next pattern every 2.4 seconds; it fades out on the left so the headline sits on clean ground.");
-await clickText("button", "^open$");
-await wait(2800);
-await nav("08"); await wait(1200);
-await snap("Bench", "A track playing: the programme waveform, a clickable signal path with per-stage bypass, output peak meters with compressor and limiter gain reduction, A/B original comparison at matched loudness, and source measurements.");
+const MODE = "[role=radiogroup][aria-label=Mode] [role=radio]";
+const strip = async (i) => { // open the channel strip of a channel of the full-size mixer
+  await page.evaluate((i) => [...document.querySelectorAll(".ms-ch[data-kind=audio]")][i].querySelectorAll("button").forEach((x) => { if (/strip/i.test(x.title) || /strip/i.test(x.getAttribute("aria-label") ?? "")) x.click(); }), i);
+  await page.waitForSelector(".cs-panel"); await wait(500);
+};
+const pick = (text) => page.evaluate((t) => [...document.querySelectorAll(".pre-use")].find((x) => x.querySelector("b")?.textContent === t).click(), text);
+const nudge = async (sel, key, times) => { await page.focus(sel); for (let i = 0; i < times; i++) await page.keyboard.press(key); };
 
-// Library
-await nav("03"); await wait(1400);
-await snap("Library", "Media pool: folder scan with a summary strip, search and sort, per-file play, queue and remove, the loaded-track inspector and the play queue.");
+// Opening screen
+await snap("Opening screen", "The first screen, before any track is loaded. Star dust drifts across the workspace and settles onto the still lines of a ringing tone, then re-forms into the next pattern. The first file opened leads to Spatial.");
+await clickText("button", "^open$"); await wait(2800);
 
-// Studio: empty, then eight tracks on the timeline, then the mixer with its meters running
-await nav("02"); await wait(1200);
-await snap("Studio", "Production timeline, before any audio: tempo and meter, snap and grid, the session summary, and the edit history with undo and redo.");
-for (let i = 0; i < 4; i++) { await clickText("button", "^\s*import"); await wait(450); }
-await wait(1200);
-await page.mouse.click(700, 215); await wait(400);
-await snap("Studio: arrange and mixer", "The workstation layout: eight tracks on 30 px lanes with the clip name over its waveform, a ruler with tempo, bars and time, and the mixer docked under the timeline with a strip per track (pan, mute, solo, level fader, live peak meter with peak hold) and a master meter. The splitter between them is draggable.");
-await clickText("button,[role=radio]", "^l$"); await wait(900);
-await snap("Studio: tall tracks", "The same session at the tallest lane height: the clip name sits in a bar above the waveform, and each track header has two rows with its level fader. Lane height is a three-step setting (S, M, L) that is remembered.");
-await clickText("button,[role=radio]", "^s$"); await wait(500);
-
-// Spatial lab
-await nav("01"); await wait(1400);
-await snap("Spatial lab", "The listening field in stereo: shaded speakers, level-driven waves, a dB reading per speaker, and the mode, array, parameter and preset panels beside it.");
-await clickText("[role=radio]", "5\\.1 / 7\\.1 upmix"); await wait(2800);
-await snap("Spatial lab: 5.1", "The listening field in 5.1 speaker upmix: shaded speakers, level-driven waves, a dB reading per speaker, and the output bus with a live peak per channel.");
+// 01 Spatial
+await nav("01"); await wait(1600);
+await snap("Spatial: original", "The file as it is, on the listening field: shaded speakers, level-driven waves and a dB reading per speaker, with the stereo image, phase correlation and balance measured live.");
+await clickText(MODE, "^5\\.1 / 7\\.1"); await wait(2800);
+await snap("Spatial: 5.1 / 7.1 upmix", "Stereo spread over 5.1 or 7.1 speakers, with centre, surround and decorrelation controls and the output bus with a live peak per channel.");
+await clickText("button,[role=radio]", "^matrix lt/rt$"); await wait(1500);
+await snap("Spatial: matrix decoding", "Surrounds from the Lt/Rt matrix decoder: stereo that carries encoded surround is steered back to the speakers it was mixed for.");
+await clickText(MODE, "^3d"); await wait(2800);
+await snap("Spatial: 3D", "3D: the parts of the music are placed around the listener. Choose a scene, then set its width, height, room and movement, for headphones or for speakers.");
+await clickText("[role=group] button", "^split$"); await wait(1500);
+await snap("Spatial: split view", "The 3D scene with the view from the top and from the front beside it.");
 await clickText("[role=group] button", "^head$"); await wait(1600);
-await snap("Spatial lab: head", "Listener close-up: head and neck drawn from a 3D scan; the ears light with the real left and right level.");
-await clickText("[role=group] button", "^3d$"); await wait(600);
+await snap("Spatial: head", "Listener close-up: head and neck drawn from a 3D scan; the ears light with the real left and right level.");
+await clickText("[role=group] button", "^3d$");
+await clickText(MODE, "^original"); await wait(900);
 await clickText("button,[role=radio]", "^array$"); await wait(600);
 await clickText("[role=switch]", "custom speaker array"); await wait(1500);
-await snap("Spatial lab: array", "Speaker array editor: position and routing for every speaker, with delay alignment.");
+await snap("Spatial: speaker array", "Speaker array editor: a name, position and output for every speaker, with delay alignment and bass management.");
 await clickText("[role=switch]", "custom speaker array"); await wait(600);
 await clickText("button,[role=radio]", "^parameters$"); await wait(400);
-await clickText("[role=radio]", "HRTF orbit"); await wait(3400);
-await snap("Spatial lab: HRTF orbit", "HRTF orbit for headphones: the position readout shows the engine's real azimuth and elevation, the orbit period and the wet mix, beside the output bus.");
-await scrollPanes(-1); await wait(700);
-await snap("Spatial lab: controls", "The rotary, wet/dry and bypass controls drive the spatial modes; every value takes typed entry, fine adjustment and double-click reset.");
-await scrollPanes(0);
-if (await clickText("button,[role=radio]", "^3d$")) {
-  await wait(1800);
-  await snap("Spatial lab: objects", "3D: every source is placed in space by direction and height, and rendered to headphones with the HRTF or to 5.1 and 7.1 speakers.");
-  await page.keyboard.press("Escape"); await wait(500);
-}
-await clickText("[role=radio]", "^original$"); await wait(500);
 
-// EQ, DSP, Mastering, Devices, Export
-await nav("04"); await wait(1500);
-await snap("Equaliser", "Seven-band parametric EQ with the engine-measured live spectrum (source outline, output fill), per-band solo and bypass, and auto-gain.");
-await scrollPanes(-1); await wait(1000);
-await snap("Equaliser: output", "Band selector with filter glyphs and bypass lamps, and the output stage: console fader, stereo peak meter with clip lamp, and limiter gain reduction.");
-await nav("05"); await wait(1500);
-await snap("DSP", "Effects rack: the reorderable signal chain stays pinned on the left; choose a stage and its editor opens beside it, with venues underneath.");
-await page.evaluate(() => { document.querySelector('button[aria-label="Compressor bypassed"]')?.click(); });
-await wait(700);
-await wait(1000);
-await snap("DSP: dynamics", "The compressor editor: transfer curve, measured gain-reduction meter and rotary controls with calibrated scales: logarithmic for time, bipolar for trims, wet/dry for every blend.");
-await clickText("li", "reverb"); await wait(900);
-await snap("DSP: reverb", "Choosing another stage in the chain opens its editor: the reverb with its decay, damping, pre-delay, early reflections and wet/dry knobs, and the venues under it.");
-await nav("06"); await wait(2800);
-await snap("Mastering lab", "Loudness against a delivery target, loudness history and mastering checks, with a VU meter, peak meter, spectrum analyser, vectorscope and spectrogram.");
+// 02 Studio: the timeline
+await nav("02"); await wait(1200);
+await snap("Studio: empty session", "Production timeline, before any audio: tempo and meter, snap and grid, the session summary and markers.");
+for (let i = 0; i < 4; i++) { await clickText("button", "^import"); await wait(450); }
+await wait(1200);
+await page.mouse.click(700, 215); await wait(400);
+await snap("Studio: arrange", "Eight tracks with the clip name over its waveform, a ruler with tempo, bars and time, the clip inspector, and the mixer docked under the timeline.");
+await clickText("button,[role=radio]", "^l$"); await wait(900);
+await snap("Studio: tall tracks", "The same session at the tallest lane height: the clip name sits in a bar above the waveform. Lane height is a three-step setting that is remembered.");
+await clickText("button,[role=radio]", "^s$"); await wait(500);
+
+// 02 Studio: the mixer
+await page.keyboard.press("F3"); await page.waitForSelector(".ms"); await wait(900);
+const group = async (kind, picks, name) => {
+  await page.click('button[aria-label="Group channels"]'); await page.waitForSelector(".grp-pop");
+  const rows = await page.$$(".grp-pop .grp-row");
+  for (const i of picks) await rows[i].click();
+  await wait(300);
+  if (name) await snap("Studio: grouping channels", "Pick the channels, then choose how they go together: through a group bus with its own effects, under a VCA fader, or linked so that a move on one moves all.");
+  await page.evaluate((k) => [...document.querySelectorAll(".grp-kinds button")].find((x) => x.querySelector("b").textContent === k).click(), kind); await wait(400);
+};
+await group("Group bus", [0, 1, 2], true);
+await group("VCA", [3, 4]);
+await group("Link", [5, 6]);
+for (const [i, preset] of [[0, "Kick"]]) {
+  await strip(i); await clickText(".cs-title button", "^presets$"); await page.waitForSelector(".pre-use"); await wait(300);
+  await pick(preset); await wait(500);
+  await snap("Studio: channel strip", "The strip of a track, bus or the master: input, gate, compressor, equaliser, delay, reverb and limiter in one panel, with the gain reduction live.");
+  await clickText(".cs-title button", "^presets$"); await page.waitForSelector(".pre-use"); await wait(300);
+  await snap("Studio: channel presets", "Eleven presets come with the application, and your own are kept under a name and used in any session.");
+  await page.keyboard.press("Escape"); await wait(150); await page.keyboard.press("Escape"); await wait(300);
+}
+await strip(1);
+await page.click('.cs-panel button[aria-label^="Compressor "]');
+const KEY = 'select[aria-label="Compressor key"]';
+await page.select(KEY, await page.$eval(KEY, (e) => e.options[1].value)); await wait(1200);
+await snap("Studio: sidechain", "A key on the gate and compressor of every strip: another track turns this one down, on time whatever the strips delay.");
+await page.keyboard.press("Escape"); await wait(300);
+const face = (i) => `.ms-ch[data-channel]:nth-child(${i}) .fader-face`;
+await nudge(face(1), "ArrowDown", 8); await nudge(face(3), "ArrowDown", 14); await nudge(face(4), "ArrowDown", 5); await wait(700);
+await page.evaluate(() => document.activeElement?.blur()); await wait(300);
+await snap("Studio: mixer", "The full-size mixer: tracks, group bus, VCA and master on one set of rows, with routing, effects, sends, pan, mute, solo, faders and peak meters. Tags show the groups a channel is in.");
+await page.click('button[aria-label="Mixer scenes"]'); await page.waitForSelector(".pre-keep input"); await wait(200);
+const keepScene = async (name) => { await page.type(".pre-keep input", name); await page.click(".pre-keep button"); await wait(400); };
+await keepScene("Verse");
+await page.keyboard.press("Escape"); await wait(200);
+await nudge(face(7), "ArrowDown", 6); await wait(500);
+await page.click('button[aria-label="Mixer scenes"]'); await page.waitForSelector(".pre-keep input"); await wait(200);
+await keepScene("Chorus");
+await snap("Studio: mixer scenes", "A scene keeps the whole mixer under a name and brings it back as one step that can be undone.");
+await page.keyboard.press("Escape"); await wait(300);
+await page.evaluate(() => document.activeElement?.blur());
+await page.keyboard.press("F4"); await wait(1200);
+await snap("Studio: routing", "The routing matrix: recording inputs, tracks, buses and the master, with outputs, sends and sidechain keys set by click, drag or keyboard. Connections that would loop are not offered.");
+await page.keyboard.press("F4"); await wait(400);
+
+// 03 Library
+await nav("03"); await wait(1400);
+await snap("Library", "Media pool: folder scan with a summary strip, search, ratings and tags, per-file play, queue and remove, a preview with its loudness, the loaded track and the play queue.");
+
+// 04 to 06: EQ, DSP, Mastering
+await nav("04"); await wait(1000);
+await clickText("main button", "^vocal presence$"); await wait(1500);
+await snap("Equaliser", "Seven-band parametric EQ over the engine-measured live spectrum, with solo and bypass per band, presets, and the output stage: fader, peak meter with clip lamp and limiter gain reduction.");
+await nav("05"); await wait(1000);
+await page.evaluate(() => { document.querySelector('button[aria-label="Compressor bypassed"]').click(); }); await wait(1500);
+await snap("DSP: dynamics", "Effects rack: the signal chain on the left can be reordered; the chosen stage opens beside it. Here the compressor with its transfer curve and measured gain reduction, and the venues underneath.");
+await clickText("li", "reverb"); await wait(300);
+await page.click('button[aria-label="Reverb bypassed"]'); await wait(900);
+await snap("DSP: reverb", "The reverb editor: decay, damping, pre-delay, early reflections and mix, with the venues under it.");
+await nav("06"); await wait(4500);
+await snap("Mastering", "Loudness against a delivery target, loudness history and mastering checks, with a VU meter, peak meter, spectrum analyser, vectorscope and spectrogram.");
+
+// 07 Export, 08 Bench
+await nav("07"); await wait(1500);
+await snap("Export", "Batch export: add renders of one source, each with its own format, beside the processing graph and a summary, stems per output channel, and session files. Every file is validated before it is kept.");
+await nav("08"); await wait(1200);
+await snap("Bench", "A track playing: the programme waveform, a clickable signal path with per-stage bypass, output meters with compressor and limiter gain reduction, comparison with the original at matched loudness, and source measurements.");
+
+// a surround source: the downmix, and a stereo render of it (the preview's file picker only gives stereo files)
+await page.evaluate(async () => {
+  const m = await import("/src/lib/store.ts"), s = m.store.get();
+  m.store.set({ track: { ...s.track, path: "C:\\Demo\\Room tone 5.1.wav", name: "Room tone 5.1.wav", codec: "WAV", sampleRate: 48000, bits: 24, channels: 6, layout: "5.1", outputLayout: "stereo" }, exportInputs: ["C:\\Demo\\Room tone 5.1.wav"] });
+});
+await nav("01"); await wait(1500);
+await page.waitForSelector('[role=group][aria-label="Downmix"]');
+await snap("Spatial: downmix", "A 5.1 file on stereo speakers: the centre, surrounds and LFE each have a level in the fold, with the headroom kept or not.");
+await page.evaluate(async () => { const m = await import("/src/lib/store.ts"); m.actions.addRender("stereo"); });
+await nav("07"); await wait(1200);
+await snap("Export: stereo render", "The same 5.1 file written as a stereo render, with the downmix levels beside the format.");
+
+// Devices, Guide, About, Settings
 await nav("09"); await wait(1500);
 await snap("Devices", "Render endpoints, capability probe and the channel test: click a speaker, hear its tone, confirm what you heard.");
-await nav("07"); await wait(1500);
-await snap("Export", "Export: stems (one mono WAV per output channel plus a manifest) and session files, below the format and summary panels.");
-
-// Guide, About
 await nav("10"); await wait(900);
-await clickText("button", "Equaliser and output stage"); await wait(800);
+await clickText("button", "^channel presets and mixer scenes"); await wait(800);
 await snap("Guide", "Long-form explanations, kept out of the working screens.");
-await page.evaluate(() => document.querySelector('button[aria-label="About Vyomdhvani"]')?.click());
+await page.evaluate(() => document.querySelector('button[aria-label="About Vyomdhvani"]').click());
 await wait(1000);
 await snap("About", "Product name, developer, version and copyright, with links to system information and licences.");
 await page.keyboard.press("Escape"); await wait(500);
+await nav("11"); await wait(1000);
+await snap("Settings", "Motion, audio output, saved data, session media, backups and templates, and a redacted diagnostics report that stays on the machine.");
+await page.evaluate(() => document.querySelector("details summary").click()); await wait(700);
+await snap("Settings: engine", "Real-time health of the engine: block timing, late blocks, underruns and graph changes, with the threads it runs.");
 
-// Settings: top, engine health, notices
-await nav("11"); await wait(1400);
-await snap("Settings", "Motion preference, saved data, project safety and a redacted diagnostics report that stays on the machine.");
-await page.evaluate(() => {
-  const h = [...document.querySelectorAll("span,h2,h3")].find((x) => x.textContent.trim().toLowerCase() === "engine");
-  h?.scrollIntoView({ block: "center" });
-  document.querySelector("details summary")?.click();
-});
-await wait(1000);
-await snap("Settings: engine", "Real-time health from the diagnostics worker: block timing, late blocks, underruns and graph changes, with the threads the engine runs.");
-await page.evaluate(() => { for (const el of document.querySelectorAll("main div")) el.scrollTop = 0; window.scrollTo(0, 0); });
-
-// the splash (800 x 440) and Setup (1080 x 680) windows, drawn from the real HTML
+// the splash (800 x 440) and Setup (960 x 600) windows, drawn from the real HTML
 const STATIC = [];
 const stat = async (name, title, sub, open, [w, h] = [800, 440]) => {
   const p = await browser.newPage();
@@ -173,20 +225,13 @@ await stat("splash", "Workstation splash", "Shown while the engine starts: a sig
   (p) => p.goto(fileUrl("frontend/public/splash.html") + "?p=68", { waitUntil: "load" }));
 await stat("setup-splash", "Setup splash", "Vyomdhvani Setup opens on the same splash language, with the sunset acoustic landscape.",
   (p) => p.goto(fileUrl("setup/ui/splash.html"), { waitUntil: "load" }));
-// Setup: its UI talks to the Tauri shell, so a stand-in answers with what a fresh machine reports
-const setupBridge = () => {
-  const info = { installed: false, version: "", dir: "", size_mb: 0, desktop: true, start_menu: true, assoc: true, payload_version: "0.1.0", compare: 1, default_dir: "C:\\Users\\You\\AppData\\Local\\Programs\\Vyomdhvani", payload_mb: 84, has_payload: true, webview2: true };
-  const none = () => Promise.resolve(null);
-  window.__TAURI__ = {
-    core: { invoke: (cmd) => (cmd === "get_info" ? Promise.resolve(info) : cmd === "launch_mode" ? Promise.resolve("install") : cmd === "check_running" ? Promise.resolve(false) : none()) },
-    event: { listen: () => Promise.resolve(() => {}) },
-  };
-};
-await stat("setup-welcome", "Setup", "Install, customise, update, repair, verify and uninstall from one window, per user, with no administrator rights.", async (p) => {
-  await p.evaluateOnNewDocument(setupBridge);
-  await p.goto(fileUrl("setup/ui/index.html"), { waitUntil: "load" });
-  await wait(1200);
-}, [1080, 680]);
+// Setup answers for itself when it is opened outside its own window, one address per screen
+for (const [screen, title, sub] of [
+  ["welcome", "Setup: welcome", "Install, customise, update, repair, verify and uninstall from one window."],
+  ["installing&p=62", "Setup: installing", "Each step ticks off with its own time while the backdrop re-forms."],
+  ["installed", "Setup: finished", "Installed and ready to open."],
+  ["manage", "Setup: manage", "Run again, Setup offers update, repair, modify, verify and uninstall."],
+]) await stat(`setup-${screen.split("&")[0]}`, title, sub, (p) => p.goto(`${fileUrl("setup/ui/index.html")}?screen=${screen}&still=1`, { waitUntil: "load" }).then(() => p.evaluate((n) => { if (n) { S.t0 = -1e9; P.target = P.shown = n; } }, Number(screen.split("p=")[1] ?? 0))), [960, 600]);
 
 const fontB64 = fs.readFileSync(FONT).toString("base64");
 const css = `

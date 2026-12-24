@@ -1,4 +1,4 @@
-Sidechain in the real application, 24 Dec 2026 (frontend/scripts/sidechain-real.mjs, volume at 0). Levels of an 880 Hz bass read back from the exported file, in dB: while the key sounds / between.
+Sidechain in the real application, 24 Dec 2026 (frontend/scripts/sidechain-real.mjs). Levels of an 880 Hz bass read back from the exported file, in dB: while the key sounds / between.
 pass  the strip offers the other track as the key  (Own signal,key)
 pass  the session has the key
 pass  the bass goes down 8 dB while the key sounds  (-16.99 / -16.99 to -24.90 / -17.48)

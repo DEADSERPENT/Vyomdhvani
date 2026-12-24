@@ -210,6 +210,7 @@ pub fn validate(s: &Session) -> Result<(), String> {
 
     routing_has_no_loop(s)?;
     crate::groups::check(s, &kind)?;
+    crate::scenes::check(s)?;
 
     // automation
     let mut lanes: HashSet<(&str, &str)> = HashSet::new();

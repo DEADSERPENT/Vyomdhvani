@@ -14,6 +14,17 @@ pub enum LfeMode {
     Synthetic { crossover_hz: f32, level_db: f32 },
 }
 
+/// What the surrounds of a stereo source are taken from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Decode {
+    /// Any stereo recording: its ambience goes to the surrounds.
+    #[default]
+    Ambience,
+    /// A stereo signal with surround encoded in it (Lt/Rt): what is out of phase between the sides was surround and goes back there,
+    /// what is in phase was centre. The stronger of them is steered away from the other speakers.
+    Matrix,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UpmixParams {
     /// Fraction of the correlated centre content moved to FC, 0..1.
@@ -29,6 +40,7 @@ pub struct UpmixParams {
     pub rear_cut_hz: f32,
     /// Width of FL and FR around the centre, 0.5..1.5 (1 leaves them as they are).
     pub front_width: f32,
+    pub decode: Decode,
 }
 
 impl UpmixParams {
@@ -42,6 +54,7 @@ impl UpmixParams {
             rear_delay_ms: 12.0,
             rear_cut_hz: 7500.0,
             front_width: 1.0,
+            decode: Decode::Ambience,
         }
     }
     /// More ambience.
@@ -63,6 +76,7 @@ impl UpmixParams {
             rear_delay_ms: self.rear_delay_ms.clamp(0.0, MAX_REAR_DELAY_MS),
             rear_cut_hz: self.rear_cut_hz.clamp(4000.0, 20000.0),
             front_width: self.front_width.clamp(0.5, 1.5),
+            decode: self.decode,
         }
     }
 }
@@ -174,6 +188,9 @@ pub struct Upmixer {
     plr: f32,
     w_centre: f32,
     w_amb: f32,
+    /// Matrix decoding: how much of the out-of-phase signal is steered to the surrounds, and how far the decoder is switched in.
+    w_sur: f32,
+    cur_matrix: f32,
     w_a: f32,
     /// The live controls glide toward `params` per sample, so a fast drag cannot produce zipper noise.
     cur_centre: f32,
@@ -234,6 +251,8 @@ impl Upmixer {
             plr: 0.0,
             w_centre: 0.0,
             w_amb: 0.0,
+            w_sur: 0.0,
+            cur_matrix: Self::matrix_target(&params),
             w_a: 1.0 - (-1.0 / (0.03 * sample_rate as f32)).exp(),
             side_l: SurroundPath::new(sample_rate, &SIDE_L_MS),
             side_r: SurroundPath::new(sample_rate, &SIDE_R_MS),
@@ -259,6 +278,14 @@ impl Upmixer {
         match p.lfe {
             LfeMode::Synthetic { crossover_hz, .. } => crossover_hz as f64,
             LfeMode::Off => 120.0,
+        }
+    }
+
+    fn matrix_target(p: &UpmixParams) -> f32 {
+        if p.decode == Decode::Matrix {
+            1.0
+        } else {
+            0.0
         }
     }
 
@@ -306,6 +333,7 @@ impl Upmixer {
         let och = positions.len();
         let p = self.params;
         let lfe_target = Self::lfe_target(&p);
+        let matrix = Self::matrix_target(&p);
         let rate = self.sample_rate;
         let delay_target = p.rear_delay_ms * 0.001 * rate as f32;
         let cut_target = OnePoleLp::coefficient(rate, p.rear_cut_hz);
@@ -338,14 +366,31 @@ impl Upmixer {
                 (0.0, 0.0)
             };
 
+            self.cur_matrix += self.w_a * (matrix - self.cur_matrix);
+            if (self.cur_matrix - matrix).abs() < 1e-4 {
+                self.cur_matrix = matrix;
+            }
+
             // Centre weight: only correlated, balanced (centre-panned) material.
-            let target_c = rho.clamp(0.0, 1.0).powi(2) * balance;
+            let mut target_c = rho.clamp(0.0, 1.0).powi(2) * balance;
+            if matrix > 0.0 {
+                // where the sound was before it was encoded: between the sides, and between front (in phase) and back (out of phase)
+                let both = self.pll + self.prr;
+                let (sides, depth) = if both > 1e-10 {
+                    ((self.pll - self.prr).abs() / both, 2.0 * self.plr / both)
+                } else {
+                    (1.0, 0.0)
+                };
+                target_c = (1.0 - sides) * 0.5 * (1.0 + depth);
+                self.w_sur += self.w_a * ((1.0 - sides) * 0.5 * (1.0 - depth) - self.w_sur);
+            }
             // Ambience weight: balanced content, muted as the signal turns anti-phase.
             let guard = ((rho + 1.0) / 0.7).clamp(0.0, 1.0);
             let target_a = balance * guard;
             self.w_centre += self.w_a * (target_c - self.w_centre);
             self.w_amb += self.w_a * (target_a - self.w_amb);
-            self.phase_warning = rho < -0.5 && denom > 1e-6;
+            // out of phase is what a surround sound looks like once encoded: only a plain stereo source is warned about
+            self.phase_warning = matrix == 0.0 && rho < -0.5 && denom > 1e-6;
 
             let m = 0.5 * (l + r);
             let s = 0.5 * (l - r);
@@ -353,15 +398,20 @@ impl Upmixer {
             // Move a fraction `e` of the mid out of the fronts; FC gain keeps power for mono.
             let e = (self.w_centre * self.cur_centre).min(1.0);
             let fc = (2.0 * e * (2.0 - e)).sqrt() * m;
-            let mut fl = l - e * m;
-            let mut fr = r - e * m;
+            // the same for the out-of-phase part and the surrounds, when decoding a matrix
+            let x = self.cur_matrix;
+            let es = (self.w_sur * self.cur_surround).min(1.0) * x;
+            let mut fl = l - e * m - es * s;
+            let mut fr = r - e * m + es * s;
             let widen = (self.cur_width - 1.0) * 0.5 * (fl - fr);
             fl += widen;
             fr -= widen;
 
             // the ambience is delayed once and shared by every surround path; a moving delay is read between samples
             let len = self.delay.len();
-            self.delay[self.delay_pos] = s * self.w_amb;
+            // decoded surround keeps its power: each side carries half of it
+            let decoded = (es * (2.0 - es)).max(0.0).sqrt();
+            self.delay[self.delay_pos] = s * (self.w_amb * (1.0 - x) + decoded * x);
             let back = self.cur_delay.clamp(0.0, (len - 2) as f32);
             let whole = back as usize;
             let part = back - whole as f32;
@@ -370,9 +420,11 @@ impl Upmixer {
             self.delay_pos = (self.delay_pos + 1) % len;
 
             let cut = self.cur_cut;
-            let amb = late * self.cur_surround;
+            let amb = late * (self.cur_surround * (1.0 - x) + x);
+            // the ambience of the two sides is opposite, a decoded surround is one signal
+            let amb_r = amb * (2.0 * x - 1.0);
             let sl = self.side_l.tick(amb, self.cur_decor, cut);
-            let sr = self.side_r.tick(-amb, self.cur_decor, cut);
+            let sr = self.side_r.tick(amb_r, self.cur_decor, cut);
             if let Some(top) = height.get_mut(frame * 2..frame * 2 + 2) {
                 top[0] = self.top_l.tick(late * level, 1.0, cut);
                 top[1] = self.top_r.tick(-late * level, 1.0, cut);
@@ -405,7 +457,7 @@ impl Upmixer {
                     }
                     SpeakerPosition::BackRight => {
                         self.rear_r
-                            .tick(-amb, (self.cur_decor + 0.15).min(1.0), cut)
+                            .tick(amb_r, (self.cur_decor + 0.15).min(1.0), cut)
                             * 0.6
                     }
                     // the upmix targets have no overhead speakers

@@ -1,4 +1,4 @@
-// Effects on buses in the real application, volume at 0: returns from the menu, sends, the tail after the last clip, the export.
+// Effects on buses in the real application, the speakers muted: returns from the menu, sends, the tail after the last clip, the export.
 //   node scripts/fx-real.mjs <exe> <folder for the test tones and exports>
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -10,7 +10,7 @@ let bad = 0;
 const check = (n, ok, d = "") => { console.log(`${ok ? "pass" : "FAIL"}  ${n}${d ? `  (${d})` : ""}`); if (!ok) bad++; };
 const recovery = path.join(process.env.APPDATA ?? "", "dev.vyomdhvani.studio", "recovery-studio");
 if (fs.existsSync(recovery) && fs.readdirSync(recovery).length) { console.log("unsaved work is waiting; nothing was started"); process.exit(3); }
-const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1", VYOM_VOLUME: "0" }, stdio: "ignore" });
+const child = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", VYOM_NO_AUTOPLAY: "1" }, stdio: "ignore" });
 try {
   let page;
   for (let i = 0; i < 80 && !page; i++) {
@@ -45,6 +45,8 @@ try {
   await inv("studio_do", { op: { op: "setStrip", id: by("Reverb").id, strip: { ...by("Reverb").strip, reverb: { ...by("Reverb").strip.reverb, decaySecs: 6 } } } });
   await inv("studio_prepare");
   const lvl = (id) => page.evaluate((id) => parseFloat(document.querySelector(`[data-channel="${id}"] .ms-sides .mx-meter`).style.getPropertyValue("--lvl")), id);
+  // what is played is not heard: this mutes the speakers only, not the session or an export
+  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_monitor", { check: "off", solo: 0, mute: 0xffff }));
   await page.evaluate(() => document.querySelector('button[aria-label="Play"]')?.click());
   await wait(1500);
   const during = [await lvl(song.id), await lvl(by("Reverb").id), await lvl(by("Delay").id), await lvl(by("Parallel").id)];

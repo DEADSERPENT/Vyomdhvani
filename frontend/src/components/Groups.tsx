@@ -12,15 +12,16 @@ const LINKS: { id: keyof GroupLinks; name: string }[] = [
 ];
 
 /** A panel over the mixer, beside what opened it. Escape or a press outside closes it. */
-function Pop({ anchor, label, onClose, children }: { anchor: HTMLElement; label: string; onClose: () => void; children: React.ReactNode }) {
+export function Pop({ anchor, label, onClose, children }: { anchor: HTMLElement; label: string; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose(); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { onClose(); anchor.focus(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); anchor.focus(); } };
     window.addEventListener("pointerdown", down);
-    window.addEventListener("keydown", key);
+    // before the panel under it, which closes on the same key
+    window.addEventListener("keydown", key, true);
     ref.current?.querySelector<HTMLElement>("button, input")?.focus();
-    return () => { window.removeEventListener("pointerdown", down); window.removeEventListener("keydown", key); };
+    return () => { window.removeEventListener("pointerdown", down); window.removeEventListener("keydown", key, true); };
   }, [anchor, onClose]);
   const r = anchor.getBoundingClientRect(), W = 292;
   const left = Math.max(8, Math.min(window.innerWidth - W - 8, r.left + r.width / 2 - W / 2));

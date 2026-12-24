@@ -708,6 +708,16 @@ button.ms-title { cursor: pointer; }
 .grp-row i { flex: none; width: 4px; height: 14px; border-radius: 1px; }
 .grp-row .truncate { flex: 1; line-height: 1.4; }
 .grp-row .num { font-size: 10.5px; color: var(--color-bone-dim); }
+.pre-head { padding: 8px 12px 3px; font: 600 10.5px/1 var(--font-sans); color: var(--color-bone-dim); }
+.pre-row { display: flex; align-items: center; gap: 2px; min-height: 30px; padding-right: 8px; }
+.pre-row:hover { background: #38342c; }
+.pre-row[data-on="true"] { box-shadow: inset 2px 0 0 var(--color-signal); }
+.pre-use { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 30px; padding: 5px 12px; border: 0; background: none; text-align: left; font: 400 11.5px/1.25 var(--font-sans); color: var(--color-bone-dim); cursor: pointer; }
+.pre-use b { font-weight: 600; font-size: 12.5px; color: var(--color-bone); }
+.pre-use:focus-visible { outline: 2px solid var(--color-amber); outline-offset: -2px; }
+.pre-row .tl-x:disabled { opacity: .3 !important; cursor: default; }
+.pre-none { margin: 0; padding: 10px 12px; font: 400 12px/1.45 var(--font-sans); color: var(--color-bone-dim); }
+.pre-keep { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--c-edge); }
 .grp-kinds { border-top: 1px solid var(--c-edge); padding: 4px; }
 .grp-kinds button { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 6px 8px; border: 0; border-radius: 3px; background: none; text-align: left; font: 400 11.5px/1.25 var(--font-sans); color: var(--color-bone-dim); cursor: pointer; }
 .grp-kinds button b { font-weight: 600; font-size: 12.5px; color: var(--color-bone); }

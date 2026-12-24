@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BypassSwitch, Knob } from "../controls";
 import { actions, useStore } from "../lib/store";
+import { StripPresets } from "./StripPresets";
 import { cleanStrip, defaultStrip, keySources, switchSection, type StripBand, type StudioStrip, type StudioTrack } from "../lib/studio";
 
 const db = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} dB`;
@@ -95,6 +96,7 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
       <div className="cs-title">
         <span className="cs-dot" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{t.name} · Channel strip</span>
+        <StripPresets strip={s} onChange={(edit) => change(edit, true)} />
         <button type="button" className="btn btn-sm" onClick={() => change(defaultStrip, true)}>Reset strip</button>
         <button type="button" className="tl-x !opacity-100" aria-label="Close the channel strip" title="Close (Esc)" onClick={onClose}><X size={13} /></button>
       </div>
