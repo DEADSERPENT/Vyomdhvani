@@ -3,8 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { Fader, Knob } from "../controls";
 import { actions } from "../lib/store";
-import { BUS_KINDS, type StudioDoc, type StudioTrack } from "../lib/studio";
+import { BUS_KINDS, busesFor, type StudioDoc, type StudioTrack } from "../lib/studio";
 import { ChannelStrip, stripInUse } from "./ChannelStrip";
+import { GroupTags, VcaStrip, vcasOf } from "./Groups";
 import { useMeters, type Register } from "./meters";
 
 /** A channel meter: the ladder is filled by the mixer's poll (it writes the level straight to the element, so nothing re-renders at 25 Hz). */
@@ -84,8 +85,7 @@ function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: St
 }
 
 /** Where a track or bus goes, and what it sends. */
-function Routing({ t, buses, onStrip }: { t: StudioTrack; buses: StudioTrack[]; onStrip: () => void }) {
-  const options = buses.filter((b) => b.id !== t.id);
+function Routing({ t, options, onStrip }: { t: StudioTrack; options: StudioTrack[]; onStrip: () => void }) {
   return (
     <div className="mx-route">
       <select
@@ -153,8 +153,10 @@ export function SendsKey({ t, buses }: { t: StudioTrack; buses: StudioTrack[] })
   );
 }
 
-function Strip({ t, index, faderH, selected, register, compact, buses, onStrip }: { t: StudioTrack; index: number; faderH: number; selected: boolean; register: Register; compact: boolean; buses: StudioTrack[]; onStrip: () => void }) {
+function Strip({ doc, t, index, faderH, selected, register, compact, onStrip }: { doc: StudioDoc; t: StudioTrack; index: number; faderH: number; selected: boolean; register: Register; compact: boolean; onStrip: () => void }) {
   const isBus = t.kind === "bus";
+  // only the buses that do not already feed this channel: anything else would be a loop
+  const open = busesFor(doc, t.id);
   const [gain, setGain] = useSettled(t.gainDb, (v) => { if (v !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }); });
   const [pan, setPan] = useSettled(t.pan, (v) => { if (v !== t.pan) void actions.studioOp({ op: "setTrack", id: t.id, pan: v }); });
   return (
@@ -163,9 +165,10 @@ function Strip({ t, index, faderH, selected, register, compact, buses, onStrip }
       <div className="mx-name">
         <span className="num text-[9px] text-faint">{isBus ? "BUS" : String(index + 1).padStart(2, "0")}</span>
         <span className="truncate text-[12.5px] text-bone" title={t.name}>{t.name}</span>
+        <GroupTags doc={doc} t={t} />
         {isBus && <button type="button" className="tl-x !opacity-100" aria-label={`Delete bus ${t.name}`} title="Delete the bus" onClick={() => void actions.studioOp({ op: "removeBus", id: t.id })}><X size={11} /></button>}
       </div>
-      <Routing t={t} buses={buses} onStrip={onStrip} />
+      <Routing t={t} options={open} onStrip={onStrip} />
       <div className="mx-pan">
         <Knob
           label="Pan" value={pan} min={-1} max={1} step={0.01} defaultValue={0} bipolar size={compact ? 26 : 42} inline={compact}
@@ -174,7 +177,7 @@ function Strip({ t, index, faderH, selected, register, compact, buses, onStrip }
       </div>
       <div className="mx-ms">
         <button type="button" className="tl-ms" aria-pressed={t.mute} data-on={t.mute} title="Mute track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, mute: !t.mute })}>M</button>
-        {!isBus && <SendsKey t={t} buses={buses} />}
+        {(!isBus || open.length > 0) && <SendsKey t={t} buses={open} />}
         {!isBus && <button type="button" className="tl-ms" aria-pressed={t.solo} data-on={t.solo} data-tone="solo" title="Solo track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, solo: !t.solo })}>S</button>}
       </div>
       <div className="mx-fader">
@@ -221,8 +224,9 @@ export function Mixer({ doc, selectedTrack, compact = false }: { doc: StudioDoc;
   return (
     <div ref={box} className="mx-scroll" data-testid="mixer" data-compact={compact}>
       <div className="mx-row">
-        {tracks.map((t, i) => <Strip key={t.id} t={t} index={i} faderH={faderH} selected={t.id === selectedTrack} register={register} compact={compact} buses={buses} onStrip={() => setOpen(t.id)} />)}
-        {buses.map((t, i) => <Strip key={t.id} t={t} index={i} faderH={faderH} selected={false} register={register} compact={compact} buses={buses} onStrip={() => setOpen(t.id)} />)}
+        {tracks.map((t, i) => <Strip key={t.id} doc={doc} t={t} index={i} faderH={faderH} selected={t.id === selectedTrack} register={register} compact={compact} onStrip={() => setOpen(t.id)} />)}
+        {buses.map((t, i) => <Strip key={t.id} doc={doc} t={t} index={i} faderH={faderH} selected={false} register={register} compact={compact} onStrip={() => setOpen(t.id)} />)}
+        {vcasOf(doc).map((g, i) => <VcaStrip key={g.id} doc={doc} g={g} index={i} faderH={faderH} />)}
         <div className="mx-strip mx-master" style={{ ["--track" as string]: "#ff5a36" }}>
           <span className="mx-bar" aria-hidden />
           <div className="mx-name"><span className="label-b text-[10px]">Master</span></div>

@@ -1,0 +1,22 @@
+Groups in the real application, 24 Dec 2026 (frontend/scripts/groups-real.mjs, volume at 0). Levels are read back from the exported file, in dB, for tones at 220 / 880 / 3520 Hz.
+pass  a VCA from the panel, its fader at -6 dB, the tracks' own faders untouched
+pass  in the export its two tracks are 6 dB down and the third is not  (-18.064 / -18.064 / -18.064 to -24.064 / -24.064 / -18.064)
+pass  its solo leaves only its tracks  (-24.064 / -24.064 / -197.392)
+pass  taking it away leaves the sound the same  (-24.064 / -24.064 / -18.064)
+pass  a linked fader takes the other with it by the same amount  (-6,-9,-3)
+pass  a group bus takes two tracks and the sound is the same  (-24.064 / -27.064 / -21.064)
+pass  the groups are saved with the session
+pass  and it sounds as it did  (-27.064 / -30.064 / -24.064)
+pass  it plays with no underruns  (0)
+all checks passed
+
+The maths: cargo test --release -p audio-timeline --test strip
+test groups_are_saved_and_checked ... ok
+test linked_channels_follow_and_keep_what_they_differ_by ... ok
+test a_vca_moves_its_members_together_and_leaves_their_balance_and_automation ... ok
+test soloing_a_vca_is_soloing_what_it_holds ... ok
+test taking_a_vca_away_does_not_change_the_sound ... ok
+
+The edits: cargo test --release -p vyomdhvani-app
+test studio::tests::channels_are_grouped_through_a_bus_under_a_vca_and_by_a_link ... ok
+32 full strips and a return with delay and reverb: 40 % of the block, a jump 89 ms

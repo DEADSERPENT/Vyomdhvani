@@ -3,7 +3,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { studioMockReset } from "../services/studioMock";
 import { actions, store } from "./store";
-import { findClip, type StudioDoc } from "./studio";
+import { busesFor, defaultStrip, findClip, groupsOf, keySources, type StudioDoc } from "./studio";
 
 const clips = (d: StudioDoc) => d.tracks.flatMap((t) => t.clips);
 
@@ -118,5 +118,100 @@ describe("colour, folders, notes and versions of a track", () => {
     expect(store.get().foldedFolders).toEqual([bus.id]);
     actions.toggleFolder(bus.id);
     expect(store.get().foldedFolders).toEqual([]);
+  });
+});
+
+describe("groups", () => {
+  const op = (o: Parameters<typeof actions.studioOp>[0]) => actions.studioOp(o);
+  const doc = () => store.get().studio!;
+  const start = async () => { await actions.studioImport(["C:\\Audio\\Kick.wav", "C:\\Audio\\Snare.wav", "C:\\Audio\\Vox.wav"]); return doc().tracks.slice(0, 3).map((t) => t.id); };
+
+  it("sends channels through one bus in one step", async () => {
+    const [a, b] = await start();
+    await op({ op: "groupNew", kind: "bus", tracks: [a, b], name: "Drums" });
+    const bus = doc().tracks.find((t) => t.name === "Drums")!;
+    expect(doc().tracks.map((t) => t.output)).toEqual([bus.id, bus.id, null, null, null]);
+    await actions.studioUndo();
+    expect(doc().tracks).toHaveLength(4);
+  });
+
+  it("a VCA keeps its own level, hands it over when it is taken away, and marks its channels", async () => {
+    const [a, b] = await start();
+    await op({ op: "groupNew", kind: "vca", tracks: [a, b] });
+    await op({ op: "groupNew", kind: "link", tracks: [a, b] });
+    expect(groupsOf(doc(), a).map((x) => x.tag)).toEqual(["V1", "L1"]);
+    await op({ op: "groupSet", id: doc().groups[0].id, gainDb: -5 });
+    expect(doc().tracks[0].gainDb).toBe(0);
+    await op({ op: "groupRemove", id: doc().groups[0].id });
+    expect(doc().tracks.map((t) => t.gainDb)).toEqual([-5, -5, 0, 0]);
+  });
+
+  it("linked channels move together, keep their difference and stop at the top together", async () => {
+    const [a, b, c] = await start();
+    await op({ op: "setTrack", id: b, gainDb: -4 });
+    await op({ op: "groupNew", kind: "link", tracks: [a, b] });
+    await op({ op: "setTrack", id: b, gainDb: 6 });
+    expect(doc().tracks.map((t) => t.gainDb)).toEqual([6, 2, 0, 0]);
+    await op({ op: "setTrack", id: a, mute: true });
+    expect(doc().tracks.map((t) => t.mute)).toEqual([true, true, false, false]);
+    // linking one of them elsewhere takes it out of the first link, which is then gone
+    await op({ op: "groupNew", kind: "link", tracks: [b, c] });
+    expect(doc().groups.map((g) => g.members)).toEqual([[b, c]]);
+  });
+});
+
+describe("sidechain", () => {
+  const op = (o: Parameters<typeof actions.studioOp>[0]) => actions.studioOp(o);
+  const doc = () => store.get().studio!;
+  const names = (id: string) => keySources(doc(), id).map((t) => t.name);
+  const keyed = (key: string) => { const s = defaultStrip(); return { ...s, comp: { ...s.comp, enabled: true, key } }; };
+
+  it("offers every channel but the ones the signal ends up in", async () => {
+    await actions.studioImport(["C:\\Audio\\Kick.wav", "C:\\Audio\\Bass.wav", "C:\\Audio\\Vox.wav"]);
+    const [kick, bass, vox] = doc().tracks.map((t) => t.id);
+    await op({ op: "groupNew", kind: "bus", tracks: [bass], name: "Low" });
+    expect(names(bass)).toEqual(["Kick", "Vox"]);
+    expect(names("master")).toEqual(["Kick", "Bass", "Vox", "Low"]);
+    // the kick keys the bass, so neither the bass nor its bus can key the kick
+    await op({ op: "setStrip", id: bass, strip: keyed(kick) });
+    expect(names(kick)).toEqual(["Vox"]);
+    expect(names(vox)).toEqual(["Kick", "Bass", "Low"]);
+  });
+
+  it("switches off what a deleted channel controlled, and undo brings both back", async () => {
+    await actions.studioImport(["C:\\Audio\\Kick.wav", "C:\\Audio\\Bass.wav"]);
+    const [kick, bass] = doc().tracks.map((t) => t.id);
+    const comp = () => doc().tracks.find((t) => t.id === bass)!.strip!.comp;
+    await op({ op: "setStrip", id: bass, strip: keyed(kick) });
+    await op({ op: "removeTrack", id: kick });
+    expect(comp()).toMatchObject({ enabled: false, key: null });
+    await actions.studioUndo();
+    expect(comp()).toMatchObject({ enabled: true, key: kick });
+  });
+});
+
+describe("routing", () => {
+  const op = (o: Parameters<typeof actions.studioOp>[0]) => actions.studioOp(o);
+  const doc = () => store.get().studio!;
+
+  it("offers a channel only the buses that do not already feed it, and refuses the rest", async () => {
+    await actions.studioImport(["C:\\Audio\\Kick.wav"]);
+    for (const name of ["Drums", "Room", "Glue"]) await op({ op: "addBus", name });
+    const [kick, drums, room, glue] = doc().tracks.map((t) => t.id);
+    const names = (id: string) => busesFor(doc(), id).map((t) => t.name);
+    expect(names(kick)).toEqual(["Drums", "Room", "Glue"]);
+    await op({ op: "setRoute", id: drums, output: room });
+    await op({ op: "setSend", id: room, target: glue });
+    expect(names(drums)).toEqual(["Room", "Glue"]);
+    expect(names(room)).toEqual(["Glue"]);
+    expect(names(glue)).toEqual([]);
+    // a key counts too: the room listens to the kick, so nothing the room feeds can feed the kick, and the kick may go anywhere
+    const s = defaultStrip();
+    await op({ op: "setStrip", id: drums, strip: { ...s, comp: { ...s.comp, key: kick } } });
+    expect(names(kick)).toEqual(["Drums", "Room", "Glue"]);
+    const before = JSON.stringify(doc().tracks);
+    await op({ op: "setRoute", id: glue, output: drums });
+    await op({ op: "setSend", id: glue, target: room });
+    expect(JSON.stringify(doc().tracks)).toBe(before);
   });
 });

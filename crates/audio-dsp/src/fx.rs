@@ -438,6 +438,12 @@ impl Compressor {
     }
 }
 
+/// Linked detection: the loudest channel of a frame.
+#[inline]
+fn loudest(frame: &[f32]) -> f64 {
+    frame.iter().fold(0.0f64, |m, s| m.max((*s as f64).abs()))
+}
+
 impl Compressor {
     /// The static curve: gain reduction in dB (0 or negative) for an input level in dB.
     pub fn static_reduction_db(&self, level_db: f64) -> f64 {
@@ -447,6 +453,38 @@ impl Compressor {
     /// Process interleaved audio in place.
     pub fn process_block(&mut self, buf: &mut [f32]) {
         Effect::process(self, buf);
+    }
+
+    /// Process interleaved audio in place, turned down by the level of `key` instead of its own: a sidechain. `key` has the same
+    /// layout, and what is missing at its end counts as silence.
+    pub fn process_keyed(&mut self, buf: &mut [f32], key: &[f32]) {
+        let mut key = key.chunks_exact(self.ch);
+        for frame in buf.chunks_exact_mut(self.ch) {
+            let g = self.gain_for(key.next().map_or(0.0, loudest));
+            for s in frame {
+                *s = (*s as f64 * g) as f32;
+            }
+        }
+    }
+
+    /// Move one frame on, with the detector hearing `peak`; returns the gain to apply.
+    #[inline]
+    fn gain_for(&mut self, peak: f64) -> f64 {
+        // instant attack, release-shaped decay
+        self.env = peak.max(self.env * self.env_rel);
+        let level_db = if self.env > 1e-9 {
+            20.0 * self.env.log10()
+        } else {
+            -180.0
+        };
+        let target = self.reduction_db(level_db);
+        let coef = if target < self.gr_db {
+            self.att
+        } else {
+            self.rel
+        };
+        self.gr_db = flush(self.gr_db + (target - self.gr_db) * coef);
+        db_to_lin(self.gr_db + self.makeup)
     }
 
     /// Gain reduction currently applied, in dB (0 or negative).
@@ -462,22 +500,7 @@ impl Compressor {
 impl Effect for Compressor {
     fn process(&mut self, buf: &mut [f32]) {
         for frame in buf.chunks_exact_mut(self.ch) {
-            // Linked detector: loudest channel, instant attack, release-shaped decay.
-            let peak = frame.iter().fold(0.0f64, |m, s| m.max((*s as f64).abs()));
-            self.env = peak.max(self.env * self.env_rel);
-            let level_db = if self.env > 1e-9 {
-                20.0 * self.env.log10()
-            } else {
-                -180.0
-            };
-            let target = self.reduction_db(level_db);
-            let coef = if target < self.gr_db {
-                self.att
-            } else {
-                self.rel
-            };
-            self.gr_db = flush(self.gr_db + (target - self.gr_db) * coef);
-            let g = db_to_lin(self.gr_db + self.makeup);
+            let g = self.gain_for(loudest(frame));
             for s in frame {
                 *s = (*s as f64 * g) as f32;
             }
@@ -1313,6 +1336,26 @@ mod tests {
 
     fn db_amp(d: f64) -> f64 {
         10f64.powf(d / 20.0)
+    }
+
+    #[test]
+    fn a_compressor_keyed_by_its_own_signal_is_the_plain_compressor() {
+        let x: Vec<f32> = (0..9600)
+            .map(|i| (i as f32 * 0.07).sin() * (i as f32 / 9600.0))
+            .collect();
+        let set = CompSettings {
+            enabled: true,
+            threshold_db: -30.0,
+            makeup_db: 3.0,
+            ..FxSettings::OFF.comp
+        };
+        let (mut a, mut b) = (Compressor::new(48000, 2), Compressor::new(48000, 2));
+        a.set(&set);
+        b.set(&set);
+        let (mut plain, mut keyed) = (x.clone(), x.clone());
+        a.process_block(&mut plain);
+        b.process_keyed(&mut keyed, &x);
+        assert!(plain == keyed && plain != x);
     }
 
     #[test]

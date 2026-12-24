@@ -224,8 +224,11 @@ function persist(s: State) {
 
 const saved = loadSaved();
 
+/** The application opens on the Bench's "Put a signal on the bench" screen. The first file opened there leads on to Spatial. */
+let opening = true;
+
 let state: State = {
-  page: "spatial",
+  page: "bench",
   guideTopic: "overview",
   queue: (saved as { queue?: string[] }).queue ?? [],
   queueIndex: -1,
@@ -558,7 +561,7 @@ export const actions = {
     else if (s.page === "spatial" && s.layoutActive && s.layoutFuture.length > 0) actions.layoutRedo();
     else actions.redo();
   },
-  setPage: (page: PageId) => store.set({ page }),
+  setPage: (page: PageId) => { opening = false; store.set({ page }); },
   // ---- playback queue: every opened track stays, in order, until it is removed
   queueTouch(path: string) {
     const { queue } = store.get();
@@ -1358,7 +1361,9 @@ export const actions = {
     const track = await guarded("Loading", () => bridge.loadTrack(chosen));
     if (!track) return;
     actions.exitAb();
-    store.set({ track, waveform: null, analysis: null, analyzing: true });
+    const from = store.get().page;
+    store.set({ track, waveform: null, analysis: null, analyzing: true, page: opening && from === "bench" ? "spatial" : from });
+    opening = false;
     actions.queueTouch(track.path);
     if (!store.get().exportInputs.includes(track.path)) store.set({ exportInputs: [track.path, ...store.get().exportInputs] });
     void bridge

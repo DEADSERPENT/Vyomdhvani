@@ -1,0 +1,128 @@
+Routing matrix in the real application, 24 Dec 2026 (frontend/scripts/routing-real.mjs, volume at 0). Levels of a 220 Hz and an 880 Hz track read back from the exported file, in dB.
+pass  a drag in the application routes the track to the bus
+pass  the mix is the same through a bus at unity  (-16.99 / -16.99 to -16.99 / -16.99)
+pass  the bus fader moves only what goes through it  (-22.99 / -16.99)
+pass  a bus goes to a bus and a track sends to it
+pass  the send adds what it should, on the same sample  (-22.99 / -13.46)
+pass  saved and reopened with the same routing
+pass  every loop is refused by name  (that would make a routing loop: Drums would feed back into itself)
+pass  and nothing has changed
+pass  it is still playing
+pass  with no underruns  (0)
+all checks passed
+
+The maths: cargo test --release -p audio-timeline --test routing; -p vyomdhvani-app gate_rg13
+test an_engine_handed_a_loop_keeps_everything_else_sounding ... ok
+test a_chain_of_every_bus_a_session_would_use_is_built_and_stays_in_time ... ok
+test gate_rg13_every_routing_sounds_as_its_paths_and_every_loop_is_refused ... ok
+test studio::tests::gate_rg13_a_loop_is_refused_and_the_sound_goes_on ... ok
+
+The screen in four window sizes: frontend/scripts/routing-check.mjs
+pass  1100x620: three buses were added  (Second Take,Third Take,Track 3,Bus 1,Bus 2,Bus 3)
+pass  1100x620: every track starts at the master
+pass  1100x620: a click routes a track to a bus, and it leaves the master
+pass  1100x620: a wire follows the drag
+pass  1100x620: a drag onto a bus routes the track there
+pass  1100x620: dragging it there again changes nothing
+pass  1100x620: a bus can send to a bus, and the send is open to edit
+pass  1100x620: its level moves  (−4.0)
+pass  1100x620: it can be taken before the fader
+pass  1100x620: cells that would loop are not offered, through any path
+pass  1100x620: dropping on one says why and changes nothing
+pass  1100x620: the whole way out is spelled out  (Second Take  →  Bus 1  →  Bus 2  →  Master  →  Speakers)
+pass  1100x620: Escape calls a drag off
+pass  1100x620: the grid is one stop for the Tab key
+pass  1100x620: the arrows move along the row  (Send Second Take to Bus 1)
+pass  1100x620: and down the column  (Send Third Take to Bus 1)
+pass  1100x620: Enter makes a send and Delete takes it away
+pass  1100x620: choosing an input arms the track, and none disarms it
+pass  1100x620: it fits the window and no cell is cut  ({"in":true,"cut":[]})
+pass  1100x620: accessibility rules, outputs and sends
+pass  1100x620: a key is made and its section is on
+pass  1100x620: what it keys can no longer key it
+pass  1100x620: accessibility rules, sidechain
+pass  1100x620: and it is taken away again
+pass  1100x620: the mixer offers only destinations that do not loop  (Master)
+pass  1100x620: F4 goes there and back
+pass  1100x620: no errors
+pass  1280x680: three buses were added  (Second Take,Third Take,Track 3,Bus 1,Bus 2,Bus 3)
+pass  1280x680: every track starts at the master
+pass  1280x680: a click routes a track to a bus, and it leaves the master
+pass  1280x680: a wire follows the drag
+pass  1280x680: a drag onto a bus routes the track there
+pass  1280x680: dragging it there again changes nothing
+pass  1280x680: a bus can send to a bus, and the send is open to edit
+pass  1280x680: its level moves  (−4.0)
+pass  1280x680: it can be taken before the fader
+pass  1280x680: cells that would loop are not offered, through any path
+pass  1280x680: dropping on one says why and changes nothing
+pass  1280x680: the whole way out is spelled out  (Second Take  →  Bus 1  →  Bus 2  →  Master  →  Speakers)
+pass  1280x680: Escape calls a drag off
+pass  1280x680: the grid is one stop for the Tab key
+pass  1280x680: the arrows move along the row  (Send Second Take to Bus 1)
+pass  1280x680: and down the column  (Send Third Take to Bus 1)
+pass  1280x680: Enter makes a send and Delete takes it away
+pass  1280x680: choosing an input arms the track, and none disarms it
+pass  1280x680: it fits the window and no cell is cut  ({"in":true,"cut":[]})
+pass  1280x680: accessibility rules, outputs and sends
+pass  1280x680: a key is made and its section is on
+pass  1280x680: what it keys can no longer key it
+pass  1280x680: accessibility rules, sidechain
+pass  1280x680: and it is taken away again
+pass  1280x680: the mixer offers only destinations that do not loop  (Master)
+pass  1280x680: F4 goes there and back
+pass  1280x680: no errors
+pass  1659x960: three buses were added  (Second Take,Third Take,Track 3,Bus 1,Bus 2,Bus 3)
+pass  1659x960: every track starts at the master
+pass  1659x960: a click routes a track to a bus, and it leaves the master
+pass  1659x960: a wire follows the drag
+pass  1659x960: a drag onto a bus routes the track there
+pass  1659x960: dragging it there again changes nothing
+pass  1659x960: a bus can send to a bus, and the send is open to edit
+pass  1659x960: its level moves  (−4.0)
+pass  1659x960: it can be taken before the fader
+pass  1659x960: cells that would loop are not offered, through any path
+pass  1659x960: dropping on one says why and changes nothing
+pass  1659x960: the whole way out is spelled out  (Second Take  →  Bus 1  →  Bus 2  →  Master  →  Speakers)
+pass  1659x960: Escape calls a drag off
+pass  1659x960: the grid is one stop for the Tab key
+pass  1659x960: the arrows move along the row  (Send Second Take to Bus 1)
+pass  1659x960: and down the column  (Send Third Take to Bus 1)
+pass  1659x960: Enter makes a send and Delete takes it away
+pass  1659x960: choosing an input arms the track, and none disarms it
+pass  1659x960: it fits the window and no cell is cut  ({"in":true,"cut":[]})
+pass  1659x960: accessibility rules, outputs and sends
+pass  1659x960: a key is made and its section is on
+pass  1659x960: what it keys can no longer key it
+pass  1659x960: accessibility rules, sidechain
+pass  1659x960: and it is taken away again
+pass  1659x960: the mixer offers only destinations that do not loop  (Master)
+pass  1659x960: F4 goes there and back
+pass  1659x960: no errors
+pass  2560x1300: three buses were added  (Second Take,Third Take,Track 3,Bus 1,Bus 2,Bus 3)
+pass  2560x1300: every track starts at the master
+pass  2560x1300: a click routes a track to a bus, and it leaves the master
+pass  2560x1300: a wire follows the drag
+pass  2560x1300: a drag onto a bus routes the track there
+pass  2560x1300: dragging it there again changes nothing
+pass  2560x1300: a bus can send to a bus, and the send is open to edit
+pass  2560x1300: its level moves  (−4.0)
+pass  2560x1300: it can be taken before the fader
+pass  2560x1300: cells that would loop are not offered, through any path
+pass  2560x1300: dropping on one says why and changes nothing
+pass  2560x1300: the whole way out is spelled out  (Second Take  →  Bus 1  →  Bus 2  →  Master  →  Speakers)
+pass  2560x1300: Escape calls a drag off
+pass  2560x1300: the grid is one stop for the Tab key
+pass  2560x1300: the arrows move along the row  (Send Second Take to Bus 1)
+pass  2560x1300: and down the column  (Send Third Take to Bus 1)
+pass  2560x1300: Enter makes a send and Delete takes it away
+pass  2560x1300: choosing an input arms the track, and none disarms it
+pass  2560x1300: it fits the window and no cell is cut  ({"in":true,"cut":[]})
+pass  2560x1300: accessibility rules, outputs and sends
+pass  2560x1300: a key is made and its section is on
+pass  2560x1300: what it keys can no longer key it
+pass  2560x1300: accessibility rules, sidechain
+pass  2560x1300: and it is taken away again
+pass  2560x1300: the mixer offers only destinations that do not loop  (Master)
+pass  2560x1300: F4 goes there and back
+pass  2560x1300: no errors

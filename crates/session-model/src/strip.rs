@@ -23,6 +23,30 @@ impl Strip {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+
+    /// The channels that control this strip's gate and compressor in place of its own signal, whether or not those are on.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        [&self.gate.key, &self.comp.key]
+            .into_iter()
+            .filter_map(|k| k.as_deref())
+    }
+
+    /// Let go of a channel that is about to be deleted. What it controlled is switched off: left on, it would start to act on
+    /// the strip's own signal instead, which nobody asked for. True when there was something to let go of.
+    pub fn release_key(&mut self, id: &str) -> bool {
+        let mut any = false;
+        for (key, enabled) in [
+            (&mut self.gate.key, &mut self.gate.enabled),
+            (&mut self.comp.key, &mut self.comp.enabled),
+        ] {
+            if key.as_deref() == Some(id) {
+                *key = None;
+                *enabled = false;
+                any = true;
+            }
+        }
+        any
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -35,6 +59,8 @@ pub struct Gate {
     pub attack_ms: f64,
     pub hold_ms: f64,
     pub release_ms: f64,
+    /// The channel whose signal opens the gate (its sidechain, MIX-12); none is the strip's own.
+    pub key: Option<String>,
 }
 
 impl Default for Gate {
@@ -46,6 +72,7 @@ impl Default for Gate {
             attack_ms: 1.0,
             hold_ms: 50.0,
             release_ms: 150.0,
+            key: None,
         }
     }
 }
@@ -110,6 +137,8 @@ pub struct Comp {
     pub makeup_db: f64,
     /// How much of the output is compressed: 1 all of it, less leaves some of the untouched signal in (parallel compression).
     pub mix: f64,
+    /// The channel whose level the compressor answers to (its sidechain, MIX-12); none is the strip's own.
+    pub key: Option<String>,
 }
 
 impl Default for Comp {
@@ -123,6 +152,7 @@ impl Default for Comp {
             knee_db: 6.0,
             makeup_db: 0.0,
             mix: 1.0,
+            key: None,
         }
     }
 }

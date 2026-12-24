@@ -10,8 +10,8 @@ use audio_engine::Live;
 use audio_timeline::MemoryMedia;
 use serde::{Deserialize, Serialize};
 use session_model::{
-    edit, Clip, Command, History, Lane, Marker, Media, Playlist, Point, Send as TrackSend, Session,
-    Target, TempoPoint, Track, TrackKind,
+    edit, Clip, Command, GroupKind, History, Lane, Marker, Media, Playlist, Point,
+    Send as TrackSend, Session, Target, TempoPoint, Track, TrackKind,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -261,6 +261,28 @@ pub enum Op {
     RenameMarker { id: String, name: String },
     #[serde(rename_all = "camelCase")]
     RemoveMarker { id: String },
+    /// Put channels together: through a new bus, under a new VCA, or linked.
+    #[serde(rename_all = "camelCase")]
+    GroupNew {
+        kind: GroupAs,
+        tracks: Vec<String>,
+        name: Option<String>,
+    },
+    /// Change a VCA or a link; what is not given stays.
+    #[serde(rename_all = "camelCase")]
+    GroupSet {
+        id: String,
+        name: Option<String>,
+        colour: Option<String>,
+        members: Option<Vec<String>>,
+        gain_db: Option<f64>,
+        mute: Option<bool>,
+        solo: Option<bool>,
+        links: Option<session_model::Links>,
+    },
+    /// Take a VCA or a link away. The sound stays: a VCA hands its level to its members.
+    #[serde(rename_all = "camelCase")]
+    GroupRemove { id: String },
     /// The colour of a track, `#rrggbb`; its clips are drawn in it. `None` returns the track to its own colour.
     #[serde(rename_all = "camelCase")]
     Colour { id: String, colour: Option<String> },
@@ -660,7 +682,7 @@ impl Studio {
                     if let Some(v) = solo {
                         t.solo = v;
                     }
-                    (label.into(), Command::SetTrack { track: t })
+                    (label.into(), linked(s, t))
                 }
                 Op::SetStrip { id, strip } => {
                     let mut t = s
@@ -670,7 +692,7 @@ impl Studio {
                         .cloned()
                         .ok_or_else(|| format!("there is no track {id}"))?;
                     t.strip = *strip;
-                    ("Channel strip".into(), Command::SetTrack { track: t })
+                    ("Channel strip".into(), linked(s, t))
                 }
                 Op::RemoveTrack { id } => {
                     if s.tracks
@@ -692,6 +714,8 @@ impl Studio {
                                 .collect(),
                         });
                     }
+                    commands.extend(release_keys(s, &id));
+                    commands.extend(leave_groups(s, &id));
                     commands.push(Command::RemoveTrack { id });
                     (
                         "Delete track".into(),
@@ -750,8 +774,12 @@ impl Studio {
                     for t in s.tracks.iter().filter(|t| {
                         t.output.as_deref() == Some(id.as_str())
                             || t.sends.iter().any(|x| x.target == id)
+                            || t.folder.as_deref() == Some(id.as_str())
+                            || t.strip.keys().any(|k| k == id)
                     }) {
                         let mut n = t.clone();
+                        n.strip.release_key(&id);
+                        n.folder = n.folder.filter(|f| *f != id);
                         if n.output.as_deref() == Some(id.as_str()) {
                             n.output = None;
                         }
@@ -763,6 +791,7 @@ impl Studio {
                             target: l.target.clone(),
                         });
                     }
+                    commands.extend(leave_groups(s, &id));
                     commands.push(Command::RemoveTrack { id });
                     ("Delete bus".into(), Command::Batch { commands })
                 }
@@ -963,6 +992,65 @@ impl Studio {
                     }
                     t.folder = folder;
                     ("Change folder".into(), Command::SetTrack { track: t })
+                }
+                Op::GroupNew { kind, tracks, name } => {
+                    group_new(s, kind, &tracks, name, self.counter)?
+                }
+                Op::GroupSet {
+                    id,
+                    name,
+                    colour,
+                    members,
+                    gain_db,
+                    mute,
+                    solo,
+                    links,
+                } => {
+                    let mut groups = s.groups.clone();
+                    let i = groups
+                        .iter()
+                        .position(|g| g.id == id)
+                        .ok_or_else(|| format!("there is no group {id}"))?;
+                    let mut g = groups[i].clone();
+                    let what = match g.kind {
+                        GroupKind::Vca => "VCA",
+                        GroupKind::Link => "Link",
+                    };
+                    let label = match (gain_db, mute, solo, &members, &name) {
+                        (Some(_), ..) => format!("{what} level"),
+                        (_, Some(on), ..) => {
+                            format!("{} {what}", if on { "Mute" } else { "Unmute" })
+                        }
+                        (_, _, Some(on), ..) => {
+                            format!("{} {what}", if on { "Solo" } else { "Unsolo" })
+                        }
+                        (_, _, _, Some(_), _) => format!("{what} members"),
+                        (_, _, _, _, Some(_)) => format!("Rename {what}"),
+                        _ => format!("Change {what}"),
+                    };
+                    g.name = name.unwrap_or(g.name);
+                    g.colour = colour.or(g.colour);
+                    g.gain_db = gain_db.map_or(g.gain_db, |v| v.clamp(-150.0, 24.0));
+                    g.mute = mute.unwrap_or(g.mute);
+                    g.solo = solo.unwrap_or(g.solo);
+                    g.links = links.unwrap_or(g.links);
+                    if let Some(m) = members {
+                        // a channel is linked in one place only: it leaves the link it was in
+                        if g.kind == GroupKind::Link {
+                            let own = groups.remove(i);
+                            groups = session_model::groups::without(&groups, &m, Some(g.kind));
+                            groups.insert(i.min(groups.len()), own);
+                        }
+                        g.members = m;
+                    }
+                    if let Some(x) = groups.iter_mut().find(|x| x.id == id) {
+                        *x = g;
+                    }
+                    (label, Command::SetGroups { groups })
+                }
+                Op::GroupRemove { id } => {
+                    let commands = session_model::groups::dissolve(s, &id)?;
+                    ("Ungroup".into(), Command::Batch { commands })
                 }
                 Op::Notes { text } => {
                     if text.chars().count() > 20_000 {
@@ -1349,6 +1437,7 @@ impl Studio {
             name: s.name.clone(),
             sample_rate: s.sample_rate,
             tracks: s.tracks.clone(),
+            groups: s.groups.clone(),
             media: s.media.clone(),
             tempo: s.tempo.clone(),
             markers: s.markers.clone(),
@@ -1392,6 +1481,156 @@ impl Studio {
                 .collect(),
         }
     }
+}
+
+/// How channels are put together.
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupAs {
+    /// They go through one bus: one strip and one fader on their sum.
+    Bus,
+    Vca,
+    Link,
+}
+
+/// A track as it is to become, and the channels linked with it, as one edit.
+fn linked(s: &Session, t: Track) -> Command {
+    let mut all: Vec<Command> = session_model::groups::carry(s, t)
+        .into_iter()
+        .map(|track| Command::SetTrack { track })
+        .collect();
+    if all.len() == 1 {
+        all.remove(0)
+    } else {
+        Command::Batch { commands: all }
+    }
+}
+
+/// The edits that let go of a track as the key of others before it is deleted.
+fn release_keys(s: &Session, id: &str) -> Vec<Command> {
+    s.tracks
+        .iter()
+        .filter(|t| t.id != id)
+        .filter_map(|t| {
+            let mut strip = t.strip.clone();
+            strip.release_key(id).then(|| {
+                let mut track = t.clone();
+                track.clips.clear();
+                track.strip = strip;
+                Command::SetTrack { track }
+            })
+        })
+        .collect()
+}
+
+/// The edit that takes a track out of its groups before it is deleted.
+fn leave_groups(s: &Session, id: &str) -> Option<Command> {
+    let groups = session_model::groups::without(&s.groups, &[id.to_string()], None);
+    (groups != s.groups).then_some(Command::SetGroups { groups })
+}
+
+fn group_new(
+    s: &Session,
+    kind: GroupAs,
+    tracks: &[String],
+    name: Option<String>,
+    counter: u64,
+) -> CmdResult<(String, Command)> {
+    let mut members: Vec<&Track> = Vec::new();
+    for t in s.tracks.iter().filter(|t| tracks.contains(&t.id)) {
+        if t.kind == TrackKind::Master {
+            return Err("the master cannot be in a group".into());
+        }
+        members.push(t);
+    }
+    let least = if kind == GroupAs::Link { 2 } else { 1 };
+    if members.len() < least {
+        return Err(format!(
+            "pick {} to group",
+            if least == 2 {
+                "at least two channels"
+            } else {
+                "a channel"
+            }
+        ));
+    }
+    let named = |base: &str| {
+        let taken =
+            |n: &str| s.tracks.iter().any(|t| t.name == n) || s.groups.iter().any(|g| g.name == n);
+        (1..)
+            .map(|k| format!("{base} {k}"))
+            .find(|n| !taken(n))
+            .unwrap_or_default()
+    };
+    let name = name.filter(|n| !n.trim().is_empty());
+    if kind == GroupAs::Bus {
+        let id = id_after(s, "b", counter);
+        let buses = s.tracks.iter().filter(|t| t.kind == TrackKind::Bus).count();
+        // where they all went already is where the group goes on to
+        let onward = members[0].output.clone();
+        let output = members
+            .iter()
+            .all(|t| t.output == onward)
+            .then_some(onward)
+            .flatten();
+        let bus = Track {
+            id: id.clone(),
+            name: name.unwrap_or_else(|| named("Group")),
+            kind: TrackKind::Bus,
+            channels: 2,
+            gain_db: 0.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            colour: Some(PALETTE[(buses + 4) % PALETTE.len()].into()),
+            folder: None,
+            output,
+            sends: vec![],
+            strip: Default::default(),
+            clips: vec![],
+        };
+        let mut commands = vec![Command::InsertTrack {
+            index: s
+                .tracks
+                .iter()
+                .position(|t| t.kind == TrackKind::Master)
+                .unwrap_or(s.tracks.len()),
+            track: bus,
+        }];
+        for t in members {
+            let mut n = t.clone();
+            n.clips.clear();
+            n.output = Some(id.clone());
+            if n.kind == TrackKind::Audio {
+                n.folder = Some(id.clone());
+            }
+            commands.push(Command::SetTrack { track: n });
+        }
+        return Ok(("Group tracks".into(), Command::Batch { commands }));
+    }
+    let (kind, base, label) = if kind == GroupAs::Vca {
+        (GroupKind::Vca, "VCA", "Add VCA")
+    } else {
+        (GroupKind::Link, "Link", "Link channels")
+    };
+    let members: Vec<String> = members.iter().map(|t| t.id.clone()).collect();
+    let mut groups = if kind == GroupKind::Link {
+        session_model::groups::without(&s.groups, &members, Some(kind))
+    } else {
+        s.groups.clone()
+    };
+    groups.push(session_model::Group {
+        id: id_after(s, "g", counter),
+        name: name.unwrap_or_else(|| named(base)),
+        kind,
+        colour: Some(PALETTE[(groups.len() + 2) % PALETTE.len()].into()),
+        members,
+        gain_db: 0.0,
+        mute: false,
+        solo: false,
+        links: Default::default(),
+    });
+    Ok((label.into(), Command::SetGroups { groups }))
 }
 
 /// An effect a new bus comes with. Tracks send to it, and it returns only the effect.
@@ -1571,6 +1810,7 @@ fn id_after(s: &Session, prefix: &str, from: u64) -> String {
             || s.tracks
                 .iter()
                 .any(|t| t.id == id || t.clips.iter().any(|c| c.id == id))
+            || s.groups.iter().any(|g| g.id == id)
             || s.playlists
                 .iter()
                 .any(|p| p.id == id || p.clips.iter().any(|c| c.id == id));
@@ -1601,6 +1841,7 @@ pub struct StudioDto {
     pub name: String,
     pub sample_rate: u32,
     pub tracks: Vec<Track>,
+    pub groups: Vec<session_model::Group>,
     pub media: Vec<Media>,
     pub tempo: Vec<TempoPoint>,
     pub markers: Vec<Marker>,
@@ -2139,6 +2380,210 @@ mod tests {
         s.undo().unwrap();
         assert!(heard(&s) == before, "undo gives back the exact audio");
         assert!(s.dto().tracks[0].strip.is_default());
+    }
+
+    /// RG-13: a loop is refused with a message that names the channel, and what plays goes on exactly as it was.
+    #[test]
+    fn gate_rg13_a_loop_is_refused_and_the_sound_goes_on() {
+        let mut s = Studio::new();
+        s.import(vec![prepared("a", 48_000)], Some(0)).unwrap();
+        for n in ["Drums", "Room"] {
+            s.do_op(Op::AddBus {
+                name: Some(n.into()),
+                fx: None,
+            })
+            .unwrap();
+        }
+        let id = |s: &Studio, i: usize| s.dto().tracks[i].id.clone();
+        let (a, drums, room) = (id(&s, 0), id(&s, 1), id(&s, 2));
+        let op = |v: serde_json::Value| serde_json::from_value::<Op>(v).unwrap();
+        s.do_op(op(
+            serde_json::json!({ "op": "setRoute", "id": a, "output": drums }),
+        ))
+        .unwrap();
+        s.do_op(op(
+            serde_json::json!({ "op": "setSend", "id": drums, "target": room }),
+        ))
+        .unwrap();
+        let mut keyed = session_model::Strip::default();
+        keyed.comp.key = Some(room.clone());
+        let live = s.live();
+        let block = |at: u64| {
+            let mut out = vec![[0.0f32; 2]; 480];
+            live.render(at, &mut out);
+            out
+        };
+        let whole: Vec<_> = (0..12).map(|b| block(b * 480)).collect();
+        assert!(whole[5].iter().any(|f| f[0] != 0.0));
+        let before = s.dto();
+        for (b, v) in [
+            serde_json::json!({ "op": "setRoute", "id": room, "output": drums }),
+            serde_json::json!({ "op": "setSend", "id": room, "target": drums }),
+            serde_json::json!({ "op": "setStrip", "id": a, "strip": keyed }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(block(b as u64 * 480) == whole[b]);
+            let e = s.do_op(op(v)).unwrap_err();
+            assert!(e.contains("loop"), "{e}");
+            assert!(!e.contains(&drums) && !e.contains(&room), "no ids: {e}");
+        }
+        for b in 3..12 {
+            assert!(block(b as u64 * 480) == whole[b], "block {b}");
+        }
+        assert_eq!(s.dto().tracks, before.tracks);
+        assert_eq!(s.dto().history.len(), before.history.len());
+    }
+
+    #[test]
+    fn a_key_is_an_edit_and_is_let_go_when_its_channel_is_deleted() {
+        let mut s = Studio::new();
+        s.import(["a", "b", "c"].map(|n| prepared(n, 48_000)).into(), Some(0))
+            .unwrap();
+        // the three tracks; the master comes after them
+        let ids: Vec<String> = s.dto().tracks[..3].iter().map(|t| t.id.clone()).collect();
+        let keyed = |id: &str, key: &str| {
+            let mut strip = session_model::Strip::default();
+            strip.comp.enabled = true;
+            strip.comp.key = Some(key.into());
+            strip.gate.enabled = true;
+            serde_json::from_value::<Op>(
+                serde_json::json!({ "op": "setStrip", "id": id, "strip": strip }),
+            )
+            .unwrap()
+        };
+        let strip = |s: &Studio, i: usize| s.dto().tracks[i].strip.clone();
+        s.do_op(keyed(&ids[1], &ids[0])).unwrap();
+        assert!(s.do_op(keyed(&ids[0], &ids[1])).is_err(), "a loop");
+        assert!(s.do_op(keyed(&ids[1], &ids[1])).is_err(), "itself");
+        let before = s.dto().tracks;
+        // the compressor is off, not left to work on its own signal; the gate had no key and stays
+        s.do_op(Op::RemoveTrack { id: ids[0].clone() }).unwrap();
+        let after = strip(&s, 0);
+        assert!(after.comp.key.is_none() && !after.comp.enabled && after.gate.enabled);
+        s.undo().unwrap();
+        assert_eq!(s.dto().tracks, before, "one undo brings both back");
+        // the same with a bus
+        s.do_op(Op::AddBus {
+            name: None,
+            fx: None,
+        })
+        .unwrap();
+        let bus = s.dto().tracks[3].id.clone();
+        s.do_op(keyed(&ids[2], &bus)).unwrap();
+        s.do_op(Op::RemoveBus { id: bus }).unwrap();
+        assert!(strip(&s, 2).comp.key.is_none() && !strip(&s, 2).comp.enabled);
+        // linked channels take the key over, except the one that is the key
+        s.do_op(Op::GroupNew {
+            kind: GroupAs::Link,
+            tracks: ids.clone(),
+            name: None,
+        })
+        .unwrap();
+        s.do_op(Op::SetStrip {
+            id: ids[1].clone(),
+            strip: Default::default(),
+        })
+        .unwrap();
+        s.do_op(keyed(&ids[1], &ids[0])).unwrap();
+        assert_eq!(strip(&s, 2).comp.key.as_ref(), Some(&ids[0]));
+        assert_eq!(strip(&s, 0).comp.key, None);
+    }
+
+    #[test]
+    fn channels_are_grouped_through_a_bus_under_a_vca_and_by_a_link() {
+        let mut s = Studio::new();
+        for _ in 0..4 {
+            s.do_op(Op::AddTrack { name: None }).unwrap();
+        }
+        let ids: Vec<String> = s.dto().tracks[..4].iter().map(|t| t.id.clone()).collect();
+        let op = |s: &mut Studio, v: serde_json::Value| s.do_op(serde_json::from_value(v).unwrap());
+        // a bus group: both go through it and sit in its folder; deleting it sends them back to the master
+        op(&mut s, serde_json::json!({ "op": "groupNew", "kind": "bus", "tracks": ids[..2], "name": "Drums" })).unwrap();
+        let bus = s
+            .dto()
+            .tracks
+            .iter()
+            .find(|t| t.name == "Drums")
+            .unwrap()
+            .id
+            .clone();
+        assert!(s.dto().tracks[..2]
+            .iter()
+            .all(|t| t.output.as_ref() == Some(&bus) && t.folder.as_ref() == Some(&bus)));
+        op(&mut s, serde_json::json!({ "op": "removeBus", "id": bus })).unwrap();
+        assert!(s.dto().tracks[..2]
+            .iter()
+            .all(|t| t.output.is_none() && t.folder.is_none()));
+        s.undo().unwrap();
+        // a VCA over the bus and a track, and a link; a second link takes its channels out of the first
+        op(
+            &mut s,
+            serde_json::json!({ "op": "groupNew", "kind": "vca", "tracks": [bus, ids[2]] }),
+        )
+        .unwrap();
+        op(
+            &mut s,
+            serde_json::json!({ "op": "groupNew", "kind": "link", "tracks": ids[..3] }),
+        )
+        .unwrap();
+        op(
+            &mut s,
+            serde_json::json!({ "op": "groupNew", "kind": "link", "tracks": ids[2..] }),
+        )
+        .unwrap();
+        let g = s.dto().groups;
+        assert_eq!(
+            g.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["VCA 1", "Link 1", "Link 2"]
+        );
+        assert_eq!(g[1].members, ids[..2]);
+        op(
+            &mut s,
+            serde_json::json!({ "op": "setTrack", "id": ids[0], "gainDb": -3.0 }),
+        )
+        .unwrap();
+        assert_eq!(s.dto().tracks[1].gain_db, -3.0);
+        op(
+            &mut s,
+            serde_json::json!({ "op": "groupSet", "id": g[0].id, "gainDb": -5.0 }),
+        )
+        .unwrap();
+        assert_eq!(s.dto().groups[0].gain_db, -5.0);
+        // a deleted track leaves its groups; a link of one is no link
+        op(
+            &mut s,
+            serde_json::json!({ "op": "removeTrack", "id": ids[3] }),
+        )
+        .unwrap();
+        assert_eq!(s.dto().groups.len(), 2);
+        s.undo().unwrap();
+        assert_eq!(s.dto().groups.len(), 3);
+        op(
+            &mut s,
+            serde_json::json!({ "op": "groupRemove", "id": g[0].id }),
+        )
+        .unwrap();
+        assert_eq!(
+            s.dto()
+                .tracks
+                .iter()
+                .find(|t| t.id == ids[2])
+                .unwrap()
+                .gain_db,
+            -5.0
+        );
+        // refused, and nothing is changed
+        for bad in [
+            serde_json::json!({ "op": "groupNew", "kind": "link", "tracks": [ids[0]] }),
+            serde_json::json!({ "op": "groupNew", "kind": "vca", "tracks": ["master"] }),
+            serde_json::json!({ "op": "groupSet", "id": g[1].id, "members": [ids[0]] }),
+        ] {
+            let was = s.dto().groups;
+            assert!(op(&mut s, bad).is_err());
+            assert_eq!(s.dto().groups, was);
+        }
     }
 
     #[test]

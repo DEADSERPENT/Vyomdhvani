@@ -2,8 +2,10 @@ import { AudioLines, Copy, Circle, Crosshair, FileOutput, FilePlus2, Flag, Folde
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { InspectorPage, InspectorToggle, useInspector } from "../components/Inspector";
 import { ClipEditor, ClipEditorHeader, type EditorMode } from "../components/ClipEditor";
+import { GroupKey } from "../components/Groups";
 import { AddBusKey, Mixer } from "../components/Mixer";
 import { MixStudio } from "../components/MixStudio";
+import { Routing } from "../components/Routing";
 import { HEAD_W, MAX_PPS, MIN_PPS, RULER_H, Timeline, type Tool } from "../components/Timeline";
 import { Panel, Segmented, Spec } from "../components/ui";
 import { actions, notify, store, useStore } from "../lib/store";
@@ -341,12 +343,12 @@ export default function Studio() {
   const [density, setDensity] = useState<Density>(() => remembered("studio.density", "compact") as Density);
   type Dock = "editor" | "mixer" | "none";
   const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "none" ? v : "mixer"; });
-  // the two workspaces of the Studio: the timeline, and the full-size mixer
-  type View = "arrange" | "mix";
-  const [view, setView] = useState<View>(() => (remembered("studio.view", "arrange") === "mix" ? "mix" : "arrange"));
+  // the workspaces of the Studio: the timeline, the full-size mixer, and the routing matrix
+  type View = "arrange" | "mix" | "routing";
+  const [view, setView] = useState<View>(() => { const v = remembered("studio.view", "arrange"); return v === "mix" || v === "routing" ? v : "arrange"; });
   useEffect(() => { remember("studio.view", view); }, [view]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "F3") { e.preventDefault(); setView((v) => (v === "mix" ? "arrange" : "mix")); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "F3") { e.preventDefault(); setView((v) => (v === "mix" ? "arrange" : "mix")); } else if (e.key === "F4" && !e.altKey) { e.preventDefault(); setView((v) => (v === "routing" ? "arrange" : "routing")); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -398,7 +400,7 @@ export default function Studio() {
 
   // keyboard: the editing keys of the timeline, which act on clips and so only while the timeline is in view
   useEffect(() => {
-    if (view === "mix") return;
+    if (view !== "arrange") return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       const f = t?.closest?.("input, select, textarea, [contenteditable]") as HTMLInputElement | null;
@@ -436,10 +438,10 @@ export default function Studio() {
   };
 
   return (
-    <InspectorPage ctl={view === "mix" ? { ...ctl, mode: "collapsible", open: false } : ctl} aside={<>{found ? <ClipInspector doc={doc} clip={found.clip} track={found.track} /> : pickedTrack ? <TrackPanel doc={doc} track={pickedTrack} /> : <Summary doc={doc} />}<Markers doc={doc} /></>}>
+    <InspectorPage ctl={view !== "arrange" ? { ...ctl, mode: "collapsible", open: false } : ctl} aside={<>{found ? <ClipInspector doc={doc} clip={found.clip} track={found.track} /> : pickedTrack ? <TrackPanel doc={doc} track={pickedTrack} /> : <Summary doc={doc} />}<Markers doc={doc} /></>}>
       <div className="flex min-h-0 min-w-0 flex-col gap-[4px]">
         <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1" role="toolbar" aria-label="Studio tools">
-          <Segmented id="studio-view" value={view} onChange={setView} options={[{ value: "arrange", label: "Arrange", hint: "The timeline (F3)" }, { value: "mix", label: "Mix", hint: "The full-size mixer (F3)" }]} />
+          <Segmented id="studio-view" value={view} onChange={setView} options={[{ value: "arrange", label: "Arrange", hint: "The timeline (F3)" }, { value: "mix", label: "Mix", hint: "The full-size mixer (F3)" }, { value: "routing", label: "Routing", hint: "What goes where: outputs, sends and sidechains (F4)" }]} />
           {view === "arrange" && <>
           <Segmented
             id="tool" value={tool} onChange={setTool}
@@ -467,6 +469,7 @@ export default function Studio() {
             {view === "arrange" && <InspectorToggle ctl={ctl} />}
             <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "addTrack" })} aria-label="Add a track" title="Add an empty track"><Plus size={12} /></button>
             <AddBusKey />
+            <GroupKey doc={doc} />
             <button type="button" className="btn btn-signal btn-sm" disabled={!!busy} onClick={() => void actions.studioImport()}><AudioLines size={11} /> Import</button>
             <span className="mx-0.5 h-4 w-px bg-rule" aria-hidden />
             <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.studioNew()} aria-label="New session" title="New session"><FilePlus2 size={12} /></button>
@@ -475,7 +478,9 @@ export default function Studio() {
             <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" disabled={doc.end === 0} onClick={actions.exportStudioMix} aria-label="Export the mix" title="Export the mix as an audio file"><FileOutput size={12} /></button>
           </div>
         </div>
-        {view === "mix" ? (
+        {view === "routing" ? (
+          <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{audio.length === 0 ? <EmptyStudio /> : <Routing doc={doc} />}</Panel>
+        ) : view === "mix" ? (
           <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{audio.length === 0 ? <EmptyStudio /> : <MixStudio doc={doc} />}</Panel>
         ) : (
         <div ref={areaRef} className="flex min-h-0 flex-1 flex-col">

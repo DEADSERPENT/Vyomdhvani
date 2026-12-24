@@ -1,5 +1,5 @@
 // The full-size mixer in the preview: rows line up, nothing is cut off, the master stays in sight, every control reaches the session.
-//   BASE=http://127.0.0.1:1421 OUT=<dir> node scripts/mix-check.mjs
+//   BASE=http://127.0.0.1:1421 OUT=<dir> node scripts/mix-check.mjs   (SIZE=1659 runs one window width, so the four can run at once)
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import puppeteer from "puppeteer-core";
@@ -9,7 +9,7 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? "
 let bad = 0;
 const check = (n, ok, d = "") => { console.log(`${ok ? "pass" : "FAIL"}  ${n}${d ? `  (${d})` : ""}`); if (!ok) bad++; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-for (const [w, h] of [[1100, 620], [1280, 680], [1659, 960], [2560, 1300]]) {
+for (const [w, h] of [[1100, 620], [1280, 680], [1659, 960], [2560, 1300]].filter((x) => !process.env.SIZE || String(x[0]) === process.env.SIZE)) {
   const page = await browser.newPage();
   const errors = [], at = `${w}x${h}`;
   page.on("pageerror", (e) => errors.push(e.message));

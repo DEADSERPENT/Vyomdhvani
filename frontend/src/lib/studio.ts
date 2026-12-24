@@ -35,13 +35,13 @@ export interface StudioTrack {
 
 export interface StripBand { shape: "bell" | "lowShelf" | "highShelf"; freq: number; gainDb: number; q: number }
 
-/** A channel strip, in the order the signal takes. */
+/** A channel strip, in the order the signal takes. The `key` of the gate and the compressor is the channel they answer to; null is the strip's own signal. */
 export interface StudioStrip {
   inputGainDb: number;
   balance: number;
-  gate: { enabled: boolean; thresholdDb: number; rangeDb: number; attackMs: number; holdMs: number; releaseMs: number };
+  gate: { enabled: boolean; thresholdDb: number; rangeDb: number; attackMs: number; holdMs: number; releaseMs: number; key: string | null };
   eq: { enabled: boolean; lowCut: boolean; lowCutHz: number; bands: StripBand[] };
-  comp: { enabled: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupDb: number; mix: number };
+  comp: { enabled: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupDb: number; mix: number; key: string | null };
   delay: { enabled: boolean; timeMs: number; feedback: number; pingPong: boolean; mix: number };
   reverb: { enabled: boolean; decaySecs: number; damping: number; predelayMs: number; early: number; mix: number };
   limiter: { enabled: boolean; ceilingDb: number; releaseMs: number };
@@ -51,7 +51,7 @@ export interface StudioStrip {
 export const defaultStrip = (): StudioStrip => ({
   inputGainDb: 0,
   balance: 0,
-  gate: { enabled: false, thresholdDb: -50, rangeDb: -40, attackMs: 1, holdMs: 50, releaseMs: 150 },
+  gate: { enabled: false, thresholdDb: -50, rangeDb: -40, attackMs: 1, holdMs: 50, releaseMs: 150, key: null },
   eq: {
     enabled: false, lowCut: false, lowCutHz: 80,
     bands: [
@@ -59,7 +59,7 @@ export const defaultStrip = (): StudioStrip => ({
       { shape: "bell", freq: 2500, gainDb: 0, q: 1 }, { shape: "highShelf", freq: 8000, gainDb: 0, q: 0.7 },
     ],
   },
-  comp: { enabled: false, thresholdDb: -18, ratio: 3, attackMs: 10, releaseMs: 120, kneeDb: 6, makeupDb: 0, mix: 1 },
+  comp: { enabled: false, thresholdDb: -18, ratio: 3, attackMs: 10, releaseMs: 120, kneeDb: 6, makeupDb: 0, mix: 1, key: null },
   delay: { enabled: false, timeMs: 375, feedback: 0.35, pingPong: false, mix: 0.25 },
   reverb: { enabled: false, decaySecs: 1.8, damping: 0.5, predelayMs: 20, early: 0.5, mix: 0.25 },
   limiter: { enabled: false, ceilingDb: -1, releaseMs: 100 },
@@ -74,6 +74,28 @@ export const switchSection = (s: StudioStrip, id: "gate" | "eq" | "comp" | "dela
 /** Drop the last bits a drag leaves behind, so a value put back to its default is the default. */
 export const cleanStrip = (s: StudioStrip): StudioStrip => JSON.parse(JSON.stringify(s), (_, v) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v));
 
+/** A channel and every channel its signal ends up in, by outputs, sends and keys. Feeding it from any of those would be a loop. */
+export function reachedFrom(doc: StudioDoc, id: string): Set<string> {
+  const reached = new Set([id]);
+  for (let size = 0; size !== reached.size; ) {
+    size = reached.size;
+    for (const t of doc.tracks) {
+      if (reached.has(t.id)) { if (t.output) reached.add(t.output); for (const s of t.sends) reached.add(s.target); }
+      if ([t.strip?.gate.key, t.strip?.comp.key].some((k) => k && reached.has(k))) reached.add(t.id);
+    }
+  }
+  return reached;
+}
+
+/** The channels that can key a strip's gate or compressor: every track and bus the strip's own signal does not end up in. */
+export function keySources(doc: StudioDoc, id: string): StudioTrack[] {
+  const reached = reachedFrom(doc, id);
+  return doc.tracks.filter((t) => t.kind !== "master" && !reached.has(t.id));
+}
+
+/** The buses a channel can go to or send to without feeding back into itself. */
+export const busesFor = (doc: StudioDoc, id: string): StudioTrack[] => doc.tracks.filter((t) => t.kind === "bus" && !reachedFrom(doc, t.id).has(id));
+
 /** An effect a new bus comes with; it returns only the effect. */
 export type BusFx = "reverb" | "delay" | "parallel";
 export const BUS_KINDS: { fx: BusFx | null; name: string; hint: string }[] = [
@@ -87,6 +109,33 @@ export interface StudioSend {
   target: string;
   gainDb: number;
   preFader: boolean;
+}
+
+export interface GroupLinks { level: boolean; pan: boolean; mute: boolean; solo: boolean; strip: boolean }
+
+/** Channels controlled together: a VCA has a fader of its own, a link passes on what is done to any one of them. */
+export interface StudioGroup {
+  id: string;
+  name: string;
+  kind: "vca" | "link";
+  colour: string | null;
+  members: string[];
+  gainDb: number;
+  mute: boolean;
+  solo: boolean;
+  links: GroupLinks;
+}
+
+export const GROUP_KINDS: { kind: "bus" | "vca" | "link"; name: string; hint: string; least: number }[] = [
+  { kind: "bus", name: "Group bus", hint: "They go through one bus, with its own strip and effects", least: 1 },
+  { kind: "vca", name: "VCA", hint: "One fader over all of theirs; the balance stays", least: 1 },
+  { kind: "link", name: "Link", hint: "Move one and the others move with it", least: 2 },
+];
+
+/** The groups a channel is in, with their short marks: V1, V2 for VCAs and L1, L2 for links. */
+export function groupsOf(doc: StudioDoc, id: string): { g: StudioGroup; tag: string }[] {
+  const n = { vca: 0, link: 0 };
+  return (doc.groups ?? []).map((g) => ({ g, tag: `${g.kind === "vca" ? "V" : "L"}${++n[g.kind]}` })).filter((x) => x.g.members.includes(id));
 }
 
 export type LaneParam = "gain" | "pan" | "mute";
@@ -135,6 +184,7 @@ export interface StudioDoc {
   name: string;
   sampleRate: number;
   tracks: StudioTrack[];
+  groups: StudioGroup[];
   media: StudioMedia[];
   tempo: TempoPoint[];
   markers: StudioMarker[];
@@ -180,6 +230,9 @@ export type StudioOp =
   | { op: "removeMarker"; id: string }
   | { op: "colour"; id: string; colour: string | null }
   | { op: "folder"; id: string; folder: string | null }
+  | { op: "groupNew"; kind: "bus" | "vca" | "link"; tracks: string[]; name?: string | null }
+  | { op: "groupSet"; id: string; name?: string; colour?: string; members?: string[]; gainDb?: number; mute?: boolean; solo?: boolean; links?: GroupLinks }
+  | { op: "groupRemove"; id: string }
   | { op: "notes"; text: string }
   | { op: "playlistNew"; track: string; name?: string | null }
   | { op: "playlistSwitch"; track: string; id: string }

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BypassSwitch, Knob } from "../controls";
 import { actions, useStore } from "../lib/store";
-import { cleanStrip, defaultStrip, switchSection, type StripBand, type StudioStrip, type StudioTrack } from "../lib/studio";
+import { cleanStrip, defaultStrip, keySources, switchSection, type StripBand, type StudioStrip, type StudioTrack } from "../lib/studio";
 
 const db = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} dB`;
 const ms = (v: number) => (v < 10 ? `${v.toFixed(1)} ms` : `${Math.round(v)} ms`);
@@ -17,12 +17,26 @@ const NOTES: [string, string, number][] = [["1/2", "Half note", 2], ["1/4", "Qua
 
 type Register = (id: string, el: HTMLElement | null) => void;
 
-function Section({ title, on, onToggle, meter, children }: { title: string; on?: boolean; onToggle?: (on: boolean) => void; meter?: ReactNode; children: ReactNode }) {
+/** What a gate or a compressor listens to: the strip's own signal, or another channel (its sidechain). */
+function KeyPick({ of, value, sources, onPick }: { of: string; value: string | null; sources: StudioTrack[]; onPick: (key: string | null) => void }) {
+  return (
+    <label className="cs-key" data-on={value !== null} title="Sidechain: the channel this section listens to. It is heard before its fader, so a muted track still works as a key.">
+      <span>Key</span>
+      <select className="field" aria-label={`${of} key`} value={value ?? ""} onChange={(e) => onPick(e.target.value || null)}>
+        <option value="">Own signal</option>
+        {sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function Section({ title, on, onToggle, meter, tool, children }: { title: string; on?: boolean; onToggle?: (on: boolean) => void; meter?: ReactNode; tool?: ReactNode; children: ReactNode }) {
   return (
     <section className="cs-sec" aria-label={title} data-off={on === false}>
       <header className="cs-head">
         <span className="label-b text-[10.5px]">{title}</span>
         {meter}
+        {tool}
         {onToggle && <BypassSwitch stage={title} active={!!on} label={on ? "On" : "Off"} onChange={onToggle} size="sm" />}
       </header>
       <div className="cs-knobs">{children}</div>
@@ -71,6 +85,8 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
   const band = (i: number, v: Partial<StripBand>) => change((x) => ({ ...x, eq: { ...x.eq, bands: x.eq.bands.map((b, k) => (k === i ? { ...b, ...v } : b)) } }));
   const d = defaultStrip();
   const bpm = useStore((x) => x.studio?.tempo[0]?.bpm) ?? 120;
+  const doc = useStore((x) => x.studio);
+  const sources = doc ? keySources(doc, t.id) : [];
   const size = 38;
   const wet = t.kind === "bus";
 
@@ -88,14 +104,14 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
             <Knob label="Gain" value={s.inputGainDb} min={-60} max={24} step={0.1} defaultValue={0} size={size} format={db} hint="Level into the strip: what the gate, compressor and limiter see." onChange={(v) => change((x) => ({ ...x, inputGainDb: v }))} />
             <Knob label="Balance" value={s.balance} min={-1} max={1} step={0.01} defaultValue={0} bipolar size={size} format={side} hint="Turns down the side it moves away from." onChange={(v) => change((x) => ({ ...x, balance: v }))} />
           </Section>
-          <Section title="Gate" on={s.gate.enabled} onToggle={(v) => part("gate", { enabled: v }, true)} meter={<span className="num cs-gr" ref={(el) => register(`${t.id}:gate`, el)} />}>
+          <Section title="Gate" on={s.gate.enabled} onToggle={(v) => part("gate", { enabled: v }, true)} meter={<span className="num cs-gr" ref={(el) => register(`${t.id}:gate`, el)} />} tool={<KeyPick of="Gate" value={s.gate.key} sources={sources} onPick={(key) => part("gate", { key }, true)} />}>
             <Knob label="Threshold" value={s.gate.thresholdDb} min={-90} max={0} step={0.5} defaultValue={d.gate.thresholdDb} size={size} format={db} hint="The gate opens when the signal reaches this level." onChange={(v) => part("gate", { thresholdDb: v })} />
             <Knob label="Range" value={s.gate.rangeDb} min={-90} max={0} step={0.5} defaultValue={d.gate.rangeDb} size={size} format={db} hint="How far a closed gate turns the signal down." onChange={(v) => part("gate", { rangeDb: v })} />
             <Knob label="Attack" value={s.gate.attackMs} min={0.05} max={100} step={0.05} taper="log" defaultValue={d.gate.attackMs} size={size} format={ms} onChange={(v) => part("gate", { attackMs: v })} />
             <Knob label="Hold" value={s.gate.holdMs} min={0} max={2000} step={1} defaultValue={d.gate.holdMs} size={size} format={ms} hint="How long the gate stays open after the signal falls." onChange={(v) => part("gate", { holdMs: v })} />
             <Knob label="Release" value={s.gate.releaseMs} min={5} max={4000} step={1} taper="log" defaultValue={d.gate.releaseMs} size={size} format={ms} onChange={(v) => part("gate", { releaseMs: v })} />
           </Section>
-          <Section title="Compressor" on={s.comp.enabled} onToggle={(v) => part("comp", { enabled: v }, true)} meter={<span className="num cs-gr" ref={(el) => register(`${t.id}:gr`, el)} />}>
+          <Section title="Compressor" on={s.comp.enabled} onToggle={(v) => part("comp", { enabled: v }, true)} meter={<span className="num cs-gr" ref={(el) => register(`${t.id}:gr`, el)} />} tool={<KeyPick of="Compressor" value={s.comp.key} sources={sources} onPick={(key) => part("comp", { key }, true)} />}>
             <Knob label="Threshold" value={s.comp.thresholdDb} min={-60} max={0} step={0.5} defaultValue={d.comp.thresholdDb} size={size} format={db} onChange={(v) => part("comp", { thresholdDb: v })} />
             <Knob label="Ratio" value={s.comp.ratio} min={1} max={20} step={0.1} taper="log" defaultValue={d.comp.ratio} size={size} format={(v) => `${v.toFixed(1)} : 1`} onChange={(v) => part("comp", { ratio: v })} />
             <Knob label="Attack" value={s.comp.attackMs} min={0.1} max={200} step={0.1} taper="log" defaultValue={d.comp.attackMs} size={size} format={ms} onChange={(v) => part("comp", { attackMs: v })} />

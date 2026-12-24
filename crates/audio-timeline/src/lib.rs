@@ -11,6 +11,9 @@
 //! that the caller keeps. After a jump it is cleared and the audio just before the new place is run through it unheard.
 //! A strip that holds its signal back (a limiter looks ahead) is made up for: every other path is delayed to match and
 //! the clips are read that much earlier, so tracks stay in time with each other and with the timeline (ENG-04, RG-12).
+//!
+//! A gate or a compressor can answer to another channel (its key, MIX-12). It hears that channel after its strip and before its
+//! fader, so a muted channel still keys and riding its fader does not change what it does. The key is kept in time like the audio.
 
 mod strip;
 
@@ -18,7 +21,7 @@ use session_model::{Clip, Curve, Lane, Session, Track, TrackKind};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
-use strip::{DelayLine, Reduction, StripState};
+use strip::{DelayLine, Keys, Reduction, StripState};
 
 /// The loudest sample each track has delivered since the levels were last taken, by track id (linear, after its fader and pan).
 /// `<id>:l` and `<id>:r` are its two sides.
@@ -185,6 +188,8 @@ struct TrackLanes<'a> {
     gain: Option<&'a Lane>,
     pan: Option<&'a Lane>,
     mute: Option<&'a Lane>,
+    /// What the VCAs the track is in add to its fader, and whether one of them mutes it.
+    vca: (f64, bool),
 }
 
 impl TrackLanes<'_> {
@@ -198,9 +203,15 @@ impl TrackLanes<'_> {
         let muted = self
             .mute
             .map(|l| lane_value(l, frame) >= 0.5)
-            .unwrap_or(t.mute);
+            .unwrap_or(t.mute)
+            || self.vca.1;
         Controls {
-            gain: db_to_gain(db),
+            // a fader at the bottom is off, whatever is added to it
+            gain: if db <= session_model::groups::OFF_DB {
+                0.0
+            } else {
+                db_to_gain(db + self.vca.0)
+            },
             pan,
             muted,
         }
@@ -236,13 +247,17 @@ pub struct Memory {
     /// The output frame the next block must start at to follow on; anything else is a jump.
     next: Option<i64>,
     strips: HashMap<String, StripState>,
-    /// The delay on each connection that has one: from track, to track, and which connection (0 the output, then the sends).
+    /// The delay on each connection that has one: from track, to track, and which connection (0 the output, then the sends; the keys
+    /// are [`KEYS`]).
     lines: HashMap<Edge, DelayLine>,
     delays: HashMap<Edge, usize>,
     total: usize,
 }
 
 type Edge = (String, String, usize);
+
+/// The connections that are keys and not audio: to a gate, and to a compressor.
+const KEYS: [usize; 2] = [usize::MAX - 1, usize::MAX];
 
 impl Memory {
     pub fn new() -> Self {
@@ -285,12 +300,17 @@ pub struct Timeline<'a> {
     s: &'a Session,
     ids: HashMap<&'a str, usize>,
     lanes: Vec<TrackLanes<'a>>,
-    any_solo: bool,
+    /// When something is soloed: the tracks that are heard.
+    soloed: Option<std::collections::HashSet<&'a str>>,
     master: Option<usize>,
     meters: Option<&'a Levels>,
     /// Every track after all the tracks that feed it: audio tracks first.
     order: Vec<usize>,
-    /// How far behind the timeline each track's signal is when it leaves its strip, in frames.
+    /// For each track, the tracks that key its gate and its compressor, where those are on.
+    keys: Vec<[Option<usize>; 2]>,
+    /// How far behind the timeline each track's signal is when it comes into its strip, in frames.
+    arrival: Vec<usize>,
+    /// The same when it leaves its strip.
     behind: Vec<usize>,
     /// The same at the master's output: how much earlier the clips are read.
     total: usize,
@@ -320,22 +340,21 @@ impl<'a> Timeline<'a> {
                     gain: find("gain"),
                     pan: find("pan"),
                     mute: find("mute"),
+                    vca: session_model::groups::vca_of(s, &t.id),
                 }
             })
             .collect();
-        let any_solo = s
-            .tracks
-            .iter()
-            .any(|t| t.solo && t.kind == TrackKind::Audio);
         let master = s.tracks.iter().position(|t| t.kind == TrackKind::Master);
         let mut t = Self {
             s,
             ids,
             lanes,
-            any_solo,
+            soloed: session_model::groups::soloed(s),
             master,
             meters: None,
             order: Vec::new(),
+            keys: Vec::new(),
+            arrival: Vec::new(),
             behind: Vec::new(),
             total: 0,
             tail: 0,
@@ -358,30 +377,59 @@ impl<'a> Timeline<'a> {
     /// Put the tracks in order and work out the delay each connection needs so that everything meets in time.
     fn plan(&mut self) {
         let tracks = &self.s.tracks;
-        let mut done: Vec<bool> = tracks.iter().map(|t| t.kind == TrackKind::Audio).collect();
+        let key = |on: bool, k: &Option<String>| {
+            let k = k.as_deref().filter(|_| on)?;
+            self.ids.get(k).copied()
+        };
+        let keys: Vec<[Option<usize>; 2]> = tracks
+            .iter()
+            .map(|t| {
+                let (g, c) = (&t.strip.gate, &t.strip.comp);
+                [key(g.enabled, &g.key), key(c.enabled, &c.key)]
+            })
+            .collect();
+        // from, to, and which key it is: usually there are none
+        let keyed: Vec<(usize, usize, usize)> = keys
+            .iter()
+            .enumerate()
+            .flat_map(|(to, k)| (0..2).filter_map(move |w| Some((k[w]?, to, KEYS[w]))))
+            .collect();
+        let mut done: Vec<bool> = tracks
+            .iter()
+            .zip(&keys)
+            .map(|(t, k)| t.kind == TrackKind::Audio && *k == [None; 2])
+            .collect();
         let mut order: Vec<usize> = (0..tracks.len()).filter(|&i| done[i]).collect();
         let mut remaining: Vec<usize> = (0..tracks.len()).filter(|&i| !done[i]).collect();
         while !remaining.is_empty() {
             let before = remaining.len();
             remaining.retain(|&i| {
-                let waiting =
-                    (0..tracks.len()).any(|j| !done[j] && self.feeds(j).any(|(d, _)| d == i));
+                let waiting = keyed.iter().any(|&(from, to, _)| to == i && !done[from])
+                    || (0..tracks.len()).any(|j| !done[j] && self.feeds(j).any(|(d, _)| d == i));
                 if !waiting {
                     done[i] = true;
                     order.push(i);
                 }
                 waiting
             });
-            // the model refuses loops, so there is always one that is ready
+            // The model refuses loops, so there is always one that is ready. Should one get here all the same, it is cut at its first
+            // track: that one goes without what comes back to it, and everything else, the master too, goes on sounding.
             if remaining.len() == before {
-                break;
+                let cut = remaining
+                    .iter()
+                    .position(|&i| tracks[i].kind != TrackKind::Master)
+                    .unwrap_or(0);
+                let i = remaining.remove(cut);
+                done[i] = true;
+                order.push(i);
             }
         }
         let mut arrival = vec![0usize; tracks.len()];
         let mut behind = vec![0usize; tracks.len()];
         for &i in &order {
             behind[i] = arrival[i] + strip::latency(self.s.sample_rate, &tracks[i].strip);
-            for (d, _) in self.feeds(i) {
+            let keying = keyed.iter().filter(|k| k.0 == i).map(|k| k.1);
+            for d in self.feeds(i).map(|f| f.0).chain(keying) {
                 arrival[d] = arrival[d].max(behind[i]);
             }
         }
@@ -402,7 +450,8 @@ impl<'a> Timeline<'a> {
         self.tail = self.master.and_then(|m| tails[m]).unwrap_or(0);
         let mut delays = HashMap::new();
         for &i in &order {
-            for (d, k) in self.feeds(i) {
+            let keying = keyed.iter().filter(|k| k.0 == i).map(|k| (k.1, k.2));
+            for (d, k) in self.feeds(i).chain(keying) {
                 if arrival[d] > behind[i] {
                     delays.insert(
                         (tracks[i].id.clone(), tracks[d].id.clone(), k),
@@ -413,6 +462,8 @@ impl<'a> Timeline<'a> {
         }
         self.total = self.master.map(|m| behind[m]).unwrap_or(0);
         self.order = order;
+        self.keys = keys;
+        self.arrival = arrival;
         self.behind = behind;
         self.delays = delays;
     }
@@ -555,20 +606,55 @@ impl<'a> Timeline<'a> {
         memory.next = Some(start + out.len() as i64);
     }
 
-    /// A track's own signal up to its fader: its clips, on top of what already came in, through its strip.
+    /// A track's own signal up to its fader: its clips, on top of what already came in, through its strip. `start` is the output
+    /// frame of the block.
     fn source(
         &self,
         media: &dyn MediaSource,
         i: usize,
-        read_at: u64,
+        start: i64,
         buf: &mut [[f32; 2]],
         strip: Option<&mut StripState>,
+        keys: &[Option<Vec<[f32; 2]>>; 2],
     ) -> Reduction {
+        // A track that waits for its key reads its clips that much later. Before the start of the timeline there is nothing, and the
+        // strip does not run: the silence of a run-up would set a gate closing before the first frame.
+        let read_at = start + self.total as i64 - self.arrival[i] as i64;
+        let nothing = (-read_at).clamp(0, buf.len() as i64) as usize;
+        let buf = &mut buf[nothing..];
         let mut scratch = Vec::new();
         for c in &self.s.tracks[i].clips {
-            self.clip_into(media, c, read_at, buf, &mut scratch);
+            self.clip_into(media, c, read_at.max(0) as u64, buf, &mut scratch);
         }
-        strip.map(|st| st.process(buf)).unwrap_or_default()
+        let [gate, comp] = keys;
+        let keys: Keys = [gate, comp].map(|k| k.as_ref().map(|k| &k[nothing..]));
+        strip.map(|st| st.process(buf, keys)).unwrap_or_default()
+    }
+
+    /// The signals that key a track, in time with the audio they act on. `taps` holds what each key's channel gave in this block.
+    fn keys_of(
+        &self,
+        i: usize,
+        taps: &[Option<Vec<[f32; 2]>>],
+        memory: &mut Memory,
+    ) -> [Option<Vec<[f32; 2]>>; 2] {
+        [0, 1].map(|w| {
+            let from = self.keys[i][w]?;
+            let mut key = taps[from].clone()?;
+            if self.delays.is_empty() {
+                return Some(key);
+            }
+            let id = |k: usize| self.s.tracks[k].id.clone();
+            let edge = (id(from), id(i), KEYS[w]);
+            if let Some(&frames) = self.delays.get(&edge) {
+                let line = memory
+                    .lines
+                    .entry(edge)
+                    .or_insert_with(|| DelayLine::new(frames));
+                key.iter_mut().for_each(|f| *f = line.tick(*f));
+            }
+            Some(key)
+        })
     }
 
     fn mix(
@@ -583,7 +669,12 @@ impl<'a> Timeline<'a> {
         let n = out.len();
         let tracks = &self.s.tracks;
         let mut inputs: Vec<Vec<[f32; 2]>> = vec![vec![[0.0; 2]; n]; tracks.len()];
-        let read_at = (start + self.total as i64).max(0) as u64;
+        // what the channels that key others give, kept for the ones that listen
+        let mut taps: Vec<Option<Vec<[f32; 2]>>> = vec![None; tracks.len()];
+        let mut is_key = vec![false; tracks.len()];
+        for &k in self.keys.iter().flatten().flatten() {
+            is_key[k] = true;
+        }
         for t in tracks.iter().filter(|t| !t.strip.is_default()) {
             if !memory.strips.contains_key(&t.id) {
                 memory
@@ -591,15 +682,23 @@ impl<'a> Timeline<'a> {
                     .insert(t.id.clone(), StripState::new(self.s.sample_rate, &t.strip));
             }
         }
-        // After a jump there is a lot to do before the next block is due. No audio track hears another, so they are done side by side.
+        // After a jump there is a lot to do before the next block is due. Audio tracks that do not wait for each other are done side
+        // by side: first the ones with no key, then the ones those key, and so on. One keyed by a bus takes its turn below.
         let mut ready = vec![false; tracks.len()];
-        if !heard && n >= 1024 {
+        while !heard && n >= 1024 {
+            let next: Vec<usize> = (0..tracks.len())
+                .filter(|&i| tracks[i].kind == TrackKind::Audio && !ready[i])
+                .filter(|&i| self.keys[i].iter().flatten().all(|&k| ready[k]))
+                .collect();
+            if next.is_empty() {
+                break;
+            }
             let mut jobs: Vec<_> = Vec::new();
-            for (i, buf) in inputs.iter_mut().enumerate() {
-                if tracks[i].kind == TrackKind::Audio {
-                    ready[i] = true;
-                    jobs.push((i, buf, memory.strips.remove(&tracks[i].id)));
-                }
+            for i in next {
+                ready[i] = true;
+                let keys = self.keys_of(i, &taps, memory);
+                let strip = memory.strips.remove(&tracks[i].id);
+                jobs.push((i, std::mem::take(&mut inputs[i]), strip, keys));
             }
             // half the cores: the interface and the audio device need theirs
             let hands = std::thread::available_parallelism().map_or(1, |c| c.get() / 2);
@@ -607,25 +706,34 @@ impl<'a> Timeline<'a> {
             std::thread::scope(|s| {
                 for part in jobs.chunks_mut(share) {
                     s.spawn(move || {
-                        for (i, buf, strip) in part {
-                            self.source(media, *i, read_at, buf, strip.as_mut());
+                        for (i, buf, strip, keys) in part {
+                            self.source(media, *i, start, buf, strip.as_mut(), keys);
                         }
                     });
                 }
             });
-            for (i, _, strip) in jobs {
+            for (i, buf, strip, _) in jobs {
                 if let Some(st) = strip {
                     memory.strips.insert(tracks[i].id.clone(), st);
                 }
+                if is_key[i] {
+                    taps[i] = Some(buf.clone());
+                }
+                inputs[i] = buf;
             }
         }
         for &i in &self.order {
             let t = &tracks[i];
             let mut buf = std::mem::take(&mut inputs[i]);
             if !ready[i] {
-                let r = self.source(media, i, read_at, &mut buf, memory.strips.get_mut(&t.id));
+                let keys = self.keys_of(i, &taps, memory);
+                let strip = memory.strips.get_mut(&t.id);
+                let r = self.source(media, i, start, &mut buf, strip, &keys);
                 if heard && !t.strip.is_default() {
                     self.meter_strip(i, r);
+                }
+                if is_key[i] {
+                    taps[i] = Some(buf.clone());
                 }
             }
             // the timeline frame the signal is at here, so automation lands on the audio it was drawn for
@@ -660,7 +768,11 @@ impl<'a> Timeline<'a> {
     /// Apply a track's fader and pan to `buf`.
     fn fader(&self, i: usize, buf: &mut [[f32; 2]], start: i64) {
         let t = &self.s.tracks[i];
-        let silenced = t.kind == TrackKind::Audio && self.any_solo && !t.solo;
+        let silenced = t.kind == TrackKind::Audio
+            && self
+                .soloed
+                .as_ref()
+                .is_some_and(|on| !on.contains(t.id.as_str()));
         let mut pan = (0.0, pan_gains(0.0));
         for (k, o) in buf.iter_mut().enumerate() {
             let c = self.lanes[i].at(t, (start + k as i64).max(0) as u64);

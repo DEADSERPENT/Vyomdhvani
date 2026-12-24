@@ -540,7 +540,7 @@ fn random_command(r: &mut Rng, s: &Session, n: &mut u64) -> Command {
         notes: String::new(),
         sample_rate: 48_000,
     };
-    match r.below(19) {
+    match r.below(20) {
         0 => Command::SetMeta {
             name: format!("name{}", r.below(50)),
             notes: format!("note{}", r.below(9)),
@@ -691,6 +691,25 @@ fn random_command(r: &mut Rng, s: &Session, n: &mut u64) -> Command {
                     id: format!("k{i}"),
                     name: format!("m{}", r.below(9)),
                     frame: r.below(9999) as u64,
+                })
+                .collect(),
+        },
+        18 => Command::SetGroups {
+            groups: s
+                .tracks
+                .iter()
+                .filter(|t| t.kind != TrackKind::Master)
+                .take(1 + r.below(3))
+                .map(|t| Group {
+                    id: format!("g{}", t.id),
+                    name: format!("VCA {}", r.below(9)),
+                    kind: GroupKind::Vca,
+                    colour: None,
+                    members: vec![t.id.clone()],
+                    gain_db: -(r.below(40) as f64),
+                    mute: r.below(2) == 0,
+                    solo: false,
+                    links: Links::default(),
                 })
                 .collect(),
         },

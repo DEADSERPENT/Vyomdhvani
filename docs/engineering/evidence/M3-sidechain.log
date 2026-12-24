@@ -1,0 +1,56 @@
+Sidechain in the real application, 24 Dec 2026 (frontend/scripts/sidechain-real.mjs, volume at 0). Levels of an 880 Hz bass read back from the exported file, in dB: while the key sounds / between.
+pass  the strip offers the other track as the key  (Own signal,key)
+pass  the session has the key
+pass  the bass goes down 8 dB while the key sounds  (-16.99 / -16.99 to -24.90 / -17.48)
+pass  and comes back between  (-24.90 / -17.48)
+pass  a muted key ducks just the same  (-24.90 / -17.48)
+pass  and still does when its strip looks ahead  (-24.90 / -17.48)
+pass  saved and reopened with the same key
+pass  while it plays the meter follows the key  (-7.9 to 0 dB)
+pass  it plays with no underruns  (0)
+pass  deleting the key switches the compressor off  (-16.99 / -16.99)
+pass  one undo brings both back
+all checks passed
+
+The maths: cargo test --release -p audio-timeline --test strip; -p audio-dsp
+test a_keyed_gate_opens_with_the_other_track ... ok
+test keys_are_saved_and_checked ... ok
+test a_keyed_compressor_answers_to_the_other_track_and_not_to_its_own ... ok
+test keyed_strips_sound_the_same_live_and_exported_in_blocks_of_any_size ... ok
+test a_key_stays_sample_aligned_whatever_the_strips_delay ... ok
+test fx::tests::a_compressor_keyed_by_its_own_signal_is_the_plain_compressor ... ok
+
+The edits: cargo test --release -p vyomdhvani-app
+test studio::tests::a_key_is_an_edit_and_is_let_go_when_its_channel_is_deleted ... ok
+
+The interface at four window sizes (frontend/scripts/sidechain-check.mjs)
+pass  1100x620: the list offers its own signal and every other track  (Own signal,Second Take,Track 3)
+pass  1100x620: the panel still fits, with nothing over anything else  ({"over":[],"size":"1076 x 530","in":true})
+pass  1100x620: accessibility rules, the panel
+pass  1100x620: the mixer says what keys it  (Compressor on or off, keyed by Second Take)
+pass  1100x620: the key itself cannot be keyed by what it keys  (Own signal,Track 3)
+pass  1100x620: back to its own signal
+pass  1100x620: no errors
+pass  1280x680: the list offers its own signal and every other track  (Own signal,Second Take,Track 3)
+pass  1280x680: the panel still fits, with nothing over anything else  ({"over":[],"size":"1224 x 494","in":true})
+pass  1280x680: accessibility rules, the panel
+pass  1280x680: the mixer says what keys it  (Compressor on or off, keyed by Second Take)
+pass  1280x680: the key itself cannot be keyed by what it keys  (Own signal,Track 3)
+pass  1280x680: back to its own signal
+pass  1280x680: no errors
+pass  1659x960: the list offers its own signal and every other track  (Own signal,Second Take,Track 3)
+pass  1659x960: the panel still fits, with nothing over anything else  ({"over":[],"size":"1278 x 502","in":true})
+pass  1659x960: accessibility rules, the panel
+pass  1659x960: the mixer says what keys it  (Compressor on or off, keyed by Second Take)
+pass  1659x960: and marks it
+pass  1659x960: the key itself cannot be keyed by what it keys  (Own signal,Track 3)
+pass  1659x960: back to its own signal
+pass  1659x960: no errors
+pass  2560x1300: the list offers its own signal and every other track  (Own signal,Second Take,Track 3)
+pass  2560x1300: the panel still fits, with nothing over anything else  ({"over":[],"size":"1278 x 502","in":true})
+pass  2560x1300: accessibility rules, the panel
+pass  2560x1300: the mixer says what keys it  (Compressor on or off, keyed by Second Take)
+pass  2560x1300: and marks it
+pass  2560x1300: the key itself cannot be keyed by what it keys  (Own signal,Track 3)
+pass  2560x1300: back to its own signal
+pass  2560x1300: no errors

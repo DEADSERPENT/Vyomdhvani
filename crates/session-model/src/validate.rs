@@ -12,14 +12,14 @@ const MAX_MARKERS: usize = 100_000;
 const MAX_TEMPO: usize = 10_000;
 const MAX_SENDS: usize = 256;
 const MAX_QUEUE: usize = 2000;
-const MAX_NAME: usize = 128;
+pub(crate) const MAX_NAME: usize = 128;
 const MAX_PATH: usize = 1024;
 const MAX_NOTES: usize = 65_536;
 const MAX_LAYOUT: usize = 4 * 1024 * 1024;
 /// 2^48 frames is nine centuries at 48 kHz; anything beyond is corruption, and it keeps the arithmetic below from overflowing.
 const MAX_FRAME: u64 = 1 << 48;
 
-fn id_ok(id: &str) -> bool {
+pub(crate) fn id_ok(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id
@@ -27,7 +27,7 @@ fn id_ok(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
 
-fn text_ok(s: &str, max: usize) -> bool {
+pub(crate) fn text_ok(s: &str, max: usize) -> bool {
     s.chars().count() <= max && !s.contains('\0')
 }
 
@@ -35,11 +35,11 @@ fn path_ok(s: &str) -> bool {
     !s.is_empty() && text_ok(s, MAX_PATH)
 }
 
-fn finite_in(v: f64, lo: f64, hi: f64) -> bool {
+pub(crate) fn finite_in(v: f64, lo: f64, hi: f64) -> bool {
     v.is_finite() && v >= lo && v <= hi
 }
 
-fn colour_ok(c: &str) -> bool {
+pub(crate) fn colour_ok(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -128,6 +128,15 @@ pub fn validate(s: &Session) -> Result<(), String> {
         if let Err(what) = crate::strip::check(&t.strip) {
             return Err(format!("track {} has a {what} out of range", t.id));
         }
+        for k in t.strip.keys() {
+            // everything ends in the master, so a key from it would always be a loop
+            if k == t.id || !matches!(kind.get(k), Some(TrackKind::Audio | TrackKind::Bus)) {
+                return Err(format!(
+                    "track {} is keyed by something that is not another track or bus",
+                    t.id
+                ));
+            }
+        }
         if t.colour.as_deref().is_some_and(|c| !colour_ok(c)) {
             return Err(format!("track {} has an invalid colour", t.id));
         }
@@ -200,6 +209,7 @@ pub fn validate(s: &Session) -> Result<(), String> {
     }
 
     routing_has_no_loop(s)?;
+    crate::groups::check(s, &kind)?;
 
     // automation
     let mut lanes: HashSet<(&str, &str)> = HashSet::new();
@@ -353,8 +363,8 @@ pub fn validate(s: &Session) -> Result<(), String> {
     Ok(())
 }
 
-/// Tracks send to buses and the master; a loop in that graph would feed a signal back into itself. Depth-first search over
-/// the outputs and sends, with the three standard colours.
+/// Tracks send to buses and the master, and key each other's gates and compressors; a loop in that graph would make a signal
+/// wait for itself. Depth-first search over the outputs, sends and keys, with the three standard colours.
 fn routing_has_no_loop(s: &Session) -> Result<(), String> {
     let index: HashMap<&str, usize> = s
         .tracks
@@ -362,7 +372,7 @@ fn routing_has_no_loop(s: &Session) -> Result<(), String> {
         .enumerate()
         .map(|(i, t)| (t.id.as_str(), i))
         .collect();
-    let edges: Vec<Vec<usize>> = s
+    let mut edges: Vec<Vec<usize>> = s
         .tracks
         .iter()
         .map(|t| {
@@ -374,6 +384,11 @@ fn routing_has_no_loop(s: &Session) -> Result<(), String> {
                 .collect()
         })
         .collect();
+    for (i, t) in s.tracks.iter().enumerate() {
+        for from in t.strip.keys().filter_map(|k| index.get(k)) {
+            edges[*from].push(i);
+        }
+    }
     // 0 = unvisited, 1 = on the current path, 2 = done
     let mut state = vec![0u8; s.tracks.len()];
     for start in 0..s.tracks.len() {
@@ -389,8 +404,8 @@ fn routing_has_no_loop(s: &Session) -> Result<(), String> {
                 match state[to] {
                     1 => {
                         return Err(format!(
-                            "the routing has a loop through track {}",
-                            s.tracks[to].id
+                            "that would make a routing loop: {} would feed back into itself",
+                            s.tracks[to].name
                         ))
                     }
                     0 => {

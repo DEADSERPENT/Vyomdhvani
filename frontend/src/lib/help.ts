@@ -127,6 +127,28 @@ export const HELP: HelpTopic[] = [
     ],
   },
   {
+    id: "routing",
+    group: "Processing",
+    title: "Routing in the Studio",
+    body: [
+      "Press F4 in the Studio, or choose Routing beside Mix, to see what goes where. Channels are down the side and their destinations along the top. Out sends the whole signal to a bus or to the master; each channel has one output. Send adds some of it to a bus as well, at its own level.",
+      "Drag a channel by its name onto a destination to connect it, or click a cell. Click a send to set its level, to take it before the fader, or to remove it. Click a lit Out to send the channel straight to the master again. Every change can be undone.",
+      "Input is what a track records from. Choosing one arms the track.",
+      "Sidechain shows which channel controls each gate and compressor. Connecting one switches that section on, and taking the key away switches it off.",
+      "A shaded cell would make a loop: the destination already feeds that channel. Loops are never made, and what is playing goes on.",
+    ],
+  },
+  {
+    id: "sidechain",
+    group: "Processing",
+    title: "Sidechain in the Studio mixer",
+    body: [
+      "The gate and the compressor of a channel strip can answer to another channel. Open the strip with FX and choose the channel under Key. With the kick as the key of a bass compressor, the bass makes room each time the kick plays. With a kick as the key of a gate on a held tone, the tone sounds only with the kick.",
+      "The key is taken after its channel's strip and before its fader. A muted track still works as a key, and moving its fader does not change the effect. The key stays in time with the audio it controls to the sample, in playback and in the export.",
+      "The list offers every track and bus that the channel does not itself feed. When a key channel is deleted, the section it controlled is switched off; undo brings both back.",
+    ],
+  },
+  {
     id: "devices",
     group: "Devices",
     title: "Output devices",
@@ -153,7 +175,7 @@ export const HELP: HelpTopic[] = [
     title: "Export formats and reports",
     body: [
       "Each export is written to a temporary filename and validated by reading it back. Validation checks the sample rate, bit depth, channel count, channel mask, and duration before the file is renamed to its final name. The source file is never overwritten.",
-      "The Studio's mix exports like a file: press Export the mix in the Studio, or Studio mix in the export queue. It is rendered from the first bar to the end of the last clip through every channel strip, bus and the master, then through the same processing as playback. The session can be played and edited while it renders; the export holds the mix as it was when the render started.",
+      "The Studio's mix exports like a file: press Export the mix in the Studio, or Studio mix in the export queue. It is rendered from the first bar to the end of the last clip through every channel strip, bus, VCA and the master, then through the same processing as playback. The session can be played and edited while it renders; the export holds the mix as it was when the render started.",
       "WAV 16-bit and 24-bit exports use TPDF dither when reducing from floating-point audio. WAV 32-bit integer is not dithered. WAV 32-bit float is a high-precision render format with additional headroom; it cannot restore detail that a lossy source has already discarded.",
       "FLAC 16-bit and 24-bit exports are lossless at the selected bit depth. The application verifies them by decoding the exported file and comparing the decoded samples. FLAC supports up to eight channels.",
       "Reports include integrated loudness (BS.1770-4), loudness range, sample peak and true peak measured on the rendered signal before format reduction. These measurements describe that render stage; they are not a substitute for measuring the final exported file after bit-depth conversion. Conversion can change the final sample and true-peak measurements, so verify the exported file separately when a delivery ceiling is critical.",

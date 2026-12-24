@@ -1,17 +1,17 @@
 // Browser-preview stand-in for the studio commands: the same edits and undo as the host, on an in-memory session, with a
 // synthetic waveform per file. It produces no audio. Used when the interface runs outside Tauri, and by the tests.
 
-import { defaultStrip, type BusFx, type StudioStrip } from "../lib/studio";
+import { busesFor, defaultStrip, keySources, type BusFx, type StudioStrip } from "../lib/studio";
 import type { StudioClip, StudioDoc, StudioOp, StudioTrack } from "../lib/studio";
 
 const RATE = 48_000;
 const COLOURS = ["#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8"];
 
-interface Snap { tracks: StudioTrack[]; media: StudioDoc["media"]; tempo: StudioDoc["tempo"]; markers: StudioDoc["markers"]; automation: StudioDoc["automation"]; playlists: StudioDoc["playlists"]; notes: string }
+interface Snap { tracks: StudioTrack[]; groups: StudioDoc["groups"]; media: StudioDoc["media"]; tempo: StudioDoc["tempo"]; markers: StudioDoc["markers"]; automation: StudioDoc["automation"]; playlists: StudioDoc["playlists"]; notes: string }
 
 const fresh = (): StudioDoc => ({
   name: "Untitled", sampleRate: RATE, tracks: [{ id: "master", name: "Master", kind: "master", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: null, output: null, sends: [], clips: [] }],
-  media: [], tempo: [{ frame: 0, bpm: 120, numerator: 4, denominator: 4 }], markers: [], playlists: [], notes: "", automation: [], loopRange: null, end: 0, canUndo: false, canRedo: false, dirty: false, history: [], path: null, missing: [],
+  groups: [], media: [], tempo: [{ frame: 0, bpm: 120, numerator: 4, denominator: 4 }], markers: [], playlists: [], notes: "", automation: [], loopRange: null, end: 0, canUndo: false, canRedo: false, dirty: false, history: [], path: null, missing: [],
 });
 
 let doc = fresh();
@@ -21,8 +21,8 @@ let saved = 0;
 let n = 0;
 const seeds = new Map<string, number>();
 
-const take = (): Snap => JSON.parse(JSON.stringify({ tracks: doc.tracks, media: doc.media, tempo: doc.tempo, markers: doc.markers, automation: doc.automation, playlists: doc.playlists, notes: doc.notes }));
-const put = (s: Snap) => { doc.tracks = s.tracks; doc.media = s.media; doc.tempo = s.tempo; doc.markers = s.markers; doc.automation = s.automation; doc.playlists = s.playlists; doc.notes = s.notes; };
+const take = (): Snap => JSON.parse(JSON.stringify({ tracks: doc.tracks, groups: doc.groups, media: doc.media, tempo: doc.tempo, markers: doc.markers, automation: doc.automation, playlists: doc.playlists, notes: doc.notes }));
+const put = (s: Snap) => { doc.tracks = s.tracks; doc.groups = s.groups; doc.media = s.media; doc.tempo = s.tempo; doc.markers = s.markers; doc.automation = s.automation; doc.playlists = s.playlists; doc.notes = s.notes; };
 const freeName = (d: StudioDoc, base: string) => { let name = base; for (let k = 2; d.tracks.some((t) => t.name === name); k++) name = `${base} ${k}`; return name; };
 const busStrip = (fx?: BusFx | null): StudioStrip | undefined => {
   if (!fx) return undefined;
@@ -57,6 +57,17 @@ const find = (cid: string) => {
   }
   throw new Error(`there is no clip ${cid}`);
 };
+
+/** Take channels out of their groups; a group left with too few goes. */
+const leave = (ids: string[], only?: "vca" | "link", keep?: string) => {
+  for (const g of doc.groups) if ((!only || g.kind === only) && g.id !== keep) g.members = g.members.filter((m) => !ids.includes(m));
+  doc.groups = doc.groups.filter((g) => g.members.length >= (g.kind === "link" ? 2 : 1));
+};
+/** Let go of a channel that keyed others: what it controlled is switched off, as in the host. */
+const releaseKey = (gone: string) => {
+  for (const { strip } of doc.tracks) if (strip) for (const p of [strip.gate, strip.comp]) if (p.key === gone) { p.key = null; p.enabled = false; }
+};
+const numbered = (base: string) => { let k = 1; while (doc.tracks.some((t) => t.name === `${base} ${k}`) || doc.groups.some((g) => g.name === `${base} ${k}`)) k++; return `${base} ${k}`; };
 
 function applyOp(o: StudioOp) {
   switch (o.op) {
@@ -127,22 +138,27 @@ function applyOp(o: StudioOp) {
       const t = doc.tracks.find((x) => x.id === o.id);
       if (!t) throw new Error(`there is no track ${o.id}`);
       if (o.name !== undefined) t.name = o.name;
-      if (o.gainDb !== undefined) t.gainDb = o.gainDb;
-      if (o.pan !== undefined) t.pan = o.pan;
-      if (o.mute !== undefined) t.mute = o.mute;
-      if (o.solo !== undefined) t.solo = o.solo;
+      // what is done to one is done to the channels linked with it; levels and pans move by the same amount
+      const link = doc.groups.find((g) => g.kind === "link" && g.members.includes(t.id));
+      const mates = (k: keyof StudioDoc["groups"][number]["links"]) => (link?.links[k] ? doc.tracks.filter((x) => link.members.includes(x.id)) : [t]);
+      if (o.gainDb !== undefined) { const all = mates("level"); const by = Math.min(o.gainDb - t.gainDb, ...(all.length > 1 ? all.map((x) => Math.max(0, 6 - x.gainDb)) : [Infinity])); for (const x of all) x.gainDb = Math.max(-150, Math.round((x.gainDb + by) * 1e6) / 1e6); }
+      if (o.pan !== undefined) { const all = mates("pan"); let by = o.pan - t.pan; for (const x of all) by = Math.max(-1 - x.pan, Math.min(1 - x.pan, by)); for (const x of all) x.pan = Math.round((x.pan + by) * 1e6) / 1e6; }
+      if (o.mute !== undefined) for (const x of mates("mute")) x.mute = o.mute;
+      if (o.solo !== undefined) for (const x of mates("solo")) if (x.kind === "audio") x.solo = o.solo;
       return o.name !== undefined ? "Rename track" : o.gainDb !== undefined ? "Track level" : o.pan !== undefined ? "Track pan" : o.mute !== undefined ? (o.mute ? "Mute track" : "Unmute track") : "Solo track";
     }
     case "setStrip": {
       const t = doc.tracks.find((x) => x.id === o.id);
       if (!t) throw new Error(`there is no track ${o.id}`);
+      const keys = [o.strip.gate.key, o.strip.comp.key].filter((k) => k !== null);
+      if (keys.some((k) => !keySources(doc, t.id).some((x) => x.id === k))) throw new Error("the routing has a loop");
       t.strip = o.strip;
       return "Channel strip";
     }
     case "removeTrack": {
       const i = doc.tracks.findIndex((x) => x.id === o.id && x.kind === "audio");
       if (i < 0) throw new Error("only audio tracks can be removed here");
-      doc.tracks.splice(i, 1);
+      doc.tracks.splice(i, 1); leave([o.id]); releaseKey(o.id);
       return "Delete track";
     }
     case "tempo": doc.tempo[0] = { frame: 0, bpm: o.bpm, numerator: o.numerator, denominator: o.denominator }; return "Change tempo";
@@ -157,13 +173,15 @@ function applyOp(o: StudioOp) {
       if (i < 0) throw new Error("that is not a bus");
       for (const t of doc.tracks) { if (t.output === o.id) t.output = null; t.sends = t.sends.filter((s) => s.target !== o.id); }
       doc.automation = doc.automation.filter((l) => l.target.track !== o.id);
-      doc.tracks.splice(i, 1);
+      for (const t of doc.tracks) if (t.folder === o.id) t.folder = null;
+      doc.tracks.splice(i, 1); leave([o.id]); releaseKey(o.id);
       return "Delete bus";
     }
     case "setRoute": {
       const t = doc.tracks.find((x) => x.id === o.id);
       if (!t || t.kind === "master") throw new Error("the master has nowhere to go");
       if (o.output !== null && doc.tracks.find((x) => x.id === o.output)?.kind !== "bus") throw new Error("a track can only go to a bus or the master");
+      if (o.output !== null && !busesFor(doc, t.id).some((b) => b.id === o.output)) throw new Error(`that would make a routing loop: ${t.name} would feed back into itself`);
       t.output = o.output;
       return "Change output";
     }
@@ -171,6 +189,7 @@ function applyOp(o: StudioOp) {
       const t = doc.tracks.find((x) => x.id === o.id);
       if (!t) throw new Error(`there is no track ${o.id}`);
       if (doc.tracks.find((x) => x.id === o.target)?.kind !== "bus") throw new Error("a send goes to a bus");
+      if (!busesFor(doc, t.id).some((b) => b.id === o.target)) throw new Error(`that would make a routing loop: ${t.name} would feed back into itself`);
       const s = t.sends.find((x) => x.target === o.target);
       if (s) { if (o.gainDb !== undefined) s.gainDb = Math.max(-150, Math.min(24, o.gainDb)); if (o.preFader !== undefined) s.preFader = o.preFader; }
       else t.sends.push({ target: o.target, gainDb: o.gainDb ?? -6, preFader: o.preFader ?? false });
@@ -223,6 +242,38 @@ function applyOp(o: StudioOp) {
       if (o.folder !== null && (o.folder === o.id || doc.tracks.find((x) => x.id === o.folder)?.kind !== "bus")) throw new Error("a folder is a bus");
       t.folder = o.folder;
       return "Change folder";
+    }
+    case "groupNew": {
+      const members = doc.tracks.filter((t) => o.tracks.includes(t.id));
+      if (members.some((t) => t.kind === "master")) throw new Error("the master cannot be in a group");
+      if (members.length < (o.kind === "link" ? 2 : 1)) throw new Error(o.kind === "link" ? "pick at least two channels to group" : "pick a channel to group");
+      if (o.kind === "bus") {
+        const buses = doc.tracks.filter((t) => t.kind === "bus").length;
+        const out = members[0].output, bus = id("b");
+        doc.tracks.splice(doc.tracks.length - 1, 0, { id: bus, name: o.name ?? numbered("Group"), kind: "bus", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: COLOURS[(buses + 4) % COLOURS.length], output: members.every((t) => t.output === out) ? out : null, sends: [], clips: [] });
+        for (const t of members) { t.output = bus; if (t.kind === "audio") t.folder = bus; }
+        return "Group tracks";
+      }
+      const ids = members.map((t) => t.id);
+      if (o.kind === "link") leave(ids, "link");
+      doc.groups.push({ id: id("g"), name: o.name ?? numbered(o.kind === "vca" ? "VCA" : "Link"), kind: o.kind, colour: COLOURS[(doc.groups.length + 2) % COLOURS.length], members: ids, gainDb: 0, mute: false, solo: false, links: { level: true, pan: false, mute: true, solo: true, strip: true } });
+      return o.kind === "vca" ? "Add VCA" : "Link channels";
+    }
+    case "groupSet": {
+      const g = doc.groups.find((x) => x.id === o.id);
+      if (!g) throw new Error(`there is no group ${o.id}`);
+      if (o.members && o.members.length < (g.kind === "link" ? 2 : 1)) throw new Error(`group ${g.id} has too few members`);
+      const { op: _op, id: _id, ...patch } = o;
+      Object.assign(g, patch);
+      if (o.members && g.kind === "link") leave(o.members, "link", g.id);
+      return g.kind === "vca" ? "Change VCA" : "Change Link";
+    }
+    case "groupRemove": {
+      const g = doc.groups.find((x) => x.id === o.id);
+      if (!g) throw new Error(`there is no group ${o.id}`);
+      if (g.kind === "vca") for (const t of doc.tracks) if (g.members.includes(t.id)) { t.gainDb = Math.max(-150, Math.min(24, t.gainDb + g.gainDb)); t.mute ||= g.mute; }
+      doc.groups = doc.groups.filter((x) => x !== g);
+      return "Ungroup";
     }
     case "notes": doc.notes = o.text; return "Edit notes";
     case "playlistNew": {
@@ -347,6 +398,7 @@ export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
       doc.tracks.forEach((tr, i) => { if (!tr.mute) out[tr.id] = Math.min(0.95, 0.12 + 0.5 * Math.abs(Math.sin(t * (1.3 + i * 0.37)) * Math.sin(t * 0.7 + i))); });
       out.master = 0.8 * Math.abs(Math.sin(t * 1.1)) + 0.1;
       for (const [id, v] of Object.entries(out)) { out[`${id}:l`] = v; out[`${id}:r`] = v * 0.8; }
+      for (const { id, strip } of doc.tracks) { if (strip?.gate.enabled) out[`${id}:gate`] = 12.5; if (strip?.comp.enabled) out[`${id}:gr`] = 12.5; }
       return out;
     }
     case "studio_waveform": return peaks(String(a.media), Number(a.from), Number(a.to), Number(a.buckets));

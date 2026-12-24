@@ -1,12 +1,12 @@
 // The channel strip in the preview: opens from the mixer, every control fits, a change reaches the session as one edit, Escape closes it.
-//   BASE=http://127.0.0.1:1421 OUT=<dir> node scripts/strip-check.mjs
+//   BASE=http://127.0.0.1:1421 OUT=<dir> node scripts/strip-check.mjs   (SIZE=1659 runs one window width, so the three can run at once)
 import puppeteer from "puppeteer-core";
 const BASE = process.env.BASE ?? "http://127.0.0.1:1421";
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: true, args: ["--no-sandbox"] });
 let bad = 0;
 const check = (n, ok, d = "") => { console.log(`${ok ? "pass" : "FAIL"}  ${n}${d ? `  (${d})` : ""}`); if (!ok) bad++; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-for (const [w, h] of [[1280, 680], [1659, 960], [2560, 1300]]) {
+for (const [w, h] of [[1280, 680], [1659, 960], [2560, 1300]].filter((x) => !process.env.SIZE || String(x[0]) === process.env.SIZE)) {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));

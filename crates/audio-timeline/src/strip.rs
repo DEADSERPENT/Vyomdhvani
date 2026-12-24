@@ -16,6 +16,9 @@ pub(crate) struct Reduction {
     pub dynamics: f32,
 }
 
+/// The signals a strip's gate and compressor listen to in place of its own, as long as the block they are used on.
+pub(crate) type Keys<'a> = [Option<&'a [[f32; 2]]>; 2];
+
 struct GateState {
     env: f64,
     gain: f64,
@@ -24,7 +27,13 @@ struct GateState {
 }
 
 impl GateState {
-    fn process(&mut self, g: &session_model::Gate, rate: f64, buf: &mut [[f32; 2]]) -> f32 {
+    fn process(
+        &mut self,
+        g: &session_model::Gate,
+        rate: f64,
+        buf: &mut [[f32; 2]],
+        key: Option<&[[f32; 2]]>,
+    ) -> f32 {
         let coef = |ms: f64| 1.0 - (-1.0 / (ms * 1e-3 * rate)).exp();
         let (att, rel) = (coef(g.attack_ms), coef(g.release_ms));
         let env_rel = (-1.0 / (0.010 * rate)).exp();
@@ -35,8 +44,9 @@ impl GateState {
         let floor = db_to_lin(g.range_db);
         let hold = (g.hold_ms * 1e-3 * rate) as u32;
         let mut least = 1.0f64;
-        for f in buf {
-            let peak = f[0].abs().max(f[1].abs()) as f64;
+        for (k, f) in buf.iter_mut().enumerate() {
+            let heard = key.map_or(*f, |key| key[k]);
+            let peak = heard[0].abs().max(heard[1].abs()) as f64;
             self.env = peak.max(self.env * env_rel);
             if self.env >= on {
                 self.open = true;
@@ -164,7 +174,7 @@ impl StripState {
         }
     }
 
-    pub fn process(&mut self, buf: &mut [[f32; 2]]) -> Reduction {
+    pub fn process(&mut self, buf: &mut [[f32; 2]], keys: Keys) -> Reduction {
         let mut red = Reduction::default();
         let s = &self.set;
         if s.input_gain_db != 0.0 {
@@ -172,7 +182,7 @@ impl StripState {
             buf.as_flattened_mut().iter_mut().for_each(|v| *v *= g);
         }
         if s.gate.enabled {
-            red.gate = self.gate.process(&s.gate, self.rate as f64, buf);
+            red.gate = self.gate.process(&s.gate, self.rate as f64, buf, keys[0]);
         }
         if s.eq.enabled {
             if s.eq.low_cut {
@@ -190,7 +200,12 @@ impl StripState {
                 self.dry.clear();
                 self.dry.extend_from_slice(buf);
             }
-            self.comp.process_block(buf.as_flattened_mut());
+            match keys[1] {
+                Some(key) => self
+                    .comp
+                    .process_keyed(buf.as_flattened_mut(), key.as_flattened()),
+                None => self.comp.process_block(buf.as_flattened_mut()),
+            }
             if mix < 1.0 {
                 let wet = buf.as_flattened_mut().iter_mut();
                 for (w, d) in wet.zip(self.dry.as_flattened()) {

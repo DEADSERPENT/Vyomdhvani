@@ -13,6 +13,7 @@
 pub mod backup;
 pub mod edit;
 pub mod grid;
+pub mod groups;
 mod history;
 pub mod media;
 mod migrate;
@@ -20,6 +21,7 @@ pub mod recovery;
 mod strip;
 mod validate;
 
+pub use groups::{Group, GroupKind, Links};
 pub use history::{apply, Command, History, HistoryItem};
 pub use migrate::migrate_text;
 pub use strip::{
@@ -54,6 +56,9 @@ pub struct Session {
     pub media: Vec<Media>,
     #[serde(default)]
     pub tracks: Vec<Track>,
+    /// VCAs and linked channels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
     #[serde(default)]
     pub automation: Vec<Lane>,
     #[serde(default)]
@@ -88,6 +93,7 @@ impl Session {
             notes: String::new(),
             media: Vec::new(),
             tracks: Vec::new(),
+            groups: Vec::new(),
             automation: Vec::new(),
             tempo: vec![TempoPoint {
                 frame: 0,

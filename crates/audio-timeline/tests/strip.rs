@@ -600,3 +600,369 @@ fn switching_an_effect_while_it_plays_does_not_click() {
     let last = &got[75 * 960..];
     assert!(last.iter().any(|v| v.abs() > 0.3));
 }
+
+// ------------------------------------------------------------------------------------------------ VCAs and links (M3: MIX-09, MIX-10, MIX-13)
+
+fn group(id: &str, kind: GroupKind, members: &[&str]) -> Group {
+    Group {
+        id: id.into(),
+        name: id.into(),
+        kind,
+        colour: None,
+        members: members.iter().map(|m| m.to_string()).collect(),
+        gain_db: 0.0,
+        mute: false,
+        solo: false,
+        links: Links::default(),
+    }
+}
+
+/// Three tracks; the first has its fader automated, the second sends to a bus after its fader.
+fn mixed() -> (Session, MemoryMedia) {
+    let (mut s, mem) = session(&[noise(11, 0.3), noise(12, 0.3), noise(13, 0.3)]);
+    s.tracks.insert(3, track("bus", TrackKind::Bus));
+    s.tracks[1].gain_db = -4.0;
+    s.tracks[1].sends = vec![Send {
+        target: "bus".into(),
+        gain_db: -6.0,
+        pre_fader: false,
+    }];
+    s.automation = vec![Lane {
+        target: Target {
+            track: "t0".into(),
+            param: "gain".into(),
+        },
+        points: vec![
+            Point {
+                frame: 0,
+                value: 0.0,
+                curve: Curve::Linear,
+            },
+            Point {
+                frame: LEN as u64,
+                value: -20.0,
+                curve: Curve::Linear,
+            },
+        ],
+    }];
+    (s, mem)
+}
+
+fn apart(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).fold(0f32, |m, (a, b)| m.max((a - b).abs()))
+}
+
+#[test]
+fn a_vca_moves_its_members_together_and_leaves_their_balance_and_automation() {
+    let (mut s, mem) = mixed();
+    s.tracks[2].mute = true;
+    let plain = render(&s, &mem, 512);
+    s.groups = vec![group("v", GroupKind::Vca, &["t0", "t1"])];
+    assert!(plain == render(&s, &mem, 512), "at 0 dB it does nothing");
+    // both tracks, the moving fader and the send all go down by exactly 9.5 dB
+    s.groups[0].gain_db = -9.5;
+    let g = 10f32.powf(-9.5 / 20.0);
+    let want: Vec<f32> = plain.iter().map(|v| v * g).collect();
+    assert!(apart(&render(&s, &mem, 512), &want) < 1e-6);
+    // two VCAs add up
+    s.groups.push(group("w", GroupKind::Vca, &["t0", "t1"]));
+    s.groups[1].gain_db = 9.5;
+    assert!(apart(&render(&s, &mem, 512), &plain) < 1e-6);
+    // a mute, and a fader at the bottom, both silence the members
+    for f in [
+        |g: &mut Group| g.mute = true,
+        |g: &mut Group| g.gain_db = -90.0,
+    ] {
+        let mut q = s.clone();
+        f(&mut q.groups[1]);
+        assert!(render(&q, &mem, 512).iter().all(|v| *v == 0.0));
+    }
+}
+
+#[test]
+fn soloing_a_vca_is_soloing_what_it_holds() {
+    let (mut s, mem) = mixed();
+    let mut by_hand = s.clone();
+    by_hand.tracks[1].solo = true;
+    s.groups = vec![group("v", GroupKind::Vca, &["t1"])];
+    s.groups[0].solo = true;
+    assert!(render(&s, &mem, 512) == render(&by_hand, &mem, 512));
+    // a bus in it is heard with the tracks that go through it
+    s.tracks[2].output = Some("bus".into());
+    s.groups[0].members = vec!["bus".into()];
+    by_hand = s.clone();
+    by_hand.groups.clear();
+    by_hand.tracks[2].solo = true;
+    let got = render(&s, &mem, 512);
+    assert!(got == render(&by_hand, &mem, 512) && got.iter().any(|v| *v != 0.0));
+}
+
+#[test]
+fn taking_a_vca_away_does_not_change_the_sound() {
+    let (mut s, mem) = mixed();
+    s.groups = vec![
+        group("v", GroupKind::Vca, &["t0", "t1", "bus"]),
+        group("m", GroupKind::Vca, &["t2"]),
+    ];
+    s.groups[0].gain_db = -7.25;
+    s.groups[1].mute = true;
+    let before = render(&s, &mem, 512);
+    let mut h = History::default();
+    let was = s.clone();
+    for id in ["v", "m"] {
+        let commands = groups::dissolve(&s, id).unwrap();
+        h.exec(&mut s, "Ungroup", Command::Batch { commands })
+            .unwrap();
+    }
+    assert!(s.groups.is_empty() && s.tracks[2].mute);
+    assert!(apart(&render(&s, &mem, 512), &before) < 1e-6);
+    h.undo(&mut s).unwrap();
+    h.undo(&mut s).unwrap();
+    assert_eq!(s, was);
+}
+
+#[test]
+fn linked_channels_follow_and_keep_what_they_differ_by() {
+    let (mut s, _) = mixed();
+    s.tracks[2].gain_db = 2.0;
+    s.tracks[2].strip.input_gain_db = 3.0;
+    s.groups = vec![group("l", GroupKind::Link, &["t0", "t1", "t2"])];
+    let go = |s: &mut Session, f: &dyn Fn(&mut Track)| {
+        let mut t = s.tracks[0].clone();
+        f(&mut t);
+        let commands = groups::carry(s, t)
+            .into_iter()
+            .map(|track| Command::SetTrack { track })
+            .collect();
+        let was = s.clone();
+        let mut h = History::default();
+        h.exec(s, "x", Command::Batch { commands }).unwrap();
+        let now = s.clone();
+        h.undo(s).unwrap();
+        assert_eq!(*s, was, "one undo step takes it all back, clips included");
+        *s = now;
+    };
+    let levels = |s: &Session| s.tracks[..3].iter().map(|t| t.gain_db).collect::<Vec<_>>();
+    go(&mut s, &|t| t.gain_db = -10.0);
+    assert_eq!(levels(&s), [-10.0, -14.0, -8.0]);
+    // the loudest reaches the top first and they all stop there
+    go(&mut s, &|t| t.gain_db = 6.0);
+    assert_eq!(levels(&s), [4.0, 0.0, 6.0]);
+    // all the way down and back
+    go(&mut s, &|t| t.gain_db = -90.0);
+    go(&mut s, &|t| t.gain_db = 0.0);
+    assert_eq!(levels(&s), [0.0, -4.0, 2.0]);
+    // pan is left alone until it is linked
+    go(&mut s, &|t| t.pan = -0.5);
+    assert_eq!(s.tracks[1].pan, 0.0);
+    s.groups[0].links.pan = true;
+    s.tracks[1].pan = 0.9;
+    go(&mut s, &|t| t.pan = 0.0);
+    assert_eq!((s.tracks[0].pan, s.tracks[1].pan), (-0.4, 1.0));
+    go(&mut s, &|t| (t.mute, t.solo) = (true, true));
+    assert!(s.tracks[..3].iter().all(|t| t.mute && t.solo));
+    // of the strip only what was changed is carried over
+    go(&mut s, &|t| {
+        t.strip.eq.enabled = true;
+        t.strip.eq.bands[2].gain_db = 4.0;
+    });
+    let third = &s.tracks[2].strip;
+    assert!(third.eq.enabled && third.eq.bands[2].gain_db == 4.0 && third.input_gain_db == 3.0);
+    // what is not linked does not follow
+    s.groups[0].links.level = false;
+    go(&mut s, &|t| t.gain_db = -30.0);
+    assert_eq!(s.tracks[1].gain_db, -4.0);
+}
+
+#[test]
+fn groups_are_saved_and_checked() {
+    let (mut s, _) = mixed();
+    assert!(!to_text(&s).unwrap().contains("\"groups\""));
+    s.groups = vec![
+        group("v", GroupKind::Vca, &["t0", "bus"]),
+        group("l", GroupKind::Link, &["t0", "t1"]),
+    ];
+    assert_eq!(parse(&to_text(&s).unwrap()).unwrap(), s);
+    let bad = |f: &dyn Fn(&mut Session)| {
+        let mut b = s.clone();
+        f(&mut b);
+        assert!(validate(&b).is_err());
+    };
+    bad(&|b| b.groups[0].members[0] = "gone".into());
+    bad(&|b| b.groups[0].members[0] = "master".into());
+    bad(&|b| b.groups[0].members[0] = "bus".into());
+    bad(&|b| b.groups[0].id = "t1".into());
+    bad(&|b| b.groups[0].gain_db = f64::NAN);
+    bad(&|b| b.groups[1].members.truncate(1));
+    bad(&|b| b.groups.push(group("k", GroupKind::Link, &["t1", "t2"])));
+}
+
+// ------------------------------------------------------------------------------------------------ sidechain (M3: MIX-12)
+
+/// A compressor with a hard knee that answers to `key`.
+fn ducker(key: &str) -> Strip {
+    let mut p = Strip::default();
+    p.comp = Comp {
+        enabled: true,
+        threshold_db: -26.0,
+        ratio: 4.0,
+        attack_ms: 1.0,
+        release_ms: 50.0,
+        knee_db: 0.0,
+        key: Some(key.into()),
+        ..Default::default()
+    };
+    p
+}
+
+/// `x` with silence in every second tenth of a second.
+fn pulsed(mut x: Vec<f32>) -> Vec<f32> {
+    for (i, v) in x.iter_mut().enumerate() {
+        if (i / 2 / (RATE as usize / 10)) % 2 == 1 {
+            *v = 0.0;
+        }
+    }
+    x
+}
+
+/// A pulsed key on a muted track, and a steady tone that ducks under it.
+fn ducked() -> (Session, MemoryMedia) {
+    let (mut s, mem) = session(&[pulsed(tone(100.0, 0.5)), tone(1000.0, 0.1)]);
+    s.tracks[0].mute = true;
+    s.tracks[1].strip = ducker("t0");
+    (s, mem)
+}
+
+#[test]
+fn a_keyed_compressor_answers_to_the_other_track_and_not_to_its_own() {
+    let (mut s, mem) = session(&[tone(1000.0, 0.5012), tone(500.0, 0.05)]);
+    s.tracks[0].mute = true;
+    let open = level(&render(&s, &mem, 512), 0);
+    s.tracks[1].strip = ducker("t0");
+    // the key is at -6 dB: 20 over the threshold, so 4:1 takes off 15. Its own -26 dB peak would take off nothing.
+    let down = level(&render(&s, &mem, 512), 0) - open;
+    assert!((down + 15.0).abs() < 0.25, "{down}");
+    // the key is what leaves the other strip: its input gain counts, its fader and mute do not
+    s.tracks[0].strip.input_gain_db = -10.0;
+    let down = level(&render(&s, &mem, 512), 0) - open;
+    assert!((down + 7.5).abs() < 0.25, "{down}");
+    s.tracks[0].strip.input_gain_db = 0.0;
+    let want = render(&s, &mem, 512);
+    s.tracks[0].gain_db = -40.0;
+    assert!(render(&s, &mem, 512) == want);
+    // switched off, the key does nothing at all
+    s.tracks[1].strip.comp.enabled = false;
+    let off = render(&s, &mem, 512);
+    s.tracks[1].strip = Strip::default();
+    assert!(render(&s, &mem, 512) == off);
+}
+
+#[test]
+fn a_keyed_gate_opens_with_the_other_track() {
+    let (mut s, mem) = session(&[pulsed(tone(100.0, 0.5)), tone(1000.0, 0.1)]);
+    s.tracks[0].mute = true;
+    s.tracks[1].strip.gate = Gate {
+        enabled: true,
+        threshold_db: -20.0,
+        range_db: -60.0,
+        attack_ms: 0.5,
+        hold_ms: 0.0,
+        release_ms: 5.0,
+        key: Some("t0".into()),
+    };
+    let x = render(&s, &mem, 512);
+    // the last 20 ms of a pulse, and of a silence
+    let peak = |ms: usize| {
+        let at = ms * RATE as usize / 1000 * 2;
+        x[at..at + 1920].iter().fold(0f32, |a, v| a.max(v.abs()))
+    };
+    assert!((peak(480) - 0.1).abs() < 0.001, "{}", peak(480));
+    assert!(peak(580) < 0.001, "{}", peak(580));
+}
+
+#[test]
+fn a_key_stays_sample_aligned_whatever_the_strips_delay() {
+    // t1 is keyed by t0, t2 by t1 and by the bus t3 goes to, and the master by t0: a chain, a bus and the end of the line
+    let (mut s, mem) = session(&[
+        pulsed(noise(1, 0.05)),
+        noise(2, 0.05),
+        noise(3, 0.05),
+        pulsed(noise(4, 0.05)),
+    ]);
+    s.tracks.insert(4, track("bus", TrackKind::Bus));
+    s.tracks[3].output = Some("bus".into());
+    let quiet = |key: &str| {
+        let mut p = ducker(key);
+        p.comp.threshold_db = -45.0;
+        p
+    };
+    s.tracks[1].strip = quiet("t0");
+    s.tracks[2].strip = quiet("t1");
+    s.tracks[2].strip.gate = Gate {
+        enabled: true,
+        threshold_db: -30.0,
+        hold_ms: 5.0,
+        key: Some("bus".into()),
+        ..Default::default()
+    };
+    s.tracks[5].strip = quiet("t0");
+    let want = render(&s, &mem, 512);
+    for which in 1..64u32 {
+        let mut d = s.clone();
+        for (k, t) in d.tracks.iter_mut().enumerate() {
+            if which & (1 << k) != 0 {
+                t.strip.limiter.enabled = true;
+                t.strip.limiter.ceiling_db = 0.0;
+            }
+        }
+        let got = render(&d, &mem, 512);
+        let worst = apart(&got, &want);
+        assert!(worst == 0.0, "delayed strips {which:06b}: {worst}");
+    }
+}
+
+#[test]
+fn keyed_strips_sound_the_same_live_and_exported_in_blocks_of_any_size() {
+    let (mut s, mem) = ducked();
+    s.tracks[0].strip.limiter.enabled = true;
+    let want = render(&s, &mem, 512);
+    for block in [1, 480, 7777, LEN] {
+        assert!(render(&s, &mem, block) == want, "block {block}");
+    }
+    let live = Live::new(s.clone(), mem.clone());
+    let mut got = Vec::new();
+    let mut out = vec![[0.0f32; 2]; 480];
+    for b in 0..LEN / 480 {
+        live.render((b * 480) as u64, &mut out);
+        got.extend(out.iter().flatten().copied());
+    }
+    assert!(got == want);
+    assert!(live.take_levels()["t1:gr"] > 10.0);
+    // a jump runs the tracks side by side: the key has to be there before what it keys
+    let mut memory = Memory::new();
+    let tl = Timeline::new(&s);
+    tl.render_with(&mem, &mut memory, 0, &mut out);
+    tl.render_with(&mem, &mut memory, 30_000, &mut out);
+    let worst = apart(out.as_flattened(), &want[60_000..60_960]);
+    assert!(worst < 0.0005, "{worst}");
+}
+
+#[test]
+fn keys_are_saved_and_checked() {
+    let (mut s, _) = ducked();
+    assert_eq!(parse(&to_text(&s).unwrap()).unwrap(), s);
+    for bad in ["t1", "master", "gone"] {
+        s.tracks[1].strip.comp.key = Some(bad.into());
+        assert!(validate(&s).unwrap_err().contains("keyed"), "{bad}");
+    }
+    // round in a circle: by two keys, by a bus the track goes to, and even while the section is off
+    s.tracks[1].strip = ducker("t0");
+    s.tracks[0].strip.gate.key = Some("t1".into());
+    assert!(validate(&s).unwrap_err().contains("loop"));
+    s.tracks[0].strip = Strip::default();
+    s.tracks.insert(2, track("bus", TrackKind::Bus));
+    s.tracks[1].strip.comp.key = Some("bus".into());
+    assert!(validate(&s).is_ok());
+    s.tracks[1].output = Some("bus".into());
+    assert!(validate(&s).unwrap_err().contains("loop"));
+}

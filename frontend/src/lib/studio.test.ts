@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { barFrames, barTicks, beatFrames, fmtBars, fmtClock, fmtSpan, laneValue, nextClip, overviewBucket, peakRange, snapFrame, timeTicks, type StudioDoc } from "./studio";
 
 const doc = (over: Partial<StudioDoc> = {}): StudioDoc => ({
-  name: "T", sampleRate: 48_000, tracks: [], media: [], tempo: [{ frame: 0, bpm: 120, numerator: 4, denominator: 4 }], markers: [], playlists: [], notes: "", automation: [], loopRange: null, end: 0,
+  name: "T", sampleRate: 48_000, tracks: [], groups: [], media: [], tempo: [{ frame: 0, bpm: 120, numerator: 4, denominator: 4 }], markers: [], playlists: [], notes: "", automation: [], loopRange: null, end: 0,
   canUndo: false, canRedo: false, dirty: false, history: [], path: null, missing: [], ...over,
 });
 
