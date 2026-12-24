@@ -9,7 +9,7 @@ import { Routing } from "../components/Routing";
 import { ScenesKey } from "../components/Scenes";
 import { HEAD_W, MAX_PPS, MIN_PPS, RULER_H, Timeline, type Tool } from "../components/Timeline";
 import { Panel, Segmented, Spec } from "../components/ui";
-import { actions, notify, store, useStore } from "../lib/store";
+import { actions, notify, store, useStore, remember, remembered } from "../lib/store";
 import {
   channelChoices, findClip, fmtBars, fmtClock, fmtSpan, GRIDS, nextClip, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
 } from "../lib/studio";
@@ -53,11 +53,11 @@ function Readouts({ doc }: { doc: StudioDoc }) {
       ))}
       {cell("Meter", (
         <span className="flex items-center gap-1">
-          <select className="field num !h-[20px] !px-1 text-[12px]" value={t.numerator} aria-label="Beats per bar" onChange={(e) => commitTempo(t.bpm, Number(e.target.value), t.denominator)}>
+          <select className="field num metre-pick" value={t.numerator} aria-label="Beats per bar" onChange={(e) => commitTempo(t.bpm, Number(e.target.value), t.denominator)}>
             {Array.from({ length: 16 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
           <span className="text-bone-dim">/</span>
-          <select className="field num !h-[20px] !px-1 text-[12px]" value={t.denominator} aria-label="Note value of a beat" onChange={(e) => commitTempo(t.bpm, t.numerator, Number(e.target.value))}>
+          <select className="field num metre-pick" value={t.denominator} aria-label="Note value of a beat" onChange={(e) => commitTempo(t.bpm, t.numerator, Number(e.target.value))}>
             {[2, 4, 8, 16].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </span>
@@ -326,13 +326,6 @@ function EmptyStudio() {
 type Density = "compact" | "normal" | "tall";
 const LANE: Record<Density, number> = { compact: 30, normal: 46, tall: 70 };
 
-function remembered(key: string, fallback: string | number | boolean): string | number | boolean {
-  try { const v = localStorage.getItem(`vyomdhvani.${key}`); return v === null ? fallback : (JSON.parse(v) as string | number | boolean); } catch { return fallback; }
-}
-function remember(key: string, value: string | number | boolean) {
-  try { localStorage.setItem(`vyomdhvani.${key}`, JSON.stringify(value)); } catch { /* storage unavailable: the choice just is not kept */ }
-}
-
 export default function Studio() {
   const doc = useStore((s) => s.studio);
   const sel = useStore((s) => s.studioSel);
@@ -340,7 +333,7 @@ export default function Studio() {
   const busy = useStore((s) => s.busy);
   const ctl = useInspector();
   const [tool, setTool] = useState<Tool>("select");
-  // the workspace: how tall a lane is, whether the mixer is docked under the timeline, and how tall that dock is. Remembered between runs.
+  // the workspace: how tall a lane is, whether the mixer is docked under the timeline, and how tall that dock is. Kept while the application runs.
   const [density, setDensity] = useState<Density>(() => remembered("studio.density", "compact") as Density);
   type Dock = "editor" | "mixer" | "none";
   const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "none" ? v : "mixer"; });

@@ -135,6 +135,48 @@ function StudioRecoveryPrompt() {
   );
 }
 
+const LEAVE_TEXT = {
+  close: "It has changes that are not in a file yet.",
+  new: "It has changes that are not in a file yet. A new session starts every page afresh.",
+  open: "It has changes that are not in a file yet. Opening another session starts every page afresh.",
+};
+
+/** Before the Studio's unsaved work is left: save it, discard it, or stay. */
+function LeavePrompt() {
+  const l = useStore((s) => s.leaving);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!l) return;
+    const before = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>("button.btn-signal")?.focus(); // the safe choice is the default
+    return () => before?.focus?.();
+  }, [l]);
+  if (!l) return null;
+  // keys stay in the question: Tab goes round its three buttons, and none reaches the page behind
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    e.nativeEvent.stopImmediatePropagation();
+    if (e.key === "Escape") return actions.leave("cancel");
+    if (e.key !== "Tab") return;
+    const all = [...box.current!.querySelectorAll("button")], i = all.indexOf(document.activeElement as HTMLButtonElement);
+    e.preventDefault();
+    all[(i + (e.shiftKey ? all.length - 1 : 1)) % all.length].focus();
+  };
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="leave-title" aria-describedby="leave-body" onKeyDown={onKeyDown}>
+      <div ref={box} className="plate w-[480px] p-6">
+        <h2 id="leave-title" className="display m-0 text-[30px] text-bone">Save “{l.name}”?</h2>
+        <p id="leave-body" className="mt-2 mb-5 text-[14px] leading-[1.55] text-bone-dim">{LEAVE_TEXT[l.why]}</p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={() => actions.leave("cancel")}>Cancel</button>
+          <button type="button" className="btn" onClick={() => actions.leave("discard")}>Discard</button>
+          <button type="button" className="btn btn-signal" onClick={() => actions.leave("save")}>Save</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Overlays() {
   const notice = useStore((s) => s.notice);
   const busy = useStore((s) => s.busy);
@@ -171,6 +213,7 @@ function Overlays() {
 
 export default function App() {
   const page = useStore((s) => s.page);
+  const workspace = useStore((s) => s.workspace);
   const [about, setAbout] = useState(false);
 
   // The interface has rendered: let the shell swap the splash for this window.
@@ -224,7 +267,7 @@ export default function App() {
         <main className="relative min-h-0 flex-1 overflow-hidden">
           <AnimatePresence mode="wait">
             <motion.div
-              key={page} className="absolute inset-0"
+              key={`${page}-${workspace}`} className="absolute inset-0"
               initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.22, ease: [0.2, 0.7, 0.2, 1] }}
             >
@@ -250,6 +293,7 @@ export default function App() {
       <Overlays />
       <RecoveryPrompt />
       <StudioRecoveryPrompt />
+      <LeavePrompt />
     </div>
   );
 }

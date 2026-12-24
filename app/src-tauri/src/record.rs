@@ -492,6 +492,15 @@ pub fn recover_takes(manifest: &Path) -> CmdResult<Option<Finished>> {
     }))
 }
 
+/// Repair the takes of an unfinished recording and forget it, so they are not brought back. The audio files are not removed.
+pub fn leave_takes(manifest: &Path) -> CmdResult<()> {
+    recover_takes(manifest)?;
+    match std::fs::remove_file(manifest) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 fn manifest_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path()
         .app_data_dir()
@@ -605,11 +614,13 @@ pub async fn record_stop(state: State<'_, AppState>) -> CmdResult<RecordedDto> {
     place(&state, done)
 }
 
-/// Put back the takes of a recording that a killed run never finished. Call once any recovered session has been dealt with.
+/// Put back the takes of a recording that a killed run never finished. Call once any recovered session has been dealt with. With
+/// `discard` the work they belong to was discarded: the files are repaired and stay where they were recorded, and nothing is placed.
 #[tauri::command]
 pub async fn record_recover(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    discard: Option<bool>,
 ) -> CmdResult<Option<RecordedDto>> {
     // while a recording runs, the manifest is its own
     if state
@@ -623,9 +634,16 @@ pub async fn record_recover(
     let Some(manifest) = manifest_path(&app) else {
         return Ok(None);
     };
-    let found = tauri::async_runtime::spawn_blocking(move || recover_takes(&manifest))
-        .await
-        .map_err(|e| e.to_string())??;
+    let discard = discard.unwrap_or(false);
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        if discard {
+            leave_takes(&manifest).map(|_| None)
+        } else {
+            recover_takes(&manifest)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     found.map(|done| place(&state, done)).transpose()
 }
 
@@ -730,6 +748,14 @@ mod tests {
         studio.redo().unwrap();
         assert_eq!(clips(&studio).len(), 3);
         assert!(recover_takes(&dir.join("none.json")).unwrap().is_none());
+
+        // discarded: forgotten, with the audio still where it was recorded
+        assert!(manifest.is_file());
+        leave_takes(&manifest).unwrap();
+        assert!(!manifest.exists());
+        assert!(recover_takes(&manifest).unwrap().is_none());
+        assert!(dir.join("Vocal take 1.wav").is_file());
+        leave_takes(&manifest).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 

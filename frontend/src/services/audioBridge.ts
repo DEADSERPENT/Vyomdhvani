@@ -64,6 +64,10 @@ export const bridge = {
 
   // ---- transport
   loadTrack: (path: string) => call<Track>("load_track", { path }),
+  /** Let go of what is loaded, as before anything was opened. */
+  unloadTrack: () => call<void>("unload_track"),
+  /** Close the application, once any unsaved work has been dealt with. */
+  leaveApp: () => call<void>("leave_app"),
   play: () => call<void>("play"),
   pause: () => call<void>("pause"),
   stop: () => call<void>("stop"),
@@ -112,7 +116,8 @@ export const bridge = {
   recordStart: (arms: (ArmSetting & { track: string | null })[], at: number) => call<RecordStatus>("record_start", { arms, at }),
   recordStatus: () => call<RecordStatus | null>("record_status"),
   recordStop: () => call<Recorded>("record_stop"),
-  recordRecover: () => call<Recorded | null>("record_recover"),
+  /** Bring back the takes of an unfinished recording; with `discard`, leave them where they are on disk and forget them. */
+  recordRecover: (discard = false) => call<Recorded | null>("record_recover", { discard }),
   studioImport: (paths: string[], at?: number) => call<StudioDoc>("studio_import", { paths, at: at ?? null }),
   studioDo: (op: StudioOp) => call<StudioDoc>("studio_do", { op }),
   studioUndo: () => call<StudioDoc>("studio_undo"),
@@ -159,6 +164,7 @@ export const bridge = {
   onOutputSwitched: (cb: (e: OutputSwitched) => void) => on<OutputSwitched>("output-switched", cb),
   onSystemVolume: (cb: (v: SystemVolume) => void) => on<SystemVolume>("system-volume", cb),
   onDevicesChanged: (cb: (e: DevicesChanged) => void) => on<DevicesChanged>("devices-changed", cb),
+  onCloseRequested: (cb: () => void) => on<null>("close-requested", cb),
   onDeviceFollowFailed: (cb: (message: string) => void) => on<string>("device-follow-failed", cb),
 
   // ---- files

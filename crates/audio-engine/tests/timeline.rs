@@ -183,6 +183,23 @@ fn a_timeline_survives_an_output_rebuild_at_the_same_position() {
 }
 
 #[test]
+fn an_unloaded_engine_holds_nothing_and_loads_again() {
+    let frames = (RATE as u64) * 3;
+    let live = Live::new(session_with(frames), dc(frames as usize, 0.5));
+    let mut e = engine();
+    e.load_timeline(live.clone()).unwrap();
+    e.play().unwrap();
+    e.unload();
+    assert!(e.track().is_none() && e.status().is_none() && !e.is_timeline());
+    assert!(e.play().is_err(), "there is nothing to play");
+    e.unload();
+    e.load_timeline(live).unwrap();
+    e.play().unwrap();
+    let out = pump(&mut e, 0.6);
+    assert!((level(&out[out.len() - 4800..]) - 0.5).abs() < 0.01);
+}
+
+#[test]
 fn a_loop_range_wraps_at_its_end_without_a_gap_and_the_work_does_not_finish() {
     let frames = (RATE as u64) * 2;
     let mut m = MemoryMedia::new();

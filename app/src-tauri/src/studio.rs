@@ -1319,6 +1319,29 @@ impl Studio {
         self.path = None;
         self.missing.clear();
         self.counter = 0;
+        self.forget_autosaves();
+        self.note_path();
+    }
+
+    /// What was autosaved is in a file now, or was let go: a later crash must not bring it back. Work still being offered stays.
+    fn forget_autosaves(&self) {
+        if self.pending.is_none() {
+            if let Some(r) = &self.recovery {
+                r.clear_autosaves();
+            }
+        }
+    }
+
+    /// Take over a session opened elsewhere, keeping the `Live` the engine holds and without copying the audio.
+    pub fn take_over(&mut self, opened: Studio) {
+        self.live.swap_with(&opened.live);
+        self.rev += 1;
+        self.unsaved = false;
+        self.history = History::default();
+        self.path = opened.path.clone();
+        self.missing = opened.missing.clone();
+        self.counter = 0;
+        self.forget_autosaves();
         self.note_path();
     }
 
@@ -1338,6 +1361,7 @@ impl Studio {
         self.history.mark_saved();
         self.unsaved = false;
         self.path = Some(path.to_path_buf());
+        self.forget_autosaves();
         self.note_path();
         Ok(())
     }
@@ -1466,15 +1490,39 @@ impl Studio {
             return;
         }
         let Some(r) = &self.recovery else { return };
-        let session = self.live.lock().session.clone();
-        // an empty studio has nothing worth keeping
-        if session.tracks.iter().all(|t| t.kind != TrackKind::Audio) {
+        // an empty studio, or one that is in its file, has nothing worth keeping
+        if !self.unsaved_work() {
             self.sched.done(now_ms, self.rev);
             return;
         }
+        let session = self.live.lock().session.clone();
         match r.autosave(&session) {
             Ok(_) => self.sched.done(now_ms, self.rev),
             Err(e) => crate::logging::log(&format!("studio recovery: autosave failed: {e}")),
+        }
+    }
+
+    /// True while there is work in the studio that is not in a saved file.
+    pub fn unsaved_work(&self) -> bool {
+        (self.history.is_dirty() || self.unsaved)
+            && self
+                .live
+                .lock()
+                .session
+                .tracks
+                .iter()
+                .any(|t| t.kind == TrackKind::Audio)
+    }
+
+    /// Keep the unsaved work now, whatever the autosave clock says: the user is being asked about it, and the application may be
+    /// ended before they answer.
+    pub fn keep_now(&self) {
+        if self.pending.is_some() {
+            return;
+        }
+        if let Some(r) = &self.recovery {
+            let session = self.live.lock().session.clone();
+            let _ = r.autosave(&session);
         }
     }
 
@@ -1484,10 +1532,8 @@ impl Studio {
         if self.pending.is_some() {
             return;
         }
-        let dirty = self.history.is_dirty() || self.unsaved;
-        let session = self.live.lock().session.clone();
-        let has_audio = session.tracks.iter().any(|t| t.kind == TrackKind::Audio);
-        if dirty && has_audio {
+        if self.unsaved_work() {
+            let session = self.live.lock().session.clone();
             let _ = r.autosave(&session);
         } else {
             r.end();
@@ -2241,12 +2287,7 @@ pub async fn studio_open(state: State<'_, AppState>, path: String) -> CmdResult<
         .await
         .map_err(|e| e.to_string())??;
     let dto = with_studio(&state, |s| {
-        // keep the `Live` the engine holds and move the opened work into it, without copying the audio
-        s.live.swap_with(&opened.live);
-        s.history = History::default();
-        s.path = opened.path.clone();
-        s.missing = opened.missing.clone();
-        s.counter = 0;
+        s.take_over(opened);
         Ok(s.dto())
     })?;
     reload_engine(&state);
@@ -3549,6 +3590,65 @@ mod tests {
             "nothing to recover after a save and a normal close"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the next launch would offer after a crash, with the studio left as it is.
+    fn after_a_crash(dir: &Path) -> Option<StudioRecoveryDto> {
+        let mut next = Studio::new();
+        next.start_recovery(dir.to_path_buf());
+        next.pending_dto()
+    }
+
+    #[test]
+    fn work_that_was_saved_or_let_go_does_not_come_back() {
+        // saved
+        let dir = scratch("gone-saved");
+        let mut s = worked(&dir);
+        assert!(s.unsaved_work());
+        s.autosave_tick(10_000);
+        let song = dir.join("Song.vydsession");
+        s.save(&song).unwrap();
+        assert!(!s.unsaved_work());
+        s.autosave_tick(900_000);
+        assert!(after_a_crash(&dir).is_none(), "it is in its file");
+
+        // discarded for a new session
+        let dir = scratch("gone-new");
+        let mut s = worked(&dir);
+        s.keep_now();
+        s.reset();
+        assert!(!s.unsaved_work());
+        s.autosave_tick(900_000);
+        assert!(after_a_crash(&dir).is_none(), "it was discarded");
+
+        // discarded for another session, after having been recovered once
+        let dir = scratch("gone-open");
+        let s = worked(&dir);
+        s.keep_now();
+        drop(s);
+        let mut s = Studio::new();
+        s.start_recovery(dir.clone());
+        s.resolve_recovery(true).unwrap();
+        assert!(s.unsaved_work());
+        let mut other = Studio::new();
+        other.open(&song).unwrap();
+        s.take_over(other);
+        assert!(
+            !s.unsaved_work(),
+            "the opened session is as it is in its file"
+        );
+        s.autosave_tick(900_000);
+        assert!(after_a_crash(&dir).is_none());
+    }
+
+    #[test]
+    fn work_the_user_is_asked_about_is_kept_until_they_answer() {
+        let dir = scratch("asked");
+        let s = worked(&dir);
+        // the autosave clock has not come round yet
+        s.keep_now();
+        drop(s);
+        assert!(after_a_crash(&dir).is_some());
     }
 
     #[test]

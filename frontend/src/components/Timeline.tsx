@@ -687,7 +687,7 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
   );
   const fader = (
     <input
-      type="range" min={-60} max={12} step={0.5} value={shown} className={`tl-level ${compact ? "!w-[46px] !flex-none" : "ml-1"}`} aria-label={`Level of track ${t.name}`}
+      type="range" min={-60} max={12} step={0.5} value={shown} className={`tl-level ${compact ? "!w-[46px] !flex-none" : "ml-1"}`} aria-label={`Level of track ${t.name}`} title={`Level ${db} dB. Double-click for 0 dB.`}
       style={{ ["--fill" as string]: `${((shown + 60) / 72) * 100}%` }}
       onChange={(e) => setLevel(Number(e.target.value))}
       onPointerUp={commit} onKeyUp={commit}
@@ -698,14 +698,13 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
     <div className="tl-head" data-muted={t.mute} style={{ width: HEAD_W, height: laneH, ["--track" as string]: t.colour ?? "#f0b84a" }}>
       <span className="tl-strip" aria-hidden />
       {compact ? (
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-2 pl-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 pr-2 pl-2">
           <button type="button" className="num h-[24px] w-4 shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`Select track ${t.name}`} title="Track settings" onClick={pick}>{index + 1}</button>
           {nameEl}
           {ms}
           {autoKey}
           {folderKey}
           {fader}
-          <span className="num w-[30px] shrink-0 text-right text-[10px] text-bone-dim" title="Track level">{db}</span>
         </div>
       ) : (
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-[7px] py-1 pr-3 pl-3">

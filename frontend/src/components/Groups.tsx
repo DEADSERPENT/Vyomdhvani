@@ -165,7 +165,7 @@ export function VcaStrip({ doc, g, index, faderH }: { doc: StudioDoc; g: StudioG
   return (
     <div className="mx-strip" data-group={g.id} style={{ ["--track" as string]: g.colour ?? "#f0b84a" }}>
       <span className="mx-bar" aria-hidden />
-      <div className="mx-name"><span className="num text-[9px] text-faint">V{index + 1}</span><span className="truncate text-[12.5px] text-bone" title={g.name}>{g.name}</span>{remove}</div>
+      <div className="mx-name"><span className="num text-[9px] text-faint">V{index + 1}</span><span className="mx-title" title={g.name}>{g.name}</span>{remove}</div>
       <GroupButton doc={doc} g={g} className="btn btn-sm grp-open" label={`${count(g.members.length)} in ${g.name}`}>{count(g.members.length)}</GroupButton>
       <div className="mx-ms mt-auto">{keys}</div>
       <div className="mx-fader !mt-0"><Fader label={g.name} value={gain} onChange={setGain} height={faderH} hint={HINT} /></div>

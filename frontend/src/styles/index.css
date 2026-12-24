@@ -427,6 +427,7 @@ span.rack-in { cursor: default; }
 .mx-strip[data-selected="true"] { border-color: var(--color-signal); }
 .mx-bar { align-self: stretch; height: 3px; margin: 0 -6px; border-radius: 3px 3px 0 0; background: var(--track); }
 .mx-name { display: flex; align-items: baseline; gap: 6px; align-self: stretch; min-width: 0; padding-top: 2px; }
+.mx-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11.5px/1.35 var(--font-sans); color: var(--color-bone); }
 .mx-ms { display: flex; gap: 6px; }
 .mx-fader { margin-top: auto; }
 .mx-fader { display: flex; align-items: flex-start; gap: 4px; }
@@ -451,8 +452,12 @@ span.rack-in { cursor: default; }
 .mx-split:hover, .mx-split:focus-visible { background: var(--color-signal); border-color: var(--color-signal); outline: none; }
 /* docked mixer: narrower strips, tighter */
 .mx-scroll[data-compact="true"] .mx-row { padding: 4px; gap: 3px; }
-.mx-scroll[data-compact="true"] .mx-strip { width: 96px; gap: 4px; padding-bottom: 4px; }
-.mx-scroll[data-compact="true"] .mx-master { width: 96px; }
+.mx-scroll[data-compact="true"] .mx-strip { width: 100px; gap: 4px; padding: 0 5px 4px; }
+.mx-scroll[data-compact="true"] .mx-bar { margin: 0 -5px; }
+.mx-scroll[data-compact="true"] .mx-fader { gap: 2px; }
+.mx-scroll[data-compact="true"] .mx-fader .fader { width: 72px !important; }
+.mx-scroll[data-compact="true"] .mx-master { width: 100px; }
+.mx-scroll[data-compact="true"] .mx-out.field { padding: 0 14px 0 5px; font-size: 11px; background-position: right 3px center, 0 0; }
 .tl-ms { width: 18px; height: 16px; border-radius: 2px; font-size: 9px; }
 .tl-corner { padding: 3px 12px 4px; }
 
@@ -612,7 +617,11 @@ button.ms-title { cursor: pointer; }
 .ms-send input[type="range"]::-webkit-slider-runnable-track { height: 100%; background: transparent; border: 0; }
 .ms-send input[type="range"]::-webkit-slider-thumb { appearance: none; width: 2px; height: 19px; margin: 0; border: 0; border-radius: 0; background: var(--color-amber); box-shadow: none; }
 .ms-send:has(input:focus-visible) { outline: 2px solid var(--color-amber); outline-offset: 1px; }
-.ms .tl-ms svg { display: block; margin: 0 auto; }
+.tl-ms svg { display: block; margin: 0 auto; }
+/* the delete key keeps its size but does not push the row it is in */
+.mx-name .tl-x, .ms-name .tl-x { margin-block: -3px; align-self: center; }
+/* beats per bar and note value: room for two digits beside the chevron */
+.metre-pick.field { width: 40px; height: 20px; padding: 0 14px 0 6px; font-size: 12px; background-position: right 3px center, 0 0; }
 .ms-keys .tl-ms { width: 26px; height: 20px; }
 .ms-level { contain: size; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; overflow: hidden; padding-bottom: 3px; }
 .ms-fader { display: flex; align-items: flex-start; gap: 2px; }

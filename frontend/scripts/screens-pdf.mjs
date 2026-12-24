@@ -53,7 +53,7 @@ const library = [
 await page.goto(BASE, { waitUntil: "networkidle0" });
 await page.evaluate((library) => {
   localStorage.clear();
-  localStorage.setItem("vyomdhvani.settings.v1", JSON.stringify({ library, queue: library.slice(1, 4).map((i) => i.path) }));
+  localStorage.setItem("vyomdhvani.settings.v1", JSON.stringify({ library }));
 }, library);
 await page.reload({ waitUntil: "networkidle0" });
 await wait(9000);
@@ -109,7 +109,7 @@ await wait(1200);
 await page.mouse.click(700, 215); await wait(400);
 await snap("Studio: arrange", "Eight tracks with the clip name over its waveform, a ruler with tempo, bars and time, the clip inspector, and the mixer docked under the timeline.");
 await clickText("button,[role=radio]", "^l$"); await wait(900);
-await snap("Studio: tall tracks", "The same session at the tallest lane height: the clip name sits in a bar above the waveform. Lane height is a three-step setting that is remembered.");
+await snap("Studio: tall tracks", "The same session at the tallest lane height: the clip name sits in a bar above the waveform. Lane height is a three-step setting.");
 await clickText("button,[role=radio]", "^s$"); await wait(500);
 
 // 02 Studio: the mixer

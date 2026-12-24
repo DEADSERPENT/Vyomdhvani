@@ -1502,6 +1502,15 @@ pub async fn load_track(state: State<'_, AppState>, path: String) -> CmdResult<T
     })
 }
 
+/// Let go of the loaded file or timeline, as before anything was opened.
+#[tauri::command]
+pub async fn unload_track(state: State<'_, AppState>) -> CmdResult<()> {
+    with_engine(&state, |e| {
+        e.unload();
+        Ok(())
+    })
+}
+
 #[tauri::command]
 pub async fn play(state: State<'_, AppState>) -> CmdResult<()> {
     with_engine(&state, |e| e.play())

@@ -468,6 +468,8 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
       sim.state = "paused";
       return sim.track;
     }
+    case "unload_track": sim.track = null; sim.pos = 0; sim.state = "paused"; return null;
+    case "leave_app": return null;
     case "play": sim.state = "playing"; if (sim.pos >= (sim.track?.durationSecs ?? 0)) sim.pos = 0; return null;
     case "pause": sim.state = "paused"; return null;
     case "stop": sim.state = "paused"; sim.pos = 0; return null;

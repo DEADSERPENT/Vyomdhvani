@@ -1,0 +1,41 @@
+// The question about unsaved Studio work, in the preview: how it looks, its keys, and that Discard leaves the Studio as new.
+//   BASE=http://127.0.0.1:1421 OUT=<dir> node scripts/fresh-check.mjs
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import puppeteer from "puppeteer-core";
+const axe = fs.readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+const BASE = process.env.BASE ?? "http://127.0.0.1:1421";
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? "C:/Program Files/Google/Chrome/Application/chrome.exe", headless: true, args: ["--no-sandbox"] });
+let bad = 0;
+const check = (n, ok, d = "") => { console.log(`${ok ? "pass" : "FAIL"}  ${n}${d ? `  (${d})` : ""}`); if (!ok) bad++; };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const page = await browser.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+await page.setViewport({ width: 1280, height: 720 });
+await page.goto(BASE, { waitUntil: "networkidle0" });
+await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("02")).click()); await wait(700);
+await page.evaluate(() => [...document.querySelectorAll("main button")].find((b) => /import/i.test(b.textContent)).click()); await wait(1200);
+const clips = () => page.evaluate(() => document.querySelectorAll(".mx-strip").length);
+const had = await clips();
+const ask = async () => { await page.click('button[aria-label="New session"]'); await page.waitForSelector("#leave-title", { timeout: 3000 }); await wait(200); };
+const focus = () => page.evaluate(() => document.activeElement.textContent.trim());
+await ask();
+if (process.env.OUT) await page.screenshot({ path: `${process.env.OUT}/leave.png` });
+check("Save is the default", (await focus()) === "Save");
+const round = [];
+for (let i = 0; i < 3; i++) { await page.keyboard.press("Tab"); round.push(await focus()); }
+check("Tab goes round the three buttons", round.join() === "Cancel,Discard,Save", round.join());
+await page.evaluate(axe);
+const v = await page.evaluate(async () => (await window.axe.run(document.querySelector("[role=alertdialog]"))).violations.map((x) => x.id));
+check("accessibility rules", v.length === 0, v.join());
+await page.keyboard.press("F3"); await wait(300);
+check("keys do not reach the page behind", !(await page.$(".ms")));
+await page.keyboard.press("Escape"); await wait(300);
+check("Escape stays with the work", !(await page.$("#leave-title")) && (await clips()) === had, `${had} strips`);
+await ask();
+await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await wait(900);
+check("Discard leaves the Studio as new", !(await page.$("#leave-title")) && (await clips()) < had, `${await clips()} strips`);
+check("no errors", errors.length === 0, errors.join("; "));
+await browser.close();
+process.exit(bad ? 1 : 0);

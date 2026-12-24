@@ -74,11 +74,10 @@ describe("processing state", () => {
     actions.patchParams({ gainDb: DEFAULT_PARAMS.gainDb, limiterCeilingDb: DEFAULT_PARAMS.limiterCeilingDb });
   });
 
-  it("settings persist for the next launch, but the volume is never saved (it is the Windows volume)", () => {
+  it("the next launch gets the output, the library and the preferences, and nothing of the work", () => {
     actions.patchParams({ gainDb: -2 });
     const saved = JSON.parse(localStorage.getItem("vyomdhvani.settings.v1") ?? "{}");
-    expect(saved.params.gainDb).toBe(-2);
-    expect(saved.volume).toBeUndefined();
+    expect(Object.keys(saved).sort()).toEqual(["autoSwitch", "deviceId", "library", "lowLatency", "settings"]);
     actions.patchParams({ gainDb: 0 });
   });
 });
@@ -756,7 +755,7 @@ describe("autosave and recovery", () => {
     write.mockRestore();
   });
 
-  it("restoring recovered work puts its settings back and clears the prompt; discarding only clears it", async () => {
+  it("restoring recovered work puts its settings back and clears the prompt; discarding it leaves every page as new", async () => {
     const doc = actions.sessionSnapshot("Recovered");
     doc.params = { ...doc.params, gainDb: -9 };
     const resolve = vi.spyOn(bridge, "recoveryResolve").mockResolvedValue(undefined);
@@ -769,7 +768,7 @@ describe("autosave and recovery", () => {
     store.set({ recovery: { session: doc, missing: [], savedAt: 1_700_000_000 } });
     await actions.discardRecovery();
     expect(store.get().recovery).toBeNull();
-    expect(store.get().params.gainDb).toBe(-1);
+    expect(store.get().params).toEqual(DEFAULT_PARAMS);
     expect(resolve).toHaveBeenCalledTimes(2);
     resolve.mockRestore();
   });

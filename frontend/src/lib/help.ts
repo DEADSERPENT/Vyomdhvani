@@ -255,7 +255,8 @@ export const HELP: HelpTopic[] = [
     group: "Reference",
     title: "Settings and diagnostics",
     body: [
-      "Motion can follow the Windows setting, be reduced or run at full motion. Settings, the library list and the play queue are stored on this machine. Resetting these preferences does not delete or modify audio files.",
+      "Motion can follow the Windows setting, be reduced or run at full motion. Your output device, the library list, saved presets and templates, the HRTF and these preferences are stored on this machine. Resetting preferences does not delete or modify audio files.",
+      "Vyomdhvani opens with a clean workspace every time: no track, an empty queue, and every page at its starting settings. To carry on with a piece of work, save it as a session and open the session. When you close the application, start a new session or open another one with unsaved Studio work, you can save it, discard it or stay. After that every page starts afresh.",
       "The diagnostic report is designed for troubleshooting. It excludes file paths, folder names, audio filenames and device identifiers before it is displayed or copied. Device names may still appear where they are useful for identifying an audio-output problem. Reports are not automatically uploaded or transmitted. Copy report places the prepared report on your clipboard only when you request it.",
       "Open log folder opens the application's local log directory. Log files are intended for troubleshooting and may contain additional diagnostic details that are not included in the sanitised report. Review their contents before sharing them, particularly if they may contain file paths, filenames or other information about your system.",
     ],

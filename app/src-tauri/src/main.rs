@@ -194,6 +194,41 @@ fn reveal(app: &AppHandle) {
     }
 }
 
+/// The user closes the window. With unsaved Studio work, or while recording, the window stays and the interface asks what to do;
+/// it then calls `leave_app`. The work is kept first, in case the application is ended before the answer.
+fn hold_close(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let recording = state.recording.lock().is_ok_and(|r| r.is_some());
+    let unsaved = match state.studio.try_lock() {
+        Ok(s) => {
+            let u = s.unsaved_work();
+            if u {
+                s.keep_now();
+            }
+            u
+        }
+        // busy with an edit: the interface asks again
+        Err(_) => true,
+    };
+    if recording || unsaved {
+        // closed from the taskbar while minimised: the question must be seen
+        if let Some(w) = app.get_webview_window("main") {
+            if w.is_minimized().unwrap_or(false) {
+                let _ = w.unminimize();
+            }
+            let _ = w.set_focus();
+        }
+        let _ = app.emit("close-requested", ());
+    }
+    recording || unsaved
+}
+
+/// Close the application: the interface has dealt with the unsaved work.
+#[tauri::command]
+fn leave_app(app: AppHandle) {
+    app.exit(0);
+}
+
 fn main() {
     let _ = STARTED.set(std::time::Instant::now());
     set_boot(None, 10, "Starting the audio engine");
@@ -278,8 +313,16 @@ fn main() {
             set_boot(Some(app.handle()), 68, "Preparing the interface");
             Ok(())
         })
+        .on_window_event(|w, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if w.label() == "main" && hold_close(w.app_handle()) {
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             show_main,
+            leave_app,
             boot_state,
             commands::list_devices,
             commands::probe_device,
@@ -362,6 +405,7 @@ fn main() {
             commands::load_preset,
             commands::delete_preset,
             commands::load_track,
+            commands::unload_track,
             commands::play,
             commands::pause,
             commands::stop,

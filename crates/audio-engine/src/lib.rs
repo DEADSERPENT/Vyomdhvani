@@ -237,6 +237,11 @@ impl Engine {
         self.build(&Feed::Timeline(live), 0.0)
     }
 
+    /// Let go of what is loaded: nothing plays and the output is closed until the next load. The settings stay.
+    pub fn unload(&mut self) {
+        self.pipeline = None;
+    }
+
     /// True when the loaded source is a timeline.
     pub fn is_timeline(&self) -> bool {
         self.pipeline

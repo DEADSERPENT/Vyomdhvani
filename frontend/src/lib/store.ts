@@ -100,6 +100,9 @@ let renderBatch: { results: ExportResult[]; index: number; total: number; names:
 
 const IDLE_EXPORT: ExportJob = { state: "idle", fraction: 0, jobIndex: 0, jobCount: 0, file: "", results: [] };
 
+export type LeaveWhy = "close" | "new" | "open";
+export type LeaveAnswer = "save" | "discard" | "cancel";
+
 export interface State {
   page: PageId;
   /** Topic shown on the Guide page. */
@@ -202,6 +205,10 @@ export interface State {
   recording: RecordStatus | null;
   /** Folders (bus ids) whose member tracks are folded away in the arrangement. */
   foldedFolders: string[];
+  /** The question about unsaved Studio work: what the user is about to do, and the session's name. */
+  leaving: { why: LeaveWhy; name: string } | null;
+  /** Counts the times everything was started afresh; the pages are drawn anew when it changes. */
+  workspace: number;
 }
 
 const LS = "vyomdhvani.settings.v1";
@@ -215,11 +222,12 @@ function loadSaved(): Partial<State> {
   }
 }
 
+/** What the next launch starts with: the output, the library list and the preferences. The work itself is only ever kept in a session file. */
 function persist(s: State) {
   try {
     localStorage.setItem(
       LS,
-      JSON.stringify({ params: s.ab ? s.ab.saved : s.params, mode: s.mode, modeMemory: s.modeMemory, deviceId: s.deviceId, lowLatency: s.lowLatency, autoSwitch: s.autoSwitch, layout: s.layout, layoutActive: s.layoutActive, layoutBass: s.layoutBass, queue: s.queue, library: s.library, settings: s.settings }),
+      JSON.stringify({ deviceId: s.deviceId, lowLatency: s.lowLatency, autoSwitch: s.autoSwitch, library: s.library, settings: s.settings }),
     );
   } catch {
     /* storage unavailable: settings simply do not persist */
@@ -228,32 +236,38 @@ function persist(s: State) {
 
 const saved = loadSaved();
 
+/** Everything that belongs to the work, on every page, as it is before anything was opened. */
+const freshWork = () => ({
+  queue: [], queueIndex: -1, queueMissing: [],
+  layout: null, layoutActive: false, layoutBass: false, layoutSelected: null, layoutPast: [], layoutFuture: [],
+  track: null, status: null, waveform: null, analysis: null, analyzing: false,
+  mode: migrateMode(DEFAULT_MODES.bypass),
+  modeMemory: Object.fromEntries(Object.entries(DEFAULT_MODES).map(([k, m]) => [k, k === "orbit" || k === "binauralOrbit" ? m : migrateMode(m)])) as Record<ModeKind, Mode>,
+  params: { ...DEFAULT_PARAMS },
+  monitor: MONITOR_OFF, listenOn: "speakers", modeAb: null, ab: null, slots: EMPTY_SLOTS, loop: false,
+  channelTest: null, channelTestLayout: null, channelCheck: { layout: "stereo", playing: null, asking: null, results: {} },
+  exportRenders: [{ id: "r1", ...RENDER_PRESETS.master, enabled: true }], exportRender: "r1", exportInputs: [],
+  stems: { state: "idle", sets: [] },
+  studio: null, studioSel: null, studioCursor: 0, studioMarker: null, studioTrack: null, armed: {}, recording: null, foldedFolders: [],
+}) satisfies Partial<State>;
+
+/** The Studio's view, track size and dock: kept while the application runs, so that going to another page and back changes nothing. */
+const VIEW_KEYS = ["studio.view", "studio.density", "studio.dockMode", "studio.dockH"];
+export function remembered(key: string, fallback: string | number | boolean): string | number | boolean {
+  try { const v = sessionStorage.getItem(`vyomdhvani.${key}`); return v === null ? fallback : (JSON.parse(v) as string | number | boolean); } catch { return fallback; }
+}
+export function remember(key: string, value: string | number | boolean) {
+  try { sessionStorage.setItem(`vyomdhvani.${key}`, JSON.stringify(value)); } catch { /* storage unavailable: the choice just is not kept */ }
+}
+
 /** The application opens on the Bench's "Put a signal on the bench" screen. The first file opened there leads on to Spatial. */
 let opening = true;
 
 let state: State = {
+  ...freshWork(),
   page: "bench",
   guideTopic: "overview",
-  queue: (saved as { queue?: string[] }).queue ?? [],
-  queueIndex: -1,
-  layout: (saved as { layout?: CustomLayout | null }).layout ?? null,
-  layoutActive: (saved as { layoutActive?: boolean }).layoutActive ?? false,
-  layoutBass: (saved as { layoutBass?: boolean }).layoutBass ?? false,
-  layoutSelected: null,
-  layoutPast: [],
-  layoutFuture: [],
-  status: null,
-  track: null,
-  mode: migrateMode(saved.mode ?? DEFAULT_MODES.bypass),
-  modeMemory: Object.fromEntries(Object.entries({ ...DEFAULT_MODES, ...(saved.modeMemory ?? {}) }).map(([k, m]) => [k, k === "orbit" || k === "binauralOrbit" ? m : migrateMode(m)])) as Record<ModeKind, Mode>,
-  monitor: MONITOR_OFF,
-  listenOn: "speakers",
-  modeAb: null,
-  params: { ...DEFAULT_PARAMS, ...(saved.params ?? {}) },
   systemVolume: null,
-  waveform: null,
-  analysis: null,
-  analyzing: false,
   hrtf: null,
   sofa: null,
   hrtfLibrary: [],
@@ -266,40 +280,23 @@ let state: State = {
   autoSwitch: saved.autoSwitch ?? true,
   probe: null,
   probing: false,
-  channelTest: null,
-  channelTestLayout: null,
-  channelCheck: { layout: "stereo", playing: null, asking: null, results: {} },
   exportJob: IDLE_EXPORT,
-  exportRenders: [{ id: "r1", ...RENDER_PRESETS.master, enabled: true }],
-  exportRender: "r1",
-  exportInputs: [],
   library: sanitiseItems((saved as { library?: unknown }).library),
   libraryBusy: false,
   settings: { reduceMotion: (["system", "on", "off"] as const).includes((saved as { settings?: { reduceMotion?: ReduceMotion } }).settings?.reduceMotion as ReduceMotion) ? (saved as { settings: { reduceMotion: ReduceMotion } }).settings.reduceMotion : "system" },
   diagnostics: { state: "idle", text: "" },
-  ab: null,
-  slots: EMPTY_SLOTS,
   undoDepth: 0,
   redoDepth: 0,
-  stems: { state: "idle", sets: [] },
   busy: null,
   notice: null,
   dragOver: false,
   recovery: null,
   studioRecovery: null,
-  loop: false,
   backups: [],
   templates: [],
-  queueMissing: [],
-  studio: null,
-  studioSel: null,
-  studioCursor: 0,
-  studioMarker: null,
-  studioTrack: null,
-  armed: {},
   recordInputs: [],
-  recording: null,
-  foldedFolders: [],
+  leaving: null,
+  workspace: 0,
 };
 
 const listeners = new Set<() => void>();
@@ -405,21 +402,23 @@ function autosaveKey(): string {
 }
 
 let autosaveTimer: number | undefined;
+/** The work as it was last autosaved, or as it is with nothing done yet. */
+let autosaved = "";
 export function stopAutosave() {
   if (autosaveTimer !== undefined) window.clearInterval(autosaveTimer);
   autosaveTimer = undefined;
 }
 export function startAutosave(intervalMs = AUTOSAVE_INTERVAL_MS) {
   if (autosaveTimer !== undefined) return;
-  let saved = autosaveKey(); // what is already on disk or on screen at start needs no autosave
+  autosaved = autosaveKey(); // what is already on disk or on screen at start needs no autosave
   autosaveTimer = window.setInterval(() => {
     // the recovered work is kept on disk until the user has restored or discarded it
     if (store.get().recovery) return;
     const key = autosaveKey();
-    if (key === saved) return;
+    if (key === autosaved) return;
     void guarded(null, async () => {
       await bridge.autosaveWrite(JSON.stringify(actions.sessionSnapshot()));
-      saved = key;
+      autosaved = key;
     });
   }, intervalMs);
 }
@@ -523,6 +522,48 @@ async function stopRecording() {
   if (!done) return;
   showRecorded(done, "Recording added to the timeline.");
   if (store.get().track?.path === "Timeline") await bridge.studioPrepare().catch(() => {});
+}
+
+/** Whoever waits for the answer to "save first?". */
+let answerLeave: ((a: LeaveAnswer) => void) | null = null;
+
+/**
+ * Before something that ends the Studio's session: with unsaved work, ask. True when it may go on, which is when the work is saved,
+ * discarded, or was never unsaved.
+ */
+async function mayLeave(why: LeaveWhy): Promise<boolean> {
+  if (answerLeave) return false; // it is already being asked
+  if (store.get().recording) await stopRecording();
+  const doc = await bridge.studioState().catch(() => null);
+  if (!doc?.dirty || !doc.tracks.some((t) => t.kind === "audio")) return true;
+  store.set({ studio: doc });
+  const answer = await new Promise<LeaveAnswer>((done) => { answerLeave = done; store.set({ leaving: { why, name: doc.name } }); });
+  answerLeave = null;
+  store.set({ leaving: null });
+  return answer === "discard" || (answer === "save" && (await actions.studioSave()));
+}
+
+/** Every page as it is before anything was opened, in the interface and in the engine. `studio` is the session to show in the Studio. */
+async function startFresh(studio: StudioDoc | null) {
+  pushParams.cancel();
+  pushMode.cancel();
+  history = emptyHistory();
+  opening = true;
+  for (const k of VIEW_KEYS) try { sessionStorage.removeItem(`vyomdhvani.${k}`); } catch { /* nothing was kept */ }
+  const work = freshWork();
+  store.set({ ...work, studio, undoDepth: 0, redoDepth: 0, workspace: store.get().workspace + 1, ...(store.get().exportJob.state === "running" ? {} : { exportJob: IDLE_EXPORT }) });
+  persist(store.get());
+  autosaved = autosaveKey();
+  await serial(async () => {
+    await bridge.stopChannelTest();
+    await bridge.unloadTrack();
+    await bridge.setMonitor(work.monitor);
+    await bridge.setParams(work.params);
+    await bridge.setMode(work.mode);
+  });
+  await guarded(null, () => bridge.recoveryResolve());
+  // a status sent before the engine let go would show the old position
+  store.set({ status: null });
 }
 
 export const actions = {
@@ -767,11 +808,11 @@ export const actions = {
 
   /** Put a session's settings, speaker array, HRTF choice and queue into the engine and the interface. */
   async applySession(session: SessionDoc, missing: string[], message: string) {
-    const s = store.get();
     const restored = migrateMode(session.mode);
-    store.set({ mode: restored, modeMemory: { ...s.modeMemory, [restored.kind]: restored } });
+    if (store.get().ab) actions.exitAb();
+    store.set({ mode: restored, modeMemory: { ...freshWork().modeMemory, [restored.kind]: restored }, slots: EMPTY_SLOTS, layout: null, layoutPast: [], layoutFuture: [] });
     pushMode(session.mode);
-    actions.patchParams(session.params);
+    actions.patchParams({ ...DEFAULT_PARAMS, ...session.params });
     actions.clearHistory();
     if (session.layout) {
       actions.setLayout(layoutFromJson(session.layout));
@@ -913,26 +954,39 @@ export const actions = {
   },
 
   async studioNew() {
+    if (!(await mayLeave("new"))) return;
     const studio = await guarded(null, () => bridge.studioNew());
-    if (studio) store.set({ studio, studioSel: null });
+    if (studio) await startFresh(studio);
   },
-  async studioSave(asNew = false) {
+  /** The answer to the question about unsaved work. */
+  leave: (answer: LeaveAnswer) => answerLeave?.(answer),
+  /** The window is being closed and the Studio has unsaved work, or is recording. */
+  async closeApp() {
+    if (!(await mayLeave("close"))) return;
+    // saved or discarded: nothing of it comes back on the next launch
+    await bridge.studioNew().catch(() => null);
+    await bridge.leaveApp();
+  },
+  /** Save the session. True when it is on disk. */
+  async studioSave(asNew = false): Promise<boolean> {
     const cur = store.get().studio;
-    if (!cur) return;
+    if (!cur) return false;
     const path = !asNew && cur.path ? cur.path : await bridge.pickSessionSave(`${cur.name === "Untitled" ? "Studio session" : cur.name}.vydsession`);
-    if (!path) return;
+    if (!path) return false;
     const studio = await guarded("Saving", () => bridge.studioSave(path));
     if (studio) {
       store.set({ studio });
       notify(`Saved ${studio.name}.`, "info");
     }
+    return !!studio;
   },
   async studioOpen() {
+    if (!(await mayLeave("open"))) return;
     const path = await bridge.pickSessionOpen();
     if (!path) return;
     const studio = await guarded("Opening", () => bridge.studioOpen(path));
     if (!studio) return;
-    store.set({ studio, studioSel: null });
+    await startFresh(studio);
     if (studio.missing.length) notify(`${studio.missing.length} audio file${studio.missing.length === 1 ? " is" : "s are"} missing. The clips that use them are silent until the files are found.`, "error");
   },
 
@@ -1079,7 +1133,8 @@ export const actions = {
     try {
       const studio = await guarded(restore ? "Could not restore the studio work" : null, () => bridge.studioRecoveryResolve(restore));
       if (!studio) return;
-      if (!restore) return void (await actions.recoverRecording());
+      // the takes of an unfinished recording belong to the work that was discarded
+      if (!restore) return void (await guarded(null, () => bridge.recordRecover(true)));
       store.set({ studio, studioSel: null });
       actions.setPage("studio");
       await bridge.studioPrepare().catch(() => {});
@@ -1094,7 +1149,7 @@ export const actions = {
   /** Leave the interrupted run's work behind for good. */
   async discardRecovery() {
     store.set({ recovery: null });
-    await guarded(null, () => bridge.recoveryResolve());
+    await startFresh(store.get().studio);
   },
 
   // ---- library
@@ -1325,13 +1380,14 @@ export const actions = {
       // the render that was running has ended: the next one may start
       if (b && p.state !== "running" && b.wake) { const w = b.wake; b.wake = null; w(); }
     });
+    await bridge.onCloseRequested(() => void actions.closeApp());
     await bridge.onDeviceFollowFailed((m) => notify(`Could not follow the new default output: ${m}`, "error"));
     await bridge.onFileDrop(
       (paths) => paths[0] && void actions.openTrack(paths[0]),
       (over) => store.set({ dragOver: over }),
     );
     void guarded(null, async () => store.set({ hrtf: await bridge.hrtfStatus(), sofa: await bridge.hrtfCurrent(), hrtfLibrary: await bridge.hrtfLibrary() }));
-    // Restore persisted processing state into the engine before any track loads.
+    // The engine starts with the same settings as the interface.
     const s = store.get();
     await guarded(null, async () => {
       await bridge.setParams(s.params);
@@ -1372,11 +1428,11 @@ export const actions = {
     if (!store.get().exportInputs.includes(track.path)) store.set({ exportInputs: [track.path, ...store.get().exportInputs] });
     void bridge
       .waveform(track.path, 1400)
-      .then((w) => store.set({ waveform: Float32Array.from(w) }))
+      .then((w) => { if (store.get().track?.path === track.path) store.set({ waveform: Float32Array.from(w) }); })
       .catch((e) => notify(`Waveform: ${msg(e)}`, "error"));
     void bridge
       .analyzeFile(track.path)
-      .then((analysis) => store.set({ analysis, analyzing: false }))
+      .then((analysis) => { if (store.get().track?.path === track.path) store.set({ analysis, analyzing: false }); })
       .catch((e) => {
         store.set({ analyzing: false });
         notify(`Analysis: ${msg(e)}`, "error");

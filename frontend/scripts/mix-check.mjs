@@ -15,7 +15,7 @@ for (const [w, h] of [[1100, 620], [1280, 680], [1659, 960], [2560, 1300]].filte
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewport({ width: w, height: h });
   await page.goto(BASE, { waitUntil: "networkidle0" });
-  await page.evaluate(() => { localStorage.removeItem("vyomdhvani.studio.view"); [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("02"))?.click(); });
+  await page.evaluate(() => { sessionStorage.removeItem("vyomdhvani.studio.view"); [...document.querySelectorAll("nav button")].find((b) => (b.title || "").startsWith("02"))?.click(); });
   await wait(700);
   if (!(await page.$(".mx-fx"))) { await page.evaluate(() => [...document.querySelectorAll("main button")].find((b) => /import/i.test(b.textContent))?.click()); await wait(1200); }
   await page.keyboard.press("F3"); await page.waitForSelector(".ms", { timeout: 5000 }).catch(() => {}); await wait(300);

@@ -164,7 +164,7 @@ function Strip({ doc, t, index, faderH, selected, register, compact, onStrip }: 
       <span className="mx-bar" aria-hidden />
       <div className="mx-name">
         <span className="num text-[9px] text-faint">{isBus ? "BUS" : String(index + 1).padStart(2, "0")}</span>
-        <span className="truncate text-[12.5px] text-bone" title={t.name}>{t.name}</span>
+        <span className="mx-title" title={t.name}>{t.name}</span>
         <GroupTags doc={doc} t={t} />
         {isBus && <button type="button" className="tl-x !opacity-100" aria-label={`Delete bus ${t.name}`} title="Delete the bus" onClick={() => void actions.studioOp({ op: "removeBus", id: t.id })}><X size={11} /></button>}
       </div>
@@ -220,7 +220,7 @@ export function Mixer({ doc, selectedTrack, compact = false }: { doc: StudioDoc;
   const master = doc.tracks.find((t) => t.kind === "master");
   const shown = doc.tracks.find((t) => t.id === open);
   // name, routing, pan, mute/solo, the fader's own readout and label, the peak text and the padding take about 340; the fader gets the rest
-  const faderH = compact ? Math.max(36, Math.min(380, h - 236)) : Math.max(110, Math.min(380, h - 372));
+  const faderH = compact ? Math.max(30, Math.min(380, h - 194)) : Math.max(110, Math.min(380, h - 372));
   return (
     <div ref={box} className="mx-scroll" data-testid="mixer" data-compact={compact}>
       <div className="mx-row">
@@ -229,7 +229,7 @@ export function Mixer({ doc, selectedTrack, compact = false }: { doc: StudioDoc;
         {vcasOf(doc).map((g, i) => <VcaStrip key={g.id} doc={doc} g={g} index={i} faderH={faderH} />)}
         <div className="mx-strip mx-master" style={{ ["--track" as string]: "#ff5a36" }}>
           <span className="mx-bar" aria-hidden />
-          <div className="mx-name"><span className="label-b text-[10px]">Master</span></div>
+          <div className="mx-name"><span className="mx-title">Master</span></div>
           {master && <StripKey t={master} onOpen={() => setOpen(master.id)} />}
           <div className="mx-fader">
             {master && <MasterFader t={master} height={faderH} />}

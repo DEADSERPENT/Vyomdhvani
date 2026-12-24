@@ -7,6 +7,9 @@ import { useAdjust } from "./useAdjust";
 
 const fmtDbVal = (v: number) => (!Number.isFinite(v) || v <= FADER_MIN_DB ? "−∞ dB" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} dB`);
 
+/** Size of the scale's numbers. Set as a style: `.num` has a size of its own, and it wins over an SVG fontSize attribute. */
+const SCALE_PX = 9;
+
 /**
  * Control 02, linear fader (design book sheet 15). Console-style dB law (most travel around 0 dB), a calibrated scale on both
  * sides of a smoked slot, a machined cap with a vermilion reference line, an exact dB readout and optional peak indication.
@@ -54,6 +57,13 @@ export function Fader({
   const peakY = peakDb !== undefined && Number.isFinite(peakDb) ? y(Math.max(min, Math.min(max, peakDb))) : null;
   const changed = Math.abs(value - defaultValue) > 1e-9;
   const minors = Array.from({ length: 25 }, (_, i) => top + (i / 24) * (bot - top));
+  // every mark keeps its line; the numbers that would run into another one are left out, the least needed first
+  const numbered: number[] = min <= -60 ? [bot] : [];
+  const named = new Set<number>();
+  for (const t of [0, 6, -12, -24, -48, -6, ...scale.ticks]) {
+    if (!scale.ticks.includes(t) || named.has(t) || numbered.some((q) => Math.abs(q - y(t)) < SCALE_PX + 1)) continue;
+    named.add(t); numbered.push(y(t));
+  }
   const text = fmtDbVal(value);
   const [num, unit] = splitUnit(text);
   const col = disabled ? "#5f5a50" : "#e9e4d8";
@@ -88,12 +98,12 @@ export function Fader({
             <g key={t}>
               <line x1={cx - 18} x2={cx - 9} y1={y(t)} y2={y(t)} stroke={t === 0 ? "#e9e4d8" : "#8c8576"} strokeWidth={1.1} />
               <line x1={cx + 9} x2={cx + 18} y1={y(t)} y2={y(t)} stroke={t === 0 ? "#e9e4d8" : "#8c8576"} strokeWidth={1.1} />
-              <text x={cx - 21} y={y(t)} textAnchor="end" dominantBaseline="middle" className="num" fill={disabled ? "#8c8576" : "#e9e4d8"} fontSize={8.5} fontWeight={500}>{t === 0 ? "0" : t > 0 ? `+${t}` : `−${Math.abs(t)}`}</text>
+              {named.has(t) && <text x={cx - 20} y={y(t)} textAnchor="end" dominantBaseline="central" className="num" fill={disabled ? "#8c8576" : "#e9e4d8"} style={{ fontSize: SCALE_PX }} fontWeight={500}>{t === 0 ? "0" : t > 0 ? `+${t}` : `−${Math.abs(t)}`}</text>}
             </g>
           ))}
           {min <= -60 && (
             <g><line x1={cx - 18} x2={cx - 9} y1={bot} y2={bot} stroke="#8c8576" strokeWidth={1.1} /><line x1={cx + 9} x2={cx + 18} y1={bot} y2={bot} stroke="#8c8576" strokeWidth={1.1} />
-              <text x={cx - 21} y={bot} textAnchor="end" dominantBaseline="middle" className="num" fill="#8c8576" fontSize={8.5}>−∞</text></g>
+              <text x={cx - 20} y={bot} textAnchor="end" dominantBaseline="central" className="num" fill="#8c8576" style={{ fontSize: SCALE_PX }}>−∞</text></g>
           )}
           {peakY !== null && <rect x={cx + 22} y={peakY - 1} width={5} height={2} fill={peakDb! > -1 ? "var(--color-signal)" : "var(--color-oxide)"} />}
           {/* machined cap */}
