@@ -155,7 +155,7 @@ let mockAutosaves = 0;
 const mockBackups: { project: string; name: string; version: number; created: number; bytes: number; path: string }[] = [];
 const mockBackupText = new Map<string, string>();
 const mockTemplates = new Map<string, Record<string, unknown>>();
-let mockSessionFile: string | null = null;
+const mockProjects = new Map<string, { studio: unknown; session: string; page: string }>();
 let mockLayoutFile = "";
 
 function mockArrayChannels(layoutJson: string): number {
@@ -191,7 +191,7 @@ const MOCK_DEVICE_IDS = [
 
 export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   await sleep(30);
-  if (cmd.startsWith("studio_") || cmd.startsWith("record_")) {
+  if (cmd.startsWith("studio_") || cmd.startsWith("record_") || cmd === "audition") {
     const r = studioMock(cmd, a);
     // the studio's timeline is what the engine plays once it is prepared
     if (cmd === "studio_prepare") { sim.track = r as Track; sim.pos = 0; sim.state = "paused"; }
@@ -344,16 +344,19 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
       const boost = p.gainDb + p.eq.reduce((m, b) => m + Math.max(0, b.gainDb), 0) * 0.35;
       return { processedLufs: -14 + boost, rawLufs: -14, matchDb: boost, measuredSecs: 45 };
     }
-    case "session_save": {
+    case "project_save": {
       const doc = JSON.parse(String(a.text)) as { format?: string };
       if (doc.format !== "vyomdhvani-session") throw new Error("this is not a Vyomdhvani session file");
-      mockSessionFile = String(a.text);
-      return null;
+      const studio = studioMock("project_save", a);
+      mockProjects.set(String(a.path), { studio: studioMock("project_keep", {}), session: String(a.text), page: String(a.page) });
+      return studio;
     }
-    case "session_load": {
-      if (!mockSessionFile) throw new Error("cannot read the session file: not found");
-      return { session: JSON.parse(mockSessionFile), missing: [] };
+    case "project_open": {
+      const p = mockProjects.get(String(a.path));
+      if (!p) throw new Error("cannot read the session file: not found");
+      return { studio: studioMock("project_open", { path: a.path, kept: p.studio }), session: JSON.parse(p.session), missing: [], page: p.page };
     }
+    case "project_changed": return null;
     // Autosave and recovery. In the browser preview, work to recover can be staged in localStorage under
     // "vyomdhvani.mock.recovery" (a JSON RecoveryInfo) to exercise the restore prompt.
     case "recovery_pending": {
@@ -381,7 +384,7 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
       const missing = doc.queue.filter((p) => /missing/i.test(p));
       const kept = doc.queue.filter((p) => !/missing/i.test(p));
       const session = { ...doc, queue: doc.queue.map((p) => (/missing/i.test(p) ? p : `${dest}\\Media\\${p.split(/[\\/]/).pop()}`)) };
-      return { sessionPath: `${dest}\\${String(a.name)}.vydsession`, session, copied: kept.length, alreadyThere: 0, bytes: kept.length * 4_000_000, missing };
+      return { sessionPath: `${dest}\\${String(a.name)}.vyom`, session, copied: kept.length, alreadyThere: 0, bytes: kept.length * 4_000_000, missing };
     }
     // Backups and templates, kept in memory for the browser preview.
     case "backup_list": return [...mockBackups].reverse();
@@ -399,7 +402,7 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
     case "backup_restore": {
       const text = mockBackupText.get(String(a.path));
       if (!text) throw new Error("that backup is not there");
-      return { session: JSON.parse(text), missing: [] };
+      return { studio: studioMock("studio_new", {}), session: JSON.parse(text), missing: [], page: null };
     }
     case "backup_delete": {
       const i = mockBackups.findIndex((b) => b.path === a.path);

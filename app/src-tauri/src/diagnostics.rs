@@ -96,7 +96,7 @@ pub fn windows_version() -> String {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        if let Ok(o) = std::process::Command::new("cmd")
+        if let Ok(o) = std::process::Command::new(crate::guard::system_program("cmd.exe"))
             .args(["/C", "ver"])
             .creation_flags(0x0800_0000)
             .output()

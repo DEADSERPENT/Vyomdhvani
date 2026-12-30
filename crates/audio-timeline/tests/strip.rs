@@ -18,6 +18,7 @@ fn track(id: &str, kind: TrackKind) -> Track {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Strip::default(),
@@ -41,6 +42,7 @@ fn session(signals: &[Vec<f32>]) -> (Session, MemoryMedia) {
             channels: 2,
             frames,
             fingerprint: None,
+            recipe: None,
         });
         let mut t = track(&format!("t{k}"), TrackKind::Audio);
         t.clips = vec![Clip {
@@ -53,6 +55,7 @@ fn session(signals: &[Vec<f32>]) -> (Session, MemoryMedia) {
             fade_in: 0,
             fade_out: 0,
             mute: false,
+            reversed: false,
         }];
         s.tracks.push(t);
     }
@@ -801,18 +804,19 @@ fn groups_are_saved_and_checked() {
 
 /// A compressor with a hard knee that answers to `key`.
 fn ducker(key: &str) -> Strip {
-    let mut p = Strip::default();
-    p.comp = Comp {
-        enabled: true,
-        threshold_db: -26.0,
-        ratio: 4.0,
-        attack_ms: 1.0,
-        release_ms: 50.0,
-        knee_db: 0.0,
-        key: Some(key.into()),
-        ..Default::default()
-    };
-    p
+    Strip {
+        comp: Comp {
+            enabled: true,
+            threshold_db: -26.0,
+            ratio: 4.0,
+            attack_ms: 1.0,
+            release_ms: 50.0,
+            knee_db: 0.0,
+            key: Some(key.into()),
+            ..Default::default()
+        },
+        ..Strip::default()
+    }
 }
 
 /// `x` with silence in every second tenth of a second.
@@ -965,4 +969,107 @@ fn keys_are_saved_and_checked() {
     assert!(validate(&s).is_ok());
     s.tracks[1].output = Some("bus".into());
     assert!(validate(&s).unwrap_err().contains("loop"));
+}
+
+/// The strips of the mix switched on, one of them moving by itself.
+fn worked() -> (Session, MemoryMedia) {
+    let (mut s, mem) = mixed();
+    s.tracks[0].strip.eq.enabled = true;
+    s.tracks[0].strip.comp.enabled = true;
+    s.tracks[0].strip.delay.enabled = true;
+    s.tracks[1].strip.limiter.enabled = true;
+    s.tracks[1].strip.input_gain_db = 9.0;
+    s.tracks[2].strip.reverb.enabled = true;
+    s.automation.push(Lane {
+        target: Target {
+            track: "t1".into(),
+            param: "input".into(),
+        },
+        points: vec![
+            Point {
+                frame: 100,
+                value: 0.0,
+                curve: Curve::Linear,
+            },
+            Point {
+                frame: 9000,
+                value: 9.0,
+                curve: Curve::Linear,
+            },
+        ],
+    });
+    (s, mem)
+}
+
+#[test]
+fn a_frozen_track_sounds_exactly_as_it_did() {
+    use session_model::freeze;
+    let (s, mut mem) = worked();
+    let whole = |s: &Session, mem: &MemoryMedia| {
+        let n = Timeline::new(&worked().0).sound_end();
+        Timeline::new(s).render_offline(mem, 0, n, 512)
+    };
+    let live = whole(&s, &mem);
+    for id in ["t0", "t1", "t2"] {
+        let mut f = s.clone();
+        let mut h = History::default();
+        let cmd = freeze::freeze(&f, id, &|n| n == "f-1").unwrap();
+        h.exec(&mut f, "Freeze", cmd).unwrap();
+        assert!(!audio_timeline::is_complete(&f, &mem));
+        audio_timeline::work_out(&f, &mut mem);
+        let take = f.tracks.iter().find(|t| t.id == id).unwrap();
+        assert_eq!(
+            take.frozen.as_deref(),
+            Some("f-2"),
+            "a used name is not used again"
+        );
+        assert!(whole(&f, &mem) == live, "{id} changed");
+        assert_eq!(
+            Timeline::new(&f).sound_end(),
+            Timeline::new(&s).sound_end(),
+            "and it rings on as long"
+        );
+        // its fader is free, what is in the take is not
+        let mut e = f.clone();
+        let i = e.tracks.iter().position(|t| t.id == id).unwrap();
+        e.tracks[i].gain_db = -3.0;
+        freeze::check(&f, &e).unwrap();
+        e.tracks[i].clips[0].gain_db = -3.0;
+        assert!(freeze::check(&f, &e).is_err());
+        let mut e = f.clone();
+        e.tracks[i].strip.gate.enabled = true;
+        assert!(freeze::check(&f, &e).is_err());
+        let mut e = f.clone();
+        e.tempo[0].bpm += 1.0;
+        assert!(freeze::check(&f, &e).is_err());
+        let cmd = freeze::thaw(&f, id).unwrap();
+        h.exec(&mut f, "Unfreeze", cmd).unwrap();
+        assert!(whole(&f, &mem) == live);
+        mem.retain(|n, _| n != "f-2");
+    }
+}
+
+#[test]
+fn one_track_can_be_heard_by_itself() {
+    let (mut s, mem) = worked();
+    let n = LEN as u64;
+    // each track alone, after its fader, adds up to the mix
+    s.tracks[2].strip.limiter.enabled = true;
+    let mix = Timeline::new(&s).render_offline(&mem, 0, n, 512);
+    let one = |id: &str| Timeline::new(&s).render_track(&mem, id, true, 0, n);
+    let parts = ["t0", "t1", "t2", "bus"].map(one);
+    let master = one("master");
+    for k in 0..LEN {
+        for side in 0..2 {
+            let sum: f32 = parts.iter().map(|p| p[k][side]).sum();
+            assert!((sum - mix[k * 2 + side]).abs() < 1e-5, "frame {k}");
+            assert_eq!(master[k][side], mix[k * 2 + side], "frame {k}");
+        }
+    }
+    // from the middle it is the same to within what a filter forgets
+    let there = Timeline::new(&s).render_track(&mem, "bus", true, 5000, 500);
+    let far = (0..500).fold(0f32, |m, k| {
+        m.max((there[k][0] - parts[3][5000 + k][0]).abs())
+    });
+    assert!(far < 1e-4, "{far}");
 }

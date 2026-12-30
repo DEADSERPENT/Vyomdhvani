@@ -63,6 +63,17 @@
     "publisher": "Deadserpent Studios",
     "copyright": "Copyright (c) 2026 Deadserpent Studios. All rights reserved.",
     "category": "Music",
+    "fileAssociations": [
+      {
+        "ext": [
+          "vyom",
+          "vydsession"
+        ],
+        "name": "Vyomdhvani.Project",
+        "description": "Vyomdhvani project",
+        "role": "Editor"
+      }
+    ],
     "shortDescription": "Spatial audio workstation for sound designers and engineers. Sound Beyond Boundaries.",
     "longDescription": "Vyomdhvani is a spatial audio workstation by Deadserpent Studios, built for sound designers and engineers: precision audio processing, spatial sound design, binaural rendering, multichannel workflows and high-quality audio export. Sound Beyond Boundaries.",
     "resources": {

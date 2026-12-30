@@ -202,7 +202,7 @@ fn launch_app(dir: String) {
 fn open_document(dir: String, name: String) {
     let allowed = ["docs/Vyomdhvani-screens.pdf", "docs/RELEASE-NOTES.txt"];
     if allowed.contains(&name.as_str()) {
-        let _ = Command::new("explorer")
+        let _ = Command::new(win32::system_program("explorer.exe"))
             .arg(Path::new(&dir).join(name.replace('/', "\\")))
             .creation_flags(0x0800_0000)
             .spawn();
@@ -259,7 +259,7 @@ fn quit(app: AppHandle) {
         // only the temporary copy `relaunch_from_temp` made deletes itself, never a Setup started with the flag from anywhere else
         if let Some(me) = std::env::current_exe().ok().filter(|me| is_temp_copy(me)) {
             // raw_arg: cmd.exe has its own quoting rules, and the standard escaping of an inner quote breaks them
-            let _ = Command::new("cmd")
+            let _ = Command::new(win32::system_program("cmd.exe"))
                 .raw_arg(format!(
                     "/C ping 127.0.0.1 -n 3 >nul & del /F /Q \"{}\"",
                     me.display()
@@ -437,6 +437,7 @@ fn run_silent() -> i32 {
 }
 
 fn main() {
+    win32::harden();
     let _ = STARTED.set(Instant::now());
     set_boot(None, 12, "Checking your system");
     if has("--silent") || has("/S") {

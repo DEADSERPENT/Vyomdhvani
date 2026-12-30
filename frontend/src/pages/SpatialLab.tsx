@@ -12,7 +12,7 @@ import { Segmented } from "../components/ui";
 import { channelNames } from "../lib/format";
 import { CHECK_LABEL, SCENE_LABEL, spaceParts } from "../lib/spatial";
 import type { ModeKind } from "../services/types";
-import { actions, useStore } from "../lib/store";
+import { actions, useStore, soundOf } from "../lib/store";
 import type { View } from "../visualizers/SpeakerScene3D";
 
 // Three.js is only needed on this page: keep it out of the main bundle.
@@ -30,6 +30,8 @@ const KIND_LABEL: Record<ModeKind, string> = { bypass: "original", orbit: "3D, r
 
 function Presets() {
   const presets = useStore((s) => s.presets);
+  const used = useStore((s) => s.used.spatial?.name);
+  const changed = useStore((s) => !!s.used.spatial && s.used.spatial.as !== soundOf(s));
   const [name, setName] = useState("");
   const [confirm, setConfirm] = useState(false);
 
@@ -61,10 +63,10 @@ function Presets() {
       ) : (
         <ul className="m-0 max-h-[190px] list-none overflow-y-auto p-0">
           {presets.map((p) => (
-            <li key={p.name} className="hair-b flex items-center gap-2 py-[6px] last:border-0">
+            <li key={p.name} className="hair-b flex items-center gap-2 py-[6px] last:border-0" aria-current={p.name === used || undefined} style={p.name === used ? { boxShadow: "inset 2px 0 0 var(--color-signal)", paddingLeft: 8 } : undefined}>
               <button type="button" className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit] text-bone hover:text-signal" onClick={() => void actions.loadPreset(p.name)} title="Load preset">
                 <span className="block truncate text-[13px]">{p.name}</span>
-                <span className="label block">{KIND_LABEL[p.modeKind]}</span>
+                <span className="label block">{KIND_LABEL[p.modeKind]}{p.name === used && <b className="font-medium text-signal"> · {changed ? "in use, changed" : "in use"}</b>}</span>
               </button>
               <button type="button" aria-label={`Delete preset ${p.name}`} className="btn btn-ghost h-6 w-6 shrink-0 p-0 opacity-60 hover:opacity-100" onClick={() => void actions.deletePreset(p.name)}>
                 <Trash2 size={12} />

@@ -86,7 +86,8 @@ export function ClipEditor({ clip, colour, mode }: { clip: StudioClip | null; co
         if (fadeIn > 0 && frame < fadeIn) env *= frame / fadeIn;
         const rest = clip.length - frame;
         if (fadeOut > 0 && rest < fadeOut) env *= rest / fadeOut;
-        const lo = Math.max(-1, Math.min(1, data[b * 2] * env)), hi = Math.max(-1, Math.min(1, data[b * 2 + 1] * env));
+        const k = clip.reversed ? n - 1 - b : b;
+        const lo = Math.max(-1, Math.min(1, data[k * 2] * env)), hi = Math.max(-1, Math.min(1, data[k * 2 + 1] * env));
         ctx.fillRect(PAD + px, mid - hi * half, 1, Math.max(1, (hi - lo) * half));
       }
     }

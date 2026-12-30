@@ -1,6 +1,6 @@
 // The frame of the redesigned interface (Design book: Vyomdhvani-UI-redesign, component-specs section 2):
 // a view bar with the eight main views, and under it a control bar with the file, the transport, the LCD, the position bar, the output and the engine health.
-import { Activity, AudioLines, BookOpen, Copy, FolderOpen, Gauge, Headphones, Library as LibraryIcon, Minus, Orbit, Pause, Play, Redo2, Repeat, Rows3, Settings2, SkipBack, SkipForward, Square, SlidersVertical, Undo2, Upload, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
+import { Activity, AudioLines, BookOpen, Copy, FolderOpen, Gauge, Headphones, Library as LibraryIcon, Minus, Orbit, Pause, Play, Redo2, Repeat, Rows3, Save, Settings2, SkipBack, SkipForward, Square, SlidersVertical, Undo2, Upload, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ParamKnob } from "../controls";
@@ -100,10 +100,11 @@ export function ViewBar({ onAbout }: { onAbout: () => void }) {
       </div>
       <div className="ml-auto flex items-center gap-1" data-tauri-drag-region>
         <UndoRedo />
-        <button type="button" className="btn btn-signal ml-1" onClick={() => void actions.openTrack()}><FolderOpen size={14} /> Open</button>
+        <button type="button" className="vibtn" onClick={() => void actions.saveProject()} aria-label="Save project" title="Save the project: the Studio and every other page in one file (Ctrl+S)"><Save size={15} strokeWidth={1.7} aria-hidden /></button>
+        <button type="button" className="btn btn-signal ml-1" title="Open audio or a project" onClick={() => void actions.openTrack()}><FolderOpen size={14} /> Open</button>
         <span className="vsep2" aria-hidden />
         {PAGES.filter((p) => !p.main).map(key)}
-        <span className="num ml-2 mr-1 text-[12px] text-mute">v{VERSION}</span>
+        <span className="vver num ml-2 mr-1 text-[12px] text-mute">v{VERSION}</span>
       </div>
       {isTauri && <WindowControls />}
     </nav>

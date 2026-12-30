@@ -1,0 +1,33 @@
+M4 acceptance, 29 Dec 2026: gates RG-15 and RG-16 in the real application, on real songs, speakers muted (frontend/scripts/m4-real.mjs).
+Run on the build of 23:12. The build in dist (23:38) differs from it only in style rules: the rows of the Curve EQ knobs wrap.
+
+PART=flow (RG-15)
+pass  a session is created and a real input recorded onto its track  (12.5 s, 0 samples lost)
+pass  recording, songs and a part are edited side by side
+pass  Ctrl+S on the EQ page saves the Studio and every page in one .vyom file  (23 KB, page eq)
+pass  double-clicking the file opens the application on the page that was left, its EQ as it was  (on EQ)
+pass  tracks, media, automation and tempo are what was saved, nothing missing
+pass  the export of the reopened project is the same, sample for sample
+
+PART=stress (RG-16)
+pass  a complete production is mixed: 5 channels with their own processing, 2 effect buses, automation, a part  (the same again, sample for sample; 357 s of music, 16 lanes, exported in 70 s)
+pass  playing on while all of it happened, no underruns  (0 underruns in 7586 blocks; 0 late; p99 262 us, longest 578 us)
+pass  the application answers all the while  (slowest of 558 answers 560 ms)
+pass  the window goes on drawing  (longest pause 400 ms)
+(a compiler was running beside it, which makes the times longer; an earlier run of this part ended at the start, when the script could not reach the window it had opened)
+
+PART=load
+pass  13 songs play in the 3D, headphone and orbit modes with 32 busy programs on 16 cores, no underruns  (0 underruns, 12097 blocks, 0 late, longest 3819 us)
+
+On the build of 23:38 PART=flow was cut short: recording had been stopped in the window before the script did it. PART=stress passed its export check there, then reached the time limit of the script before the playing part ended.
+
+Strict suite (VYOM_REQUIRE_SDK=1 VYOM_REQUIRE_TEST_AUDIO=1 cargo test --release --workspace --no-fail-fast): 706 passed, 0 failed, 12 ignored.
+Interface: 371 tests passed; parts, rack, automation, mixer and fresh-start checks passed in the browser preview.
+
+30 Dec 2026, final build (dist, 10:23), all three parts run whole:
+PART=flow    all checks passed: a real input recorded (12.4 s, 0 samples lost), saved, reopened by its file, exported the same sample for sample.
+PART=stress  all checks passed: 357 s of music, 16 lanes; 0 underruns in 4711 blocks, 0 late, longest 928 us; slowest of 357 answers 426 ms; longest drawing pause 233 ms.
+PART=load    all checks passed: 13 songs, 32 busy programs on 16 cores; 0 underruns in 11930 blocks, longest 4390 us.
+Fixed before it: ping-pong delay of the processing chain gave no repeats for a sound only on the right. New measured tests for ping-pong, chorus, flanger and phaser.
+Strict suite: 708 passed, 1 failed, 12 ignored; the one was the new flanger test, which expected its dips one sample of delay away. Corrected and the audio-dsp tests run again: 49 passed.
+Interface: 371 tests passed.

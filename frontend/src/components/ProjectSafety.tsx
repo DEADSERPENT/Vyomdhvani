@@ -6,7 +6,7 @@ import { actions, useStore } from "../lib/store";
 const when = (secs: number) => new Date(secs * 1000).toLocaleString();
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} kB`);
 
-/** Versions of the work: one is kept each time a save replaces a session file, and "Back up now" keeps one on request. */
+/** Versions of the work: one is kept each time a save replaces a project file, and "Back up now" keeps one on request. */
 export function BackupsPanel() {
   const backups = useStore((s) => s.backups);
   useEffect(() => {
@@ -14,7 +14,7 @@ export function BackupsPanel() {
   }, []);
   return (
     <Panel
-      title="Session backups" className="shrink-0" bodyClass="flex flex-col gap-3 p-4"
+      title="Project backups" className="shrink-0" bodyClass="flex flex-col gap-3 p-4"
       aside={<button type="button" className="btn btn-sm" onClick={() => void actions.backupNow()}><DatabaseBackup size={12} /> Back up now</button>}
     >
       {backups.length === 0 ? (
@@ -24,12 +24,12 @@ export function BackupsPanel() {
           {backups.map((b) => (
             <li key={b.path} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[#201e1a] py-2 last:border-0">
               <span className="min-w-0">
-                <span className="block truncate text-[14px] text-bone">{b.name || "Session"} <span className="num text-[10px] text-mute">v{b.version}</span></span>
+                <span className="block truncate text-[14px] text-bone">{b.name || "Project"} <span className="num text-[10px] text-mute">v{b.version}</span></span>
                 <span className="num block text-[10px] text-mute">{when(b.created)} · {kb(b.bytes)}</span>
               </span>
               <span className="flex items-center gap-1.5">
-                <button type="button" className="btn btn-sm" aria-label={`Restore ${b.name || "session"} version ${b.version}`} onClick={() => void actions.restoreBackup(b.path)}>Restore</button>
-                <button type="button" className="btn btn-sm btn-ghost" aria-label={`Delete ${b.name || "session"} version ${b.version}`} title="Delete this backup" onClick={() => void actions.deleteBackup(b.path)}><Trash2 size={12} /></button>
+                <button type="button" className="btn btn-sm" aria-label={`Restore ${b.name || "project"} version ${b.version}`} onClick={() => void actions.restoreBackup(b.path)}>Restore</button>
+                <button type="button" className="btn btn-sm btn-ghost" aria-label={`Delete ${b.name || "project"} version ${b.version}`} title="Delete this backup" onClick={() => void actions.deleteBackup(b.path)}><Trash2 size={12} /></button>
               </span>
             </li>
           ))}
@@ -90,7 +90,7 @@ export function SessionMediaPanel() {
     void actions.refreshMissing();
   }, [queue]);
   return (
-    <Panel title="Session media" className="shrink-0" bodyClass="flex flex-col gap-3 p-4">
+    <Panel title="Project media" className="shrink-0" bodyClass="flex flex-col gap-3 p-4">
       <dl className="m-0">
         <div className="spec-row"><dt className="label">Files in the queue</dt><dd className="num m-0 text-[12px] text-bone">{queue.length}</dd></div>
         <div className="spec-row"><dt className="label">Not on disk</dt><dd className={`num m-0 text-[12px] ${missing.length ? "text-signal" : "text-oxide"}`}>{missing.length}</dd></div>

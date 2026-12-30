@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./services/audioBridge";
 import { ControlBar, PAGES, ViewBar } from "./components/Frame";
-import { actions, store, useStore } from "./lib/store";
+import { actions, useStore } from "./lib/store";
 import Bench from "./pages/Bench";
 import Devices from "./pages/Devices";
 import Dsp from "./pages/Dsp";
@@ -137,11 +137,11 @@ function StudioRecoveryPrompt() {
 
 const LEAVE_TEXT = {
   close: "It has changes that are not in a file yet.",
-  new: "It has changes that are not in a file yet. A new session starts every page afresh.",
-  open: "It has changes that are not in a file yet. Opening another session starts every page afresh.",
+  new: "It has changes that are not in a file yet. A new project starts every page afresh.",
+  open: "It has changes that are not in a file yet. Opening another project starts every page afresh.",
 };
 
-/** Before the Studio's unsaved work is left: save it, discard it, or stay. */
+/** Before unsaved work is left: save it, discard it, or stay. */
 function LeavePrompt() {
   const l = useStore((s) => s.leaving);
   const box = useRef<HTMLDivElement>(null);
@@ -239,10 +239,9 @@ export default function App() {
       if (field && e.key !== "Escape" && !(slider && !SLIDER_KEYS.has(e.key))) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const k = e.key.toLowerCase();
-        const studio = store.get().page === "studio";
-        if (!e.shiftKey && k === "s") { e.preventDefault(); void (studio ? actions.studioSave() : actions.saveSession()); }
-        else if (e.shiftKey && k === "s" && studio) { e.preventDefault(); void actions.studioSave(true); }
-        else if (!e.shiftKey && k === "o") { e.preventDefault(); void (studio ? actions.studioOpen() : actions.openSession()); }
+        if (!e.shiftKey && k === "s") { e.preventDefault(); void actions.saveProject(); }
+        else if (e.shiftKey && k === "s") { e.preventDefault(); void actions.saveProject(true); }
+        else if (!e.shiftKey && k === "o") { e.preventDefault(); void actions.openProject(); }
         else if (k === "z" && !e.shiftKey) { e.preventDefault(); actions.undoAny(); }
         else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); actions.redoAny(); }
         return;

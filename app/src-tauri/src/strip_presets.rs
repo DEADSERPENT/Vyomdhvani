@@ -1,5 +1,6 @@
 //! Channel presets (M3, MIX-16): a whole channel strip kept under a name, for any channel of any session. Each is a small JSON file in
-//! the application's data folder. A key belongs to one session's channels, so it is not kept.
+//! the application's data folder. A key belongs to one session's channels and an impulse
+//! response to its media, so those are not kept.
 
 use crate::presets::sanitize;
 use serde::{Deserialize, Serialize};
@@ -19,15 +20,24 @@ pub struct StripPreset {
     pub strip: Strip,
 }
 
+/// Take out what only means something in the session the strip came from: its keys and its files.
+fn leave_session(s: &mut Strip) {
+    s.gate.key = None;
+    s.comp.key = None;
+    for x in &mut s.rack {
+        x.key = None;
+        x.media = None;
+    }
+}
+
 fn path_for(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}{ENDING}"))
 }
 
 pub fn save(dir: &Path, name: &str, mut strip: Strip, overwrite: bool) -> Result<(), String> {
     let name = sanitize(name)?;
-    strip.gate.key = None;
-    strip.comp.key = None;
-    session_model::check_strip(&strip).map_err(|what| format!("the {what} is out of range"))?;
+    leave_session(&mut strip);
+    session_model::check_strip(&strip)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = path_for(dir, &name);
     if path.exists() && !overwrite {
@@ -59,8 +69,7 @@ fn read(path: &Path) -> Option<StripPreset> {
         .to_str()?
         .strip_suffix(ENDING)?
         .to_string();
-    p.strip.gate.key = None;
-    p.strip.comp.key = None;
+    leave_session(&mut p.strip);
     (p.version <= VERSION && session_model::check_strip(&p.strip).is_ok()).then_some(p)
 }
 
@@ -99,6 +108,9 @@ mod tests {
         s.comp.ratio = 6.0;
         s.comp.key = Some("t-9".into());
         s.eq.bands[1].gain_db = -4.5;
+        let mut x = session_model::rack::Insert::new("e-1", "convolution").with("mix", 0.6);
+        x.media = Some("m-1".into());
+        s.rack = vec![x];
         save(&dir, "Lead vocal", s.clone(), false).unwrap();
         save(&dir, "bass", Strip::default(), false).unwrap();
         let all = list(&dir);
@@ -107,7 +119,8 @@ mod tests {
             vec!["bass", "Lead vocal"]
         );
         s.comp.key = None;
-        assert_eq!(all[1].strip, s, "all of it but the key");
+        s.rack[0].media = None;
+        assert_eq!(all[1].strip, s, "all of it but the key and the file");
 
         assert!(save(&dir, "Lead vocal", s.clone(), false)
             .unwrap_err()

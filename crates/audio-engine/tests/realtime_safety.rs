@@ -56,6 +56,7 @@ fn session(frames: u64) -> Session {
         channels: 2,
         frames,
         fingerprint: None,
+        recipe: None,
     }];
     let mut tracks = Vec::new();
     for k in 0..8 {
@@ -70,6 +71,7 @@ fn session(frames: u64) -> Session {
             solo: false,
             colour: None,
             folder: None,
+            frozen: None,
             output: None,
             sends: vec![],
             strip: Default::default(),
@@ -83,6 +85,7 @@ fn session(frames: u64) -> Session {
                 fade_in: 480,
                 fade_out: 480,
                 mute: false,
+                reversed: false,
             }],
         });
     }
@@ -97,6 +100,7 @@ fn session(frames: u64) -> Session {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

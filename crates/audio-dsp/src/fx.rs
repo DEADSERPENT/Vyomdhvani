@@ -757,6 +757,12 @@ impl Effect for Delay {
             for c in 0..self.ch.min(8) {
                 taps[c] = self.rings[c].read(d);
             }
+            // from side to side the repeats start on the left, whichever side the sound came from
+            let both = if self.ping_pong {
+                (frame[0] as f64 + frame[1] as f64) * 0.5
+            } else {
+                0.0
+            };
             for c in 0..self.ch.min(8) {
                 let x = frame[c] as f64;
                 // One-pole darkening in the feedback path keeps repeats natural.
@@ -766,11 +772,12 @@ impl Effect for Delay {
                 } else {
                     self.damp[c]
                 };
-                let write = if self.ping_pong && c == 1 {
-                    x * 0.0 + fed * self.feedback
-                } else {
-                    x + fed * self.feedback
+                let heard = match (self.ping_pong, c) {
+                    (false, _) => x,
+                    (true, 0) => both,
+                    (true, _) => 0.0,
                 };
+                let write = heard + fed * self.feedback;
                 self.rings[c].push(flush(write));
                 frame[c] = flush(x * self.dry + taps[c] * self.mix) as f32;
             }
@@ -930,7 +937,7 @@ impl Effect for Reverb {
                     for (t, g) in taps.iter().zip(EARLY_GAINS) {
                         er += g * self.early_ring[c].read(t * 1e-3 * self.rate);
                     }
-                    er *= 0.3;
+                    er *= 0.6 * self.early;
                 }
                 *s = flush(x * (1.0 - self.mix) + (acc * 3.0 + er) * self.mix) as f32;
             }
@@ -1736,6 +1743,8 @@ mod tests {
             early_energy(1.0) > 0.005,
             "early reflections arrive within 24 ms"
         );
+        let half = early_energy(0.5) / early_energy(1.0);
+        assert!((half - 0.5).abs() < 0.01, "the control is a level: {half}");
         assert!(
             early_energy(0.0) < 1e-6,
             "no early reflections without the control"
@@ -1778,6 +1787,119 @@ mod tests {
             (rms(&m[24000..]) / rms(&mono[24000..]) - 1.0).abs() < 0.02,
             "mono low end unchanged"
         );
+    }
+
+    #[test]
+    fn ping_pong_repeats_change_sides_whichever_side_the_sound_came_from() {
+        for (l, r) in [(1.0f32, 1.0f32), (1.0, 0.0), (0.0, 1.0)] {
+            let mut imp = vec![0.0f32; RATE as usize * 2];
+            (imp[0], imp[1]) = (l, r);
+            let s = on(|s| {
+                s.delay = DelaySettings {
+                    enabled: true,
+                    time_ms: 100.0,
+                    feedback: 0.5,
+                    mix: 1.0,
+                    ping_pong: true,
+                }
+            });
+            let out = run(s, &imp, 2, 480);
+            let side = |n: usize, c: usize| -> f64 {
+                (0..2400)
+                    .map(|i| out[(4800 * n - 100 + i) * 2 + c].abs() as f64)
+                    .sum()
+            };
+            let first = (l + r) as f64 * 0.5;
+            for (n, c, level) in [(1, 0, first), (2, 1, first * 0.5), (3, 0, first * 0.25)] {
+                let (here, there) = (side(n, c), side(n, 1 - c));
+                assert!(
+                    (here / level - 1.0).abs() < 0.02 && there < 1e-9,
+                    "{l} {r}: repeat {n} is {here} and {there} on the other side, due {level}"
+                );
+            }
+        }
+    }
+
+    /// The level a held tone comes out with, in dB, with the modulation standing still.
+    fn still(kind: ModKind, freq: f64) -> f64 {
+        let s = on(|s| {
+            s.modulation = ModSettings {
+                enabled: true,
+                kind,
+                rate_hz: 1.0,
+                depth: 0.0,
+                feedback: 0.0,
+                mix: 0.5,
+            }
+        });
+        let y = run(s, &sine(freq, 0.5, 1.0, 1), 1, 480);
+        db(rms(&y[24000..]) / (0.5 / 2f64.sqrt()))
+    }
+
+    #[test]
+    fn the_flanger_combs_and_the_phaser_notches_where_they_should() {
+        // 2.5 ms, less the one sample that is read as it is written: gone at every odd half turn, whole at every full one
+        let turn = RATE as f64 / (0.0025 * RATE as f64 - 1.0);
+        for (turns, gone) in [(0.5, true), (1.0, false), (1.5, true), (2.0, false)] {
+            let f = turn * turns;
+            let l = still(ModKind::Flanger, f);
+            assert!(
+                if gone { l < -40.0 } else { l.abs() < 0.1 },
+                "{f} Hz: {l} dB"
+            );
+        }
+        // four stages at the middle of 300 to 3200 Hz: half a turn at tan(22.5) and one and a half at tan(67.5) times that
+        let mid = (300.0f64 * 3200.0).sqrt();
+        let w = |k: f64| {
+            let t = (std::f64::consts::PI * mid / RATE as f64).tan() * k;
+            t.atan() * RATE as f64 / std::f64::consts::PI
+        };
+        let eighth = std::f64::consts::FRAC_PI_8;
+        for (f, gone) in [
+            (w(eighth.tan()), true),
+            (w((3.0 * eighth).tan()), true),
+            (w(1.0), false),
+        ] {
+            let l = still(ModKind::Phaser, f);
+            assert!(
+                if gone { l < -40.0 } else { l.abs() < 0.1 },
+                "{f} Hz: {l} dB"
+            );
+        }
+    }
+
+    #[test]
+    fn chorus_and_flanger_sway_as_far_and_as_fast_as_they_are_set() {
+        for (kind, base, span) in [(ModKind::Chorus, 17.0, 8.0), (ModKind::Flanger, 2.5, 2.2)] {
+            // a click every 50 ms through one turn a second, the effect alone: each comes out late by the delay of that moment
+            let every = RATE as usize / 20;
+            let mut x = vec![0.0f32; RATE as usize * 2];
+            x.iter_mut().step_by(every).for_each(|v| *v = 1.0);
+            let s = on(|s| {
+                s.modulation = ModSettings {
+                    enabled: true,
+                    kind,
+                    rate_hz: 1.0,
+                    depth: 1.0,
+                    feedback: 0.0,
+                    mix: 1.0,
+                }
+            });
+            let y = run(s, &x, 1, 480);
+            for n in 0..39 {
+                let part = &y[n * every..(n + 1) * every];
+                let at = (0..every)
+                    .max_by(|a, b| part[*a].abs().total_cmp(&part[*b].abs()))
+                    .unwrap();
+                // the turn began 0.3 s before the first click, while the effect was being switched on
+                let turn = 0.3 + (n * every + at) as f64 / RATE as f64;
+                let due = (base + span * (TAU * turn).sin()) * 48.0;
+                assert!(
+                    (at as f64 - due).abs() < 3.0,
+                    "{kind:?} click {n}: {at} samples late, due {due:.1}"
+                );
+            }
+        }
     }
 
     #[test]

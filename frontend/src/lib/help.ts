@@ -139,13 +139,81 @@ export const HELP: HelpTopic[] = [
     ],
   },
   {
+    id: "rack",
+    group: "Processing",
+    title: "The effects rack",
+    body: [
+      "Every channel strip has a rack of effects between its compressor and its delay. Add effect opens the list: EQs and filters, dynamics, reverbs and delays, modulation, distortion, pitch, and repair. The signal takes them from left to right. Drag an effect, or press Alt and an arrow key on its name, to change the order.",
+      "The lamp switches an effect off and keeps its settings. Pick an effect to see its settings; double-click a knob for its starting value, right-click it to type one. Presets has starting points, such as a slapback for the tape delay.",
+      "Dynamic EQ, Compressor / Expander and Vocoder have a Key: choose another channel and the effect answers to that one.",
+      "The convolution reverb plays through an impulse response, a recording of how a place or device answers a click. Load one from any audio file. It becomes part of the project and is packed with it.",
+      "Every setting that is a knob can be automated: press A at the head of the track and find the effect in the list. Effects that need time to work are made up for, so all channels stay in time with each other and lanes land on the frame they are drawn at.",
+    ],
+  },
+  {
+    id: "modulation",
+    group: "Processing",
+    title: "Modulation",
+    body: [
+      "Under the effects of a channel strip, add an LFO, an envelope or a pattern of steps and choose what it moves: any knob of the strip or of an effect. Amount is how far, as a share of the knob's whole travel; below zero it goes the other way.",
+      "Tempo ties the cycle to the bars; Free sets it in hertz. An envelope starts anew with each cycle. Drag across the steps to draw a pattern, and use Glide to run them together.",
+      "A modulator moves the setting around where its knob or its automation lane has it, so the two work together. It depends only on the place in the timeline: every playback and every export is the same.",
+    ],
+  },
+  {
+    id: "parts",
+    group: "Processing",
+    title: "Parts, instruments and sounds",
+    body: [
+      "Press Part in the Studio's toolbar to add a pattern played by instruments: a beat, a bass line, chords, a pad, a tone or noise. It becomes a clip like any other: move it, split it, fade it, repeat it, send it through the mixer.",
+      "Under Pattern, click a step to put a note there and click it again to take it away. Drag a note to move it and by its end to make it longer; the bars under the grid set how hard each one is played. Under Sound are the instruments that play it. Each has its presets, its knobs and the notes it answers to, and several can play together.",
+      "The sampler and the granular synthesizer play recordings of yours. Add recordings gives each one its own notes, so a folder of hits becomes a kit, and a few notes of an instrument become the whole of it.",
+      "Clips that play the same part change together. Press the button beside the length to change one of them alone.",
+      "Sounds, beside Mixer, is the browser for your own files. Listen before you use one, tag it, search by name or tag, then drag it onto a track or make an instrument of it.",
+    ],
+  },
+  {
+    id: "freeze",
+    group: "Processing",
+    title: "Freeze, bounce and reverse",
+    body: [
+      "Freeze in the Inspector works a track out with its effects and plays the result, which leaves the processor free for the rest. Its level, pan, mute and sends still move. Unfreeze gives everything back as it was.",
+      "Bounce writes the track with its effects to an audio file and puts it on a track of its own. The original stays, muted.",
+      "Press R, or Reverse in the Inspector, to play a clip backwards. Its fades and its place stay where they are, and the file is not changed.",
+    ],
+  },
+  {
+    id: "analyse",
+    group: "Processing",
+    title: "Analysing and matching tone",
+    body: [
+      "Press F6 in the Studio, or choose Analyse, to see the spectrum of a channel or of the mix. Compare it with another channel or with a finished record, and match their loudness so that only the tone differs.",
+      "Match draws the EQ that takes one tone towards the other. Suggestions names what stands out, such as a resonance or a build-up of low mids, and says what it would change. Apply puts it on the channel's EQ as one step in the history.",
+      "Masking shows where one channel hides another, by hearing bands. Point at a line to find it in the spectrum.",
+      "On the EQ page, choose a channel above the curve to give it a curve of its own. The other channels keep the one they share.",
+    ],
+  },
+  {
     id: "scenes",
     group: "Processing",
     title: "Channel presets and mixer scenes",
     body: [
-      "Presets in the title of a channel strip put a whole strip on the channel: gate, EQ, compressor, delay, reverb and limiter. Pick one that comes with the application, or keep your own under a name and use it in any session. The channel's own sidechain keys stay as they are.",
+      "Presets in the title of a channel strip put a whole strip on the channel: gate, EQ, compressor, delay, reverb and limiter. Pick one that comes with the application, or keep your own under a name and use it in any project. The channel's own sidechain keys stay as they are.",
       "The scene key in the Studio's toolbar keeps the whole mixer: every fader, pan, mute, solo, strip, output, send, VCA and link. Click a scene to bring it back. That is one step in the history, so Ctrl+Z returns to where you were.",
       "Clips, names and automation are not part of a scene. Tracks added after it was kept stay as they are.",
+    ],
+  },
+  {
+    id: "automation",
+    group: "Processing",
+    title: "Automation in the Studio",
+    body: [
+      "Press A at the head of a track to open its automation lane, then choose what it moves: level, pan, mute, any send, or any setting of the channel strip, from an EQ band to the decay of a reverb. The plus key opens another lane under it. Buses and the master have theirs in the row under the tracks.",
+      "Click in the lane to add a point, drag to move it, double-click to remove it. Points follow the grid when Snap is on. The point last touched has a ring: its shape says how the curve goes on from there. Straight is a line, Smooth starts and ends gently, and Hold stays until the next point and then jumps.",
+      "A change happens on the exact sample it is drawn at, in playback and in the export. Frequencies and most times move by ratio, so a filter sweep takes as long for each octave.",
+      "To record moves by hand, choose Touch or Latch in the Studio's toolbar and play. Touch writes while you hold a control and then goes back to what was there; Latch writes on from the first move until playback stops. You hear your hand while you move, and a pass is one step in the history. With playback stopped, a move sets the point at the playhead.",
+      "Every fader, pan, mute, send and knob with a lane shows where the lane has it, and turns amber. In Read it follows and cannot be moved by accident.",
+      "A setting with a lane follows the lane, not its knob or fader. A group marked off in the list is switched off in the channel strip: switch it on to hear its lane. Clear takes the automation away; closing a lane keeps it.",
     ],
   },
   {
@@ -203,7 +271,7 @@ export const HELP: HelpTopic[] = [
       "Reports include integrated loudness (BS.1770-4), loudness range, sample peak and true peak measured on the rendered signal before format reduction. These measurements describe that render stage; they are not a substitute for measuring the final exported file after bit-depth conversion. Conversion can change the final sample and true-peak measurements, so verify the exported file separately when a delivery ceiling is critical.",
       "Stems export the processed output as one mono WAV per output channel, together with a stems.json manifest, in a new folder. Every stem has the same length and starts at sample zero. Placing them at the same timeline position in Reaper, Nuendo, Wwise or FMOD keeps them aligned. Their channels can then be routed and summed to reconstruct the multichannel render. A custom speaker array exports one stem per configured output, named after its speaker.",
       "Import stems reverses the process. Select a stems.json manifest or the mono files in channel order. All files must be mono, share one sample rate and have exactly the same length. Otherwise, the import is refused rather than guessing at alignment. The set is assembled into a multichannel floating-point WAV beside the stems, named after the source with an _assembled_Nch suffix, and opened in the application. The engine accepts 1, 2, 6 or 8 channels, so a custom array with another channel count can be exported as stems for a DAW but cannot be opened here as one multichannel file. The stem round-trip test checks the reconstructed samples against the original render.",
-      "A session file (.vydsession, Ctrl+S and Ctrl+O) stores the queue, spatial mode, equaliser, effects and their order, gain, limiter, speaker array and HRTF selection. It stores settings and file paths, not audio. Files and values are checked when a session is opened; unsupported or out-of-range values are refused.",
+      "A project file (.vyom) keeps the whole work: the Studio with its tracks, parts, mixer and automation, and the queue, spatial mode, equaliser, effects, mastering, speaker array and HRTF of the other pages. Press Ctrl+S on any page to save it, and Ctrl+O, a double-click or a drop on the window to open it: it comes back on the page you left. It names its audio files and does not contain them; keep them in the same folder and the folder can be moved. Collect into a folder on this page copies them together. Session files of earlier versions (.vydsession) open the same way.",
     ],
   },
   {
@@ -256,7 +324,7 @@ export const HELP: HelpTopic[] = [
     title: "Settings and diagnostics",
     body: [
       "Motion can follow the Windows setting, be reduced or run at full motion. Your output device, the library list, saved presets and templates, the HRTF and these preferences are stored on this machine. Resetting preferences does not delete or modify audio files.",
-      "Vyomdhvani opens with a clean workspace every time: no track, an empty queue, and every page at its starting settings. To carry on with a piece of work, save it as a session and open the session. When you close the application, start a new session or open another one with unsaved Studio work, you can save it, discard it or stay. After that every page starts afresh.",
+      "Vyomdhvani opens with a clean workspace every time: no track, an empty queue, and every page at its starting settings. To carry on with a piece of work, save it as a project and open the project. When you close the application, start a new project or open another one with unsaved work, you can save it, discard it or stay. After that every page starts afresh.",
       "The diagnostic report is designed for troubleshooting. It excludes file paths, folder names, audio filenames and device identifiers before it is displayed or copied. Device names may still appear where they are useful for identifying an audio-output problem. Reports are not automatically uploaded or transmitted. Copy report places the prepared report on your clipboard only when you request it.",
       "Open log folder opens the application's local log directory. Log files are intended for troubleshooting and may contain additional diagnostic details that are not included in the sanitised report. Review their contents before sharing them, particularly if they may contain file paths, filenames or other information about your system.",
     ],

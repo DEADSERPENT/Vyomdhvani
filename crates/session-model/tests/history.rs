@@ -14,6 +14,7 @@ fn media(id: &str, frames: u64) -> Media {
         channels: 2,
         frames,
         fingerprint: None,
+        recipe: None,
     }
 }
 
@@ -29,6 +30,7 @@ fn track(id: &str, kind: TrackKind) -> Track {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -47,6 +49,7 @@ fn clip(id: &str, media: &str, start: u64, length: u64) -> Clip {
         fade_in: 0,
         fade_out: 0,
         mute: false,
+        reversed: false,
     }
 }
 

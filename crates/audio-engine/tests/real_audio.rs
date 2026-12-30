@@ -475,6 +475,34 @@ fn pump(e: &mut Engine, frames: usize, channels: usize) -> Vec<f32> {
     out
 }
 
+/// Play until the ring is well filled. Taking audio faster than real time leaves the decoder only a part of the time the ring stands
+/// for, so it gets a start. The level of the ring is told by the render side, so blocks are taken while waiting.
+fn filled(e: &mut Engine) {
+    let mut block = [0.0f32; 960];
+    for _ in 0..1000 {
+        e.render_manual(&mut block).unwrap();
+        if e.status().unwrap().buffered_ms >= 200.0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the ring never filled");
+}
+
+/// As [`pump`], at no more than four times real time: a ring of half a second then rides out a stall of an eighth of one.
+fn pump_paced(e: &mut Engine, frames: usize) -> Vec<f32> {
+    let started = std::time::Instant::now();
+    let mut out = Vec::with_capacity(frames * 2);
+    let mut block = vec![0.0f32; 960];
+    while out.len() < frames * 2 {
+        e.render_manual(&mut block).unwrap();
+        out.extend_from_slice(&block);
+        let due = Duration::from_secs_f64(out.len() as f64 / 2.0 / 48_000.0 / 4.0);
+        std::thread::sleep(due.saturating_sub(started.elapsed()));
+    }
+    out
+}
+
 #[test]
 fn engine_plays_seeks_and_switches_modes_on_every_file_at_both_endpoint_rates() {
     let ceil = 10f32.powf(-1.0 / 20.0);
@@ -488,14 +516,7 @@ fn engine_plays_seeks_and_switches_modes_on_every_file_at_both_endpoint_rates() 
             let info = e.load(&p).unwrap();
             assert_eq!(info.output_rate, endpoint);
             e.play().unwrap();
-            // The decoder runs on its own thread and starts with play; under a loaded machine it can be late. Pumping
-            // faster than real time before it has filled the ring would drain silence, so wait for some audio to be buffered.
-            let started = std::time::Instant::now();
-            while e.status().map_or(0.0, |s| s.buffered_ms) < 200.0
-                && started.elapsed() < Duration::from_secs(10)
-            {
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            filled(&mut e);
             let out = pump(&mut e, endpoint as usize * 3, 2);
             assert!(
                 out.iter().all(|v| v.is_finite()) && out.iter().any(|v| v.abs() > 0.1),
@@ -553,6 +574,7 @@ fn hrtf_modes_play_every_file_live() {
         e.set_volume(1.0);
         e.load(&p).unwrap();
         e.play().unwrap();
+        filled(&mut e);
         for mode in [
             SpatialMode::BinauralOrbit(BinauralOrbitParams {
                 period_secs: 6.0,
@@ -563,7 +585,7 @@ fn hrtf_modes_play_every_file_live() {
             SpatialMode::VirtualSurround71(audio_upmix::UpmixParams::ambient()),
         ] {
             e.set_mode(mode).unwrap();
-            let out = pump(&mut e, 48000 * 2, 2);
+            let out = pump_paced(&mut e, 48000 * 2);
             assert!(
                 out.iter()
                     .all(|v| v.is_finite() && v.abs() <= ceil * 1.0001),

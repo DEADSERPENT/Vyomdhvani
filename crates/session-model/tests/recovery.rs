@@ -16,6 +16,7 @@ fn session(name: &str, track_gain: f64) -> Session {
         channels: 2,
         frames: 0,
         fingerprint: None,
+        recipe: None,
     }];
     s.tracks = vec![Track {
         id: "t".into(),
@@ -28,6 +29,7 @@ fn session(name: &str, track_gain: f64) -> Session {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -41,6 +43,7 @@ fn session(name: &str, track_gain: f64) -> Session {
             fade_in: 0,
             fade_out: 0,
             mute: false,
+            reversed: false,
         }],
     }];
     s.playback.mode = serde_json::json!({ "kind": "bypass" });

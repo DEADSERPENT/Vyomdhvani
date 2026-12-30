@@ -16,6 +16,7 @@ fn session() -> Session {
         channels: 2,
         frames: 480_000,
         fingerprint: None,
+        recipe: None,
     }];
     let t = |id: &str, kind| Track {
         id: id.into(),
@@ -28,6 +29,7 @@ fn session() -> Session {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -44,6 +46,7 @@ fn session() -> Session {
         fade_in: 100,
         fade_out: 200,
         mute: false,
+        reversed: false,
     }];
     s.tracks = vec![a, t("b", TrackKind::Audio), t("master", TrackKind::Master)];
     s
@@ -347,4 +350,83 @@ fn timecode_matches_the_clock_and_drop_frame_stays_in_step() {
         timecode_to_frame(&s, "00:00:00:30", Fps::F30).is_err()
             && timecode_to_frame(&s, "x", Fps::F30).is_err()
     );
+}
+
+#[test]
+fn linked_channels_follow_each_others_rack_and_keep_their_own_effects() {
+    use session_model::rack::Insert;
+    let strip = |rack: Vec<Insert>| Strip {
+        rack,
+        ..Strip::default()
+    };
+    let e = |id: &str, kind: &str| Insert::new(id, kind);
+    let mut s = Session::new("Links", "test");
+    s.id = "p".into();
+    for id in ["t1", "t2"] {
+        let t = serde_json::json!({ "id": id, "name": id, "kind": "audio" });
+        s.tracks.push(serde_json::from_value(t).unwrap());
+    }
+    s.tracks[0].strip = strip(vec![e("a", "filter"), e("b", "drive")]);
+    s.tracks[1].strip = strip(vec![
+        e("own", "comb"),
+        e("a", "filter").with("freq", 300.0),
+        e("b", "drive"),
+    ]);
+    s.groups = vec![serde_json::from_value(serde_json::json!({
+        "id": "g1", "name": "Pair", "kind": "link", "members": ["t1", "t2"]
+    }))
+    .unwrap()];
+    validate(&s).unwrap();
+    let after = |s: &Session, rack: Vec<Insert>| {
+        let mut t = s.tracks[0].clone();
+        t.strip.rack = rack;
+        session_model::groups::carry(s, t)[1].strip.rack.clone()
+    };
+    let ids = |r: &[Insert]| r.iter().map(|x| x.id.clone()).collect::<Vec<_>>().join(" ");
+    // one setting changes: only that one, and what the other had set differently stays
+    let r = after(&s, vec![e("a", "filter").with("res", 0.5), e("b", "drive")]);
+    assert_eq!(ids(&r), "own a b");
+    assert_eq!((r[1].values["freq"], r[1].values["res"]), (300.0, 0.5));
+    // added after `a`, taken out, turned round
+    assert_eq!(
+        ids(&after(
+            &s,
+            vec![e("a", "filter"), e("c", "pitch"), e("b", "drive")]
+        )),
+        "own a c b"
+    );
+    assert_eq!(ids(&after(&s, vec![e("b", "drive")])), "own b");
+    assert_eq!(
+        ids(&after(&s, vec![e("b", "drive"), e("a", "filter")])),
+        "own b a"
+    );
+}
+
+#[test]
+fn a_rack_is_saved_and_its_keys_are_let_go() {
+    use session_model::rack::Insert;
+    let mut s = Session::new("Rack", "test");
+    s.id = "p".into();
+    for id in ["t1", "t2"] {
+        let t = serde_json::json!({ "id": id, "name": id, "kind": "audio" });
+        s.tracks.push(serde_json::from_value(t).unwrap());
+    }
+    let mut x = Insert::new("e-1", "vocoder").with("note", 220.0);
+    x.key = Some("t2".into());
+    s.tracks[0].strip.rack = vec![x];
+    assert_eq!(parse(&to_text(&s).unwrap()).unwrap(), s);
+    // keyed in a ring
+    let mut y = Insert::new("e-2", "dynamics");
+    y.key = Some("t1".into());
+    s.tracks[1].strip.rack = vec![y];
+    assert!(validate(&s).is_err());
+    assert!(s.tracks[0].strip.release_key("t2"));
+    assert_eq!(
+        (
+            s.tracks[0].strip.rack[0].key.as_ref(),
+            s.tracks[0].strip.rack[0].enabled
+        ),
+        (None, false)
+    );
+    validate(&s).unwrap();
 }

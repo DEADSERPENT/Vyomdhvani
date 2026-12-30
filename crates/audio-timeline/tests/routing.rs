@@ -33,6 +33,7 @@ fn channel(id: String, kind: TrackKind) -> Track {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Strip::default(),
@@ -58,6 +59,7 @@ fn desk(audio: usize, buses: usize) -> (Session, MemoryMedia) {
             channels: 2,
             frames: LEN as u64,
             fingerprint: None,
+            recipe: None,
         });
         let mut t = channel(format!("t{k}"), TrackKind::Audio);
         t.clips = vec![Clip {
@@ -70,6 +72,7 @@ fn desk(audio: usize, buses: usize) -> (Session, MemoryMedia) {
             fade_in: 0,
             fade_out: 0,
             mute: false,
+            reversed: false,
         }];
         s.tracks.push(t);
     }

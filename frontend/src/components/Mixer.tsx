@@ -2,7 +2,8 @@ import { Send, Waypoints, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Fader, Knob } from "../controls";
-import { actions } from "../lib/store";
+import { steer, useAuto, useHasLane, useSendLevels } from "../lib/ride";
+import { actions, useStore } from "../lib/store";
 import { BUS_KINDS, busesFor, type StudioDoc, type StudioTrack } from "../lib/studio";
 import { ChannelStrip, stripInUse } from "./ChannelStrip";
 import { GroupTags, VcaStrip, vcasOf } from "./Groups";
@@ -32,10 +33,24 @@ export function useSettled<T>(value: T, commit: (v: T) => void, delay = 280): [T
   return [local ?? value, set];
 }
 
+/** A control that automation may move: what it shows, and what a move of the hand does. `commit` gets the value when no lane is involved. */
+export function useControl(t: StudioTrack, param: string, value: number, commit: (v: number) => void): [number, (v: number) => void] {
+  const lane = useHasLane(t.id, param), auto = useAuto(t.id, param, value), held = useStore((s) => s.rides[`${t.id}|${param}`] !== undefined);
+  const [local, set] = useSettled(value, (v) => { if (v !== value) commit(v); });
+  return [lane || held ? auto : local, (v) => { if (!steer(t.id, param, v)) set(v); }];
+}
+
+/** The mute key, which its lane moves too. */
+export function MuteKey({ t }: { t: StudioTrack }) {
+  const [on, set] = [useAuto(t.id, "mute", t.mute ? 1 : 0) >= 0.5, () => { if (!steer(t.id, "mute", on ? 0 : 1)) void actions.studioOp({ op: "setTrack", id: t.id, mute: !t.mute }); }];
+  return <button type="button" className="tl-ms" aria-pressed={on} data-on={on} aria-label={`Mute ${t.name}`} title="Mute track" onClick={set}>M</button>;
+}
+
 /** The sends of one track: a level for each bus, before or after the fader. It opens over the mixer, not inside it, so no strip is ever pushed taller. */
 function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: StudioTrack[]; anchor: HTMLElement; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [levels, setLevels] = useState<Record<string, number>>({});
+  const auto = useSendLevels(t.id);
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -59,7 +74,7 @@ function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: St
         </div>
       ) : buses.map((b) => {
         const s = t.sends.find((x) => x.target === b.id);
-        const shown = levels[b.id] ?? s?.gainDb ?? -6;
+        const shown = levels[b.id] ?? auto[b.id] ?? s?.gainDb ?? -6;
         const commit = () => { const v = levels[b.id]; if (s && v !== undefined && v !== s.gainDb) void actions.studioOp({ op: "setSend", id: t.id, target: b.id, gainDb: v }); setLevels((l) => { const n = { ...l }; delete n[b.id]; return n; }); };
         return (
           <div key={b.id} className="sends-row">
@@ -71,7 +86,7 @@ function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: St
             <input
               type="range" min={-60} max={6} step={0.5} disabled={!s} value={Math.max(-60, shown)} aria-label={`Send level to ${b.name}`} className="!w-[78px]"
               style={{ ["--fill" as string]: `${((Math.max(-60, shown) + 60) / 66) * 100}%` }}
-              onChange={(e) => setLevels((l) => ({ ...l, [b.id]: Number(e.target.value) }))} onPointerUp={commit} onKeyUp={commit}
+              onChange={(e) => { const v = Number(e.target.value); if (!steer(t.id, `send.${b.id}`, v)) setLevels((l) => ({ ...l, [b.id]: v })); }} onPointerUp={commit} onKeyUp={commit}
               onDoubleClick={() => s && void actions.studioOp({ op: "setSend", id: t.id, target: b.id, gainDb: -6 })}
             />
             <span className="num w-[40px] shrink-0 text-right text-[11px] text-bone-dim">{s ? (shown <= -60 ? "−∞" : `${shown > 0 ? "+" : ""}${shown.toFixed(1)}`) : "off"}</span>
@@ -157,8 +172,8 @@ function Strip({ doc, t, index, faderH, selected, register, compact, onStrip }: 
   const isBus = t.kind === "bus";
   // only the buses that do not already feed this channel: anything else would be a loop
   const open = busesFor(doc, t.id);
-  const [gain, setGain] = useSettled(t.gainDb, (v) => { if (v !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }); });
-  const [pan, setPan] = useSettled(t.pan, (v) => { if (v !== t.pan) void actions.studioOp({ op: "setTrack", id: t.id, pan: v }); });
+  const [gain, setGain] = useControl(t, "gain", t.gainDb, (v) => void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }));
+  const [pan, setPan] = useControl(t, "pan", t.pan, (v) => void actions.studioOp({ op: "setTrack", id: t.id, pan: v }));
   return (
     <div className="mx-strip" data-selected={selected} style={{ ["--track" as string]: t.colour ?? "#f0b84a" }}>
       <span className="mx-bar" aria-hidden />
@@ -176,7 +191,7 @@ function Strip({ doc, t, index, faderH, selected, register, compact, onStrip }: 
         />
       </div>
       <div className="mx-ms">
-        <button type="button" className="tl-ms" aria-pressed={t.mute} data-on={t.mute} title="Mute track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, mute: !t.mute })}>M</button>
+        <MuteKey t={t} />
         {(!isBus || open.length > 0) && <SendsKey t={t} buses={open} />}
         {!isBus && <button type="button" className="tl-ms" aria-pressed={t.solo} data-on={t.solo} data-tone="solo" title="Solo track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, solo: !t.solo })}>S</button>}
       </div>
@@ -190,12 +205,12 @@ function Strip({ doc, t, index, faderH, selected, register, compact, onStrip }: 
 }
 
 export function TrackFader({ t, height }: { t: StudioTrack; height: number }) {
-  const [gain, setGain] = useSettled(t.gainDb, (v) => { if (v !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }); });
+  const [gain, setGain] = useControl(t, "gain", t.gainDb, (v) => void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }));
   return <Fader label={t.name} value={gain} onChange={setGain} height={height} />;
 }
 
 export function MasterFader({ t, height }: { t: StudioTrack; height: number }) {
-  const [gain, setGain] = useSettled(t.gainDb, (v) => { if (v !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }); });
+  const [gain, setGain] = useControl(t, "gain", t.gainDb, (v) => void actions.studioOp({ op: "setTrack", id: t.id, gainDb: v }));
   return <Fader label="Master" value={gain} onChange={setGain} height={height} />;
 }
 

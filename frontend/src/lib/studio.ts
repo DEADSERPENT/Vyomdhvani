@@ -11,6 +11,8 @@ export interface StudioClip {
   fadeIn: number;
   fadeOut: number;
   mute: boolean;
+  /** Played backwards: the clip starts at the end of its part of the audio. */
+  reversed?: boolean;
 }
 
 export interface StudioTrack {
@@ -30,8 +32,14 @@ export interface StudioTrack {
   sends: StudioSend[];
   /** What happens before the fader; left out while it is at its defaults. */
   strip?: StudioStrip;
+  /** Set while the track is frozen: it plays its worked-out sound and cannot be changed. */
+  frozen?: string | null;
   clips: StudioClip[];
 }
+
+import type { RackInsert } from "./effects";
+import type { Modulator } from "./modulation";
+import { patternSecs, type Recipe } from "./instruments";
 
 export interface StripBand { shape: "bell" | "lowShelf" | "highShelf"; freq: number; gainDb: number; q: number }
 
@@ -42,9 +50,15 @@ export interface StudioStrip {
   gate: { enabled: boolean; thresholdDb: number; rangeDb: number; attackMs: number; holdMs: number; releaseMs: number; key: string | null };
   eq: { enabled: boolean; lowCut: boolean; lowCutHz: number; bands: StripBand[] };
   comp: { enabled: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupDb: number; mix: number; key: string | null };
+  /** Effects between the compressor and the delay, in the order the signal takes. Not there when there are none. */
+  rack?: RackInsert[];
   delay: { enabled: boolean; timeMs: number; feedback: number; pingPong: boolean; mix: number };
   reverb: { enabled: boolean; decaySecs: number; damping: number; predelayMs: number; early: number; mix: number };
   limiter: { enabled: boolean; ceilingDb: number; releaseMs: number };
+  /** What moves settings of this strip by itself. Not there when there is nothing. */
+  mods?: Modulator[];
+  /** The preset the strip came from. */
+  preset?: string | null;
 }
 
 /** The same defaults as the host's `Strip`. */
@@ -81,7 +95,7 @@ export function reachedFrom(doc: StudioDoc, id: string): Set<string> {
     size = reached.size;
     for (const t of doc.tracks) {
       if (reached.has(t.id)) { if (t.output) reached.add(t.output); for (const s of t.sends) reached.add(s.target); }
-      if ([t.strip?.gate.key, t.strip?.comp.key].some((k) => k && reached.has(k))) reached.add(t.id);
+      if ([t.strip?.gate.key, t.strip?.comp.key, ...(t.strip?.rack ?? []).map((x) => x.key)].some((k) => k && reached.has(k))) reached.add(t.id);
     }
   }
   return reached;
@@ -141,7 +155,8 @@ export function groupsOf(doc: StudioDoc, id: string): { g: StudioGroup; tag: str
 /** The whole mixer kept under a name; `current` when it stands that way now. */
 export interface StudioScene { id: string; name: string; current: boolean }
 
-export type LaneParam = "gain" | "pan" | "mute";
+/** What a lane moves: `gain`, `pan`, `mute`, `send.<bus>` or a setting of the strip (`fx.…`). The list is in `automation.ts`. */
+export type LaneParam = string;
 
 export interface LanePoint {
   frame: number;
@@ -174,6 +189,8 @@ export interface StudioMedia {
   sampleRate: number;
   channels: number;
   frames: number;
+  /** Set when it is a part played by instruments and not a file. */
+  recipe?: Recipe | null;
 }
 
 export interface TempoPoint {
@@ -216,10 +233,14 @@ export type StudioOp =
   | { op: "gain"; clip: string; db: number }
   | { op: "fades"; clip: string; fadeIn: number; fadeOut: number }
   | { op: "mute"; clip: string; mute: boolean }
+  | { op: "reverse"; clip: string }
+  | { op: "freeze"; id: string; on: boolean }
   | { op: "crossfade"; first: string; second: string; length: number }
   | { op: "addTrack"; name?: string | null }
   | { op: "setTrack"; id: string; name?: string; gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }
   | { op: "setStrip"; id: string; strip: StudioStrip }
+  /** Several lanes at once, as one pass of recording leaves them. */
+  | { op: "lanes"; lanes: { track: string; param: string; points: LanePoint[] }[] }
   | { op: "removeTrack"; id: string }
   | { op: "tempo"; bpm: number; numerator: number; denominator: number }
   | { op: "addBus"; name?: string | null; fx?: BusFx | null }
@@ -306,6 +327,19 @@ export function findClip(d: StudioDoc, id: string | null): { clip: StudioClip; t
   }
   return null;
 }
+
+/** What a piece of audio is called: its part, or its file without the ending. */
+export const mediaName = (m: Pick<StudioMedia, "path" | "recipe" | "id"> | undefined) => (m?.recipe ? m.recipe.name || "Part" : m ? (m.path.split(/[\\/]/).pop() ?? m.path).replace(/\.[^.]+$/, "") : "");
+
+/** Where a copy of a clip goes on from it: at its end, or for a whole part when its pattern is over, so that what rings carries across. */
+export function afterClip(d: StudioDoc, c: StudioClip): number {
+  const m = d.media.find((x) => x.id === c.media);
+  const whole = m?.recipe && !c.reversed && c.offset === 0 && c.length === m.frames;
+  return c.start + (whole ? Math.max(1, Math.round(patternSecs(m.recipe!) * d.sampleRate)) : c.length);
+}
+
+/** How far a clip can be drawn out at either end, in frames, before its audio runs out. */
+export const spare = (c: Pick<StudioClip, "offset" | "length" | "reversed">, frames: number) => { const head = c.offset, tail = Math.max(0, frames - c.offset - c.length); return c.reversed ? { before: tail, after: head } : { before: head, after: tail }; };
 
 /** The clip on `track` after `clip` in time, which a crossfade joins it to. */
 export function nextClip(track: StudioTrack, clip: StudioClip): StudioClip | null {
@@ -464,16 +498,17 @@ export const dbToGain = (db: number) => (db <= -150 ? 0 : 10 ** (db / 20));
 
 // ------------------------------------------------------------------------------------------------ automation
 
-/** The value of a lane at a frame, read the way the engine reads it: held before the first point and after the last, shaped between. */
-export function laneValue(points: LanePoint[], frame: number): number {
+/** The value of a lane at a frame, read the way the engine reads it: held before the first point and after the last, shaped between.
+ *  `log`: it moves by ratio, as frequencies and times do. */
+export function laneValue(points: LanePoint[], frame: number, log = false): number {
   if (points.length === 0) return 0;
   let i = 0;
   while (i < points.length && points[i].frame <= frame) i++;
   if (i === 0) return points[0].value;
   if (i === points.length) return points[i - 1].value;
   const a = points[i - 1], b = points[i];
-  const t = (frame - a.frame) / Math.max(1, b.frame - a.frame);
   if (a.curve === "step") return a.value;
-  if (a.curve === "smooth") return a.value + (b.value - a.value) * t * t * (3 - 2 * t);
-  return a.value + (b.value - a.value) * t;
+  const x = (frame - a.frame) / Math.max(1, b.frame - a.frame);
+  const t = a.curve === "smooth" ? x * x * (3 - 2 * x) : x;
+  return log && a.value > 0 && b.value > 0 ? a.value * (b.value / a.value) ** t : a.value + (b.value - a.value) * t;
 }

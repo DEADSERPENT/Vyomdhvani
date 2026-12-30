@@ -14,8 +14,8 @@ const text = (db: number) => (db <= M_MIN ? "−∞" : `${db > 0 ? "+" : "−"}$
 
 /**
  * Puts an element under the meters' control. The key says what it shows: `<level>` a ladder, where a level is a track's id or its
- * `:l` or `:r` side; `<id>:txt` the held peak; `<id>:max` the highest peak since it was cleared, and `<id>:over` only whether that passed full scale; `<id>:gr` and `<id>:gate` how much the
- * strip turns the track down. The same thing shown in a second place takes a prefix: `bridge|<key>`.
+ * `:l` or `:r` side; `<id>:txt` the held peak; `<id>:max` the highest peak since it was cleared, and `<id>:over` only whether that passed full scale; `<id>:gr`, `<id>:gate` and `<id>:rack.<effect>` how much
+ * the strip turns the track down. The same thing shown in a second place takes a prefix: `bridge|<key>`.
  */
 export type Register = (key: string, el: HTMLElement | null) => void;
 
@@ -53,7 +53,7 @@ export function useMeters(): { register: Register; clear: (id?: string) => void 
       };
       for (const [place, el] of els.current) {
         const key = place.slice(place.indexOf("|") + 1);
-        if (key.endsWith(":gr") || key.endsWith(":gate")) { const r = lin[key] ?? 0; el.textContent = r > 0.05 ? `−${r.toFixed(1)} dB` : ""; }
+        if (key.endsWith(":gr") || key.endsWith(":gate") || key.includes(":rack.")) { const r = lin[key] ?? 0; el.textContent = r > 0.05 ? `−${r.toFixed(1)} dB` : ""; }
         else if (key.endsWith(":txt")) el.textContent = text(level(key.slice(0, -4)).pk);
         else if (key.endsWith(":max") || key.endsWith(":over")) {
           const id = key.slice(0, key.lastIndexOf(":"));

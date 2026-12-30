@@ -24,6 +24,8 @@ const WEBVIEW2: &str =
     r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 /// Offered for association. MP3 and MP4 stay with the user's music player.
 const EXTS: [&str; 7] = ["wav", "flac", "aif", "aiff", "ogg", "opus", "m4a"];
+/// The application's own files: always opened with it, whatever is chosen for audio.
+const PROJECTS: [&str; 2] = ["vyom", "vydsession"];
 
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.bin"));
 
@@ -248,13 +250,14 @@ fn notify_assoc() {
     unsafe { SHChangeNotify(0x0800_0000, 0, std::ptr::null(), std::ptr::null()) };
 }
 
-fn assoc_set(dir: &Path) -> Result<(), String> {
+/// Make the application the one that opens `exts`.
+fn assoc_set(dir: &Path, exts: &[&str]) -> Result<(), String> {
     let exe = dir.join(EXE).display().to_string();
     let classes = hkcu()
         .create_subkey(r"Software\Classes")
         .map_err(|e| e.to_string())?
         .0;
-    for ext in EXTS {
+    for ext in exts {
         let class = format!("Vyomdhvani.{ext}");
         let (k, _) = classes
             .create_subkey(format!(".{ext}"))
@@ -265,8 +268,11 @@ fn assoc_set(dir: &Path) -> Result<(), String> {
         }
         k.set_value("", &class).map_err(|e| e.to_string())?;
         let (c, _) = classes.create_subkey(&class).map_err(|e| e.to_string())?;
-        c.set_value("", &format!("{} audio file", ext.to_uppercase()))
-            .map_err(|e| e.to_string())?;
+        let what = match PROJECTS.contains(ext) {
+            true => format!("{PRODUCT} project"),
+            false => format!("{} audio file", ext.to_uppercase()),
+        };
+        c.set_value("", &what).map_err(|e| e.to_string())?;
         classes
             .create_subkey(format!(r"{class}\DefaultIcon"))
             .map_err(|e| e.to_string())?
@@ -306,7 +312,7 @@ fn register_capabilities() -> Result<(), String> {
     let (types, _) = cap
         .create_subkey("FileAssociations")
         .map_err(|e| e.to_string())?;
-    for ext in EXTS {
+    for ext in EXTS.iter().chain(&PROJECTS) {
         types
             .set_value(format!(".{ext}"), &format!("Vyomdhvani.{ext}"))
             .map_err(|e| e.to_string())?;
@@ -328,11 +334,11 @@ fn unregister_capabilities() {
 }
 
 /// Undo an association only where it still points at us, so a type the user gave to another player is left alone.
-fn assoc_unset() {
+fn assoc_unset(exts: &[&str]) {
     let Ok(classes) = hkcu().open_subkey_with_flags(r"Software\Classes", KEY_ALL_ACCESS) else {
         return;
     };
-    for ext in EXTS {
+    for ext in exts {
         let class = format!("Vyomdhvani.{ext}");
         if let Ok(k) = classes.open_subkey_with_flags(format!(".{ext}"), KEY_ALL_ACCESS) {
             let cur: String = k.get_value("").unwrap_or_default();
@@ -529,13 +535,14 @@ pub fn install(o: &Options, p: Progress) -> Result<Vec<String>, String> {
 
     if o.assoc {
         p(94, "associations", "Registering file types");
-        assoc_set(&dir)?;
+        assoc_set(&dir, &EXTS)?;
     } else if o.mode == "modify" {
         p(94, "associations", "Removing file types");
-        assoc_unset();
+        assoc_unset(&EXTS);
     } else {
         p(94, "associations", "File types left as they are");
     }
+    assoc_set(&dir, &PROJECTS)?;
 
     p(96, "verify", "Verifying installation");
     let problems = verify(&dir);
@@ -587,7 +594,8 @@ pub fn uninstall(complete: bool, p: Progress) -> Result<(), String> {
     p(70, "shortcuts", "Removing shortcuts");
     let _ = fs::remove_file(desktop_lnk());
     let _ = fs::remove_file(start_lnk());
-    assoc_unset();
+    assoc_unset(&EXTS);
+    assoc_unset(&PROJECTS);
     p(80, "register", "Removing the Apps and features entry");
     let _ = fs::remove_file(dir.join(SETUP_COPY));
     let _ = fs::remove_dir(&dir);

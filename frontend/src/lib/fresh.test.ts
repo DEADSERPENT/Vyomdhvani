@@ -76,7 +76,7 @@ it("New session, discarding: every page and the engine are as at launch", async 
 
 it("New session, saving: the file is written first, then every page is as at launch", async () => {
   await busy();
-  const save = vi.spyOn(bridge, "studioSave");
+  const save = vi.spyOn(bridge, "projectSave");
   await answered(actions.studioNew, "save");
   expect(save).toHaveBeenCalledTimes(1);
   isFresh();
@@ -88,7 +88,7 @@ it("Cancel, or no file chosen to save to, changes nothing", async () => {
   const was = work();
   await answered(actions.studioNew, "cancel");
   expect(work()).toEqual(was);
-  vi.spyOn(bridge, "pickSessionSave").mockResolvedValue(null);
+  vi.spyOn(bridge, "pickProjectSave").mockResolvedValue(null);
   await answered(actions.studioNew, "save");
   expect(work()).toEqual(was);
   expect(store.get().studio?.tracks).toHaveLength(2);
@@ -98,7 +98,7 @@ it("Cancel, or no file chosen to save to, changes nothing", async () => {
 it("saved work is not asked about, and saving alone changes no page", async () => {
   await busy();
   const was = work();
-  expect(await actions.studioSave()).toBe(true);
+  expect(await actions.saveProject()).toBe(true);
   expect(work()).toEqual(was);
   await actions.studioNew();
   isFresh();
@@ -123,7 +123,11 @@ it("closing the window asks, and closes only after Save or Discard", async () =>
 
 it("opening another session leaves nothing of the last one on any page", async () => {
   await busy();
-  await answered(actions.studioOpen, "discard");
+  await bridge.studioNew();
+  const { path } = await bridge.projectSave("C:\\Demo\\Other.vyom", JSON.stringify({ ...actions.sessionSnapshot(), mode: { kind: "bypass" }, params: DEFAULT_PARAMS, queue: [], queueIndex: -1, positionSecs: 0, hrtf: null, layout: null }), "");
+  await busy();
+  await answered(() => actions.openProject(path!), "discard");
+  store.set({ page: "bench" });
   isFresh();
   expect(store.get().studio?.path).toBeTruthy();
 });

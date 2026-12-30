@@ -69,6 +69,11 @@ pub fn split_clip(s: &Session, id: &str, at: u64, new_id: &str) -> Result<Comman
     right.length = c.length - first;
     right.fade_in = 0;
     right.fade_out = c.fade_out.min(right.length);
+    if c.reversed {
+        // the first half on the timeline is the last half of the source
+        left.offset = c.offset + right.length;
+        right.offset = c.offset;
+    }
     Ok(Command::Batch {
         commands: vec![
             Command::SetClip { clip: left },
@@ -88,15 +93,24 @@ pub fn trim_clip(s: &Session, id: &str, new_start: u64, new_end: u64) -> Result<
     if new_end <= new_start {
         return Err("a clip needs a length".into());
     }
-    let earliest = c.start.saturating_sub(c.offset);
-    if new_start < earliest {
+    // backwards, the start of the audio is where the clip ends
+    let before = if c.reversed {
+        available(s, &c.media).saturating_sub(c.offset + c.length)
+    } else {
+        c.offset
+    };
+    if new_start < c.start.saturating_sub(before) {
         return Err("that is before the start of the audio".into());
     }
-    let offset = c.offset + new_start - c.start;
     let length = new_end - new_start;
-    if offset.saturating_add(length) > available(s, &c.media) {
+    let offset = if c.reversed {
+        (c.offset + c.start + c.length).checked_sub(new_end)
+    } else {
+        Some(c.offset + new_start - c.start)
+    };
+    let Some(offset) = offset.filter(|o| o.saturating_add(length) <= available(s, &c.media)) else {
         return Err("that is past the end of the audio".into());
-    }
+    };
     let mut n = c.clone();
     n.start = new_start;
     n.offset = offset;
@@ -184,6 +198,14 @@ pub fn set_clip_fades(
     Ok(Command::SetClip { clip: n })
 }
 
+/// Turn a clip round: the same part of its source, from the end to the start. Its fades stay where they are on the timeline.
+pub fn reverse_clip(s: &Session, id: &str) -> Result<Command, String> {
+    let (_, _, c) = locate(s, id)?;
+    let mut n = c.clone();
+    n.reversed = !c.reversed;
+    Ok(Command::SetClip { clip: n })
+}
+
 pub fn set_clip_mute(s: &Session, id: &str, mute: bool) -> Result<Command, String> {
     let (_, _, c) = locate(s, id)?;
     let mut n = c.clone();
@@ -212,8 +234,16 @@ pub fn crossfade(s: &Session, first: &str, second: &str, length: u64) -> Result<
             return Err("give the crossfade a length".into());
         }
         let want = length.min(b.length);
-        if na.offset + na.length + want > available(s, &a.media) {
+        let more = if na.reversed {
+            na.offset
+        } else {
+            available(s, &a.media).saturating_sub(na.offset + na.length)
+        };
+        if want > more {
             return Err("the first clip has no more audio to fade into".into());
+        }
+        if na.reversed {
+            na.offset -= want;
         }
         na.length += want;
         want

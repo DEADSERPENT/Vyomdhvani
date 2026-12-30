@@ -1,8 +1,13 @@
 import type { Mode, Params } from "../services/types";
+import type { StudioDoc } from "./studio";
 
 export const SESSION_FORMAT = "vyomdhvani-session";
 export const SESSION_VERSION = 1;
-export const SESSION_EXTENSION = "vydsession";
+/** The application's own file: the Studio and every other page in one. */
+export const PROJECT_EXTENSION = "vyom";
+/** Projects and the session files of earlier versions, which open the same way. */
+export const PROJECT_OPENS = [PROJECT_EXTENSION, "vydsession"];
+export const isProject = (path: string): boolean => PROJECT_OPENS.includes(path.split(".").pop()?.toLowerCase() ?? "");
 
 /** A saved piece of work: what to load, how it was processed, and where playback was. Never audio. */
 export interface SessionDoc {
@@ -26,6 +31,15 @@ export interface SessionLoad {
   session: SessionDoc;
   /** Queue entries that are no longer on disk. */
   missing: string[];
+}
+
+/** A project that was opened. */
+export interface ProjectLoad {
+  studio: StudioDoc;
+  /** What the other pages were set to; null in a file that only ever held a Studio session. */
+  session: SessionDoc | null;
+  missing: string[];
+  page: string | null;
 }
 
 /** Work left by a run that did not close cleanly: the last autosave, offered for restoring. */
@@ -113,7 +127,7 @@ export interface StemSet {
   stems: StemFile[];
 }
 
-export const sessionFileName = (name: string): string => `${name.trim().replace(/[^\w.() -]+/g, "_").replace(/^\.+/, "") || "Session"}.${SESSION_EXTENSION}`;
+export const projectFileName = (name: string): string => `${name.trim().replace(/[^\w.() -]+/g, "_").replace(/^\.+/, "") || "Project"}.${PROJECT_EXTENSION}`;
 
-/** Name a session after the loaded track, so the save dialog starts somewhere sensible. */
-export const defaultSessionName = (trackName: string | null | undefined): string => (trackName ? trackName.replace(/\.[^.]+$/, "") : "Session");
+/** Name the work after the loaded track, so the save dialog starts somewhere sensible. */
+export const defaultSessionName = (trackName: string | null | undefined): string => (trackName ? trackName.replace(/\.[^.]+$/, "") : "Project");

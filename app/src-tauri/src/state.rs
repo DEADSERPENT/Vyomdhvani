@@ -39,8 +39,12 @@ pub struct AppState {
     pub autosave_id: String,
     /// The production studio: the multitrack session being edited and its undo history.
     pub studio: Mutex<crate::studio::Studio>,
+    /// Plays a sound by itself while the work goes on.
+    pub audition: Mutex<Option<Engine>>,
     /// The recording in progress, if there is one.
     pub recording: Mutex<Option<crate::record::Recording>>,
+    /// Pages beside the Studio hold changes that are not in the project's file.
+    pub pages_unsaved: AtomicBool,
 }
 
 impl AppState {
@@ -71,7 +75,9 @@ impl AppState {
             recovery: Mutex::new(None),
             pending_recovery: Mutex::new(None),
             studio: Mutex::new(crate::studio::Studio::new()),
+            audition: Mutex::new(None),
             recording: Mutex::new(None),
+            pages_unsaved: AtomicBool::new(false),
             autosave_id: format!(
                 "w-{:x}-{:x}",
                 std::time::SystemTime::now()

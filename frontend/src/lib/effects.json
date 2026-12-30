@@ -1,0 +1,2862 @@
+[
+  {
+    "id": "graphicEq",
+    "name": "Graphic EQ",
+    "group": "EQ and filters",
+    "about": "Ten bands an octave apart, each with its own level.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "b1",
+        "name": "31 Hz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b2",
+        "name": "63 Hz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b3",
+        "name": "125 Hz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b4",
+        "name": "250 Hz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b5",
+        "name": "500 Hz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b6",
+        "name": "1 kHz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b7",
+        "name": "2 kHz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b8",
+        "name": "4 kHz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b9",
+        "name": "8 kHz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "b10",
+        "name": "16 kHz",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "output",
+        "name": "Output",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "dynamicEq",
+    "name": "Dynamic EQ",
+    "group": "EQ and filters",
+    "about": "Four bands that move only while the sound in them passes a threshold.",
+    "keyed": true,
+    "file": false,
+    "settings": [
+      {
+        "id": "f1",
+        "name": "Freq 1",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 120.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "q1",
+        "name": "Q 1",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "t1",
+        "name": "Threshold 1",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -24.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r1",
+        "name": "Range 1",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "f2",
+        "name": "Freq 2",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 500.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "q2",
+        "name": "Q 2",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "t2",
+        "name": "Threshold 2",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -24.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r2",
+        "name": "Range 2",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "f3",
+        "name": "Freq 3",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 2500.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "q3",
+        "name": "Q 3",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "t3",
+        "name": "Threshold 3",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -24.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r3",
+        "name": "Range 3",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "f4",
+        "name": "Freq 4",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 8000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "q4",
+        "name": "Q 4",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "t4",
+        "name": "Threshold 4",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -24.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r4",
+        "name": "Range 4",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "attack",
+        "name": "Attack",
+        "min": 0.5,
+        "max": 200.0,
+        "default": 10.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "release",
+        "name": "Release",
+        "min": 5.0,
+        "max": 2000.0,
+        "default": 120.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "linearEq",
+    "name": "Linear-phase EQ",
+    "group": "EQ and filters",
+    "about": "Five bands that change level and leave the phase alone.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "cut",
+        "name": "Low cut",
+        "min": 10.0,
+        "max": 1000.0,
+        "default": 10.0,
+        "log": true,
+        "unit": "hz",
+        "moves": false
+      },
+      {
+        "id": "f1",
+        "name": "Low freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 100.0,
+        "log": true,
+        "unit": "hz",
+        "moves": false
+      },
+      {
+        "id": "g1",
+        "name": "Low gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "f2",
+        "name": "Low mid freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 400.0,
+        "log": true,
+        "unit": "hz",
+        "moves": false
+      },
+      {
+        "id": "g2",
+        "name": "Low mid gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "q2",
+        "name": "Low mid Q",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": false
+      },
+      {
+        "id": "f3",
+        "name": "Mid freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 1200.0,
+        "log": true,
+        "unit": "hz",
+        "moves": false
+      },
+      {
+        "id": "g3",
+        "name": "Mid gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "q3",
+        "name": "Mid Q",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": false
+      },
+      {
+        "id": "f4",
+        "name": "High mid freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 3500.0,
+        "log": true,
+        "unit": "hz",
+        "moves": false
+      },
+      {
+        "id": "g4",
+        "name": "High mid gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "q4",
+        "name": "High mid Q",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": false
+      },
+      {
+        "id": "f5",
+        "name": "High freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 9000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": false
+      },
+      {
+        "id": "g5",
+        "name": "High gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      }
+    ]
+  },
+  {
+    "id": "curveEq",
+    "name": "Curve EQ",
+    "group": "EQ and filters",
+    "about": "A level for every third of an octave, with the phase left alone. Matching a reference draws it.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "b1",
+        "name": "20 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b2",
+        "name": "25 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b3",
+        "name": "32 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b4",
+        "name": "40 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b5",
+        "name": "50 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b6",
+        "name": "63 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b7",
+        "name": "80 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b8",
+        "name": "100 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b9",
+        "name": "125 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b10",
+        "name": "160 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b11",
+        "name": "200 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b12",
+        "name": "250 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b13",
+        "name": "315 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b14",
+        "name": "400 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b15",
+        "name": "500 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b16",
+        "name": "630 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b17",
+        "name": "800 Hz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b18",
+        "name": "1 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b19",
+        "name": "1.25 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b20",
+        "name": "1.6 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b21",
+        "name": "2 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b22",
+        "name": "2.5 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b23",
+        "name": "3.15 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b24",
+        "name": "4 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b25",
+        "name": "5 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b26",
+        "name": "6.3 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b27",
+        "name": "8 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b28",
+        "name": "10 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b29",
+        "name": "12.5 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b30",
+        "name": "16 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "b31",
+        "name": "20 kHz",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "amount",
+        "name": "Amount",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": false
+      }
+    ]
+  },
+  {
+    "id": "sidesEq",
+    "name": "Two-sided EQ",
+    "group": "EQ and filters",
+    "about": "A curve for each side: left and right, or mid and side.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "mode",
+        "name": "Sides",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Mid / Side",
+          "Left / Right"
+        ],
+        "moves": false
+      },
+      {
+        "id": "af1",
+        "name": "A low freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 120.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "ag1",
+        "name": "A low gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "af2",
+        "name": "A mid freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 1000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "ag2",
+        "name": "A mid gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "aq2",
+        "name": "A mid Q",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "af3",
+        "name": "A high freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 8000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "ag3",
+        "name": "A high gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "bf1",
+        "name": "B low freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 120.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "bg1",
+        "name": "B low gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "bf2",
+        "name": "B mid freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 1000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "bg2",
+        "name": "B mid gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "bq2",
+        "name": "B mid Q",
+        "min": 0.1,
+        "max": 18.0,
+        "default": 1.0,
+        "log": true,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "bf3",
+        "name": "B high freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 8000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "bg3",
+        "name": "B high gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "filter",
+    "name": "Filter",
+    "group": "EQ and filters",
+    "about": "Low-pass, high-pass, band-pass or notch, with resonance.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "type",
+        "name": "Type",
+        "min": 0.0,
+        "max": 3.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Low-pass",
+          "High-pass",
+          "Band-pass",
+          "Notch"
+        ],
+        "moves": false
+      },
+      {
+        "id": "slope",
+        "name": "Slope",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "12 dB",
+          "24 dB"
+        ],
+        "moves": false
+      },
+      {
+        "id": "freq",
+        "name": "Freq",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 1000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "res",
+        "name": "Resonance",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "comb",
+    "name": "Comb filter",
+    "group": "EQ and filters",
+    "about": "A short tuned echo that makes a sound ring at a note.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "freq",
+        "name": "Note",
+        "min": 20.0,
+        "max": 5000.0,
+        "default": 220.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "feedback",
+        "name": "Feedback",
+        "min": -0.98,
+        "max": 0.98,
+        "default": 0.7,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "damping",
+        "name": "Damping",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.2,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "formant",
+    "name": "Formant filter",
+    "group": "EQ and filters",
+    "about": "The vowels of a voice, and everything between them.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "vowel",
+        "name": "Vowel",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "shift",
+        "name": "Shift",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "semitones",
+        "moves": true
+      },
+      {
+        "id": "sharp",
+        "name": "Sharpness",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "dynamics",
+    "name": "Compressor / Expander",
+    "group": "Dynamics",
+    "about": "Turns down or up, above or below the threshold, with look-ahead and a filtered key.",
+    "keyed": true,
+    "file": false,
+    "settings": [
+      {
+        "id": "mode",
+        "name": "Mode",
+        "min": 0.0,
+        "max": 3.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Compress",
+          "Expand down",
+          "Compress up",
+          "Expand up"
+        ],
+        "moves": false
+      },
+      {
+        "id": "threshold",
+        "name": "Threshold",
+        "min": -80.0,
+        "max": 0.0,
+        "default": -24.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "ratio",
+        "name": "Ratio",
+        "min": 1.0,
+        "max": 20.0,
+        "default": 3.0,
+        "log": true,
+        "unit": "ratio",
+        "moves": true
+      },
+      {
+        "id": "range",
+        "name": "Range",
+        "min": 0.0,
+        "max": 60.0,
+        "default": 24.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "knee",
+        "name": "Knee",
+        "min": 0.0,
+        "max": 24.0,
+        "default": 6.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "attack",
+        "name": "Attack",
+        "min": 0.05,
+        "max": 200.0,
+        "default": 5.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "release",
+        "name": "Release",
+        "min": 5.0,
+        "max": 4000.0,
+        "default": 120.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "ahead",
+        "name": "Look-ahead",
+        "min": 0.0,
+        "max": 20.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "ms",
+        "moves": false
+      },
+      {
+        "id": "link",
+        "name": "Stereo link",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "keyLow",
+        "name": "Key low cut",
+        "min": 20.0,
+        "max": 2000.0,
+        "default": 20.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "keyHigh",
+        "name": "Key high cut",
+        "min": 200.0,
+        "max": 20000.0,
+        "default": 20000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "listen",
+        "name": "Hear the key",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Off",
+          "On"
+        ],
+        "moves": false
+      },
+      {
+        "id": "makeup",
+        "name": "Makeup",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "multiband",
+    "name": "Multiband compressor",
+    "group": "Dynamics",
+    "about": "Four bands, each with a compressor of its own.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "x1",
+        "name": "Split 1",
+        "min": 30.0,
+        "max": 500.0,
+        "default": 120.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "x2",
+        "name": "Split 2",
+        "min": 200.0,
+        "max": 4000.0,
+        "default": 800.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "x3",
+        "name": "Split 3",
+        "min": 1500.0,
+        "max": 16000.0,
+        "default": 5000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "t1",
+        "name": "Low threshold",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -20.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r1",
+        "name": "Low ratio",
+        "min": 1.0,
+        "max": 20.0,
+        "default": 2.0,
+        "log": true,
+        "unit": "ratio",
+        "moves": true
+      },
+      {
+        "id": "g1",
+        "name": "Low gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "t2",
+        "name": "Low mid threshold",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -20.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r2",
+        "name": "Low mid ratio",
+        "min": 1.0,
+        "max": 20.0,
+        "default": 2.0,
+        "log": true,
+        "unit": "ratio",
+        "moves": true
+      },
+      {
+        "id": "g2",
+        "name": "Low mid gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "t3",
+        "name": "High mid threshold",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -20.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r3",
+        "name": "High mid ratio",
+        "min": 1.0,
+        "max": 20.0,
+        "default": 2.0,
+        "log": true,
+        "unit": "ratio",
+        "moves": true
+      },
+      {
+        "id": "g3",
+        "name": "High mid gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "t4",
+        "name": "High threshold",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -20.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "r4",
+        "name": "High ratio",
+        "min": 1.0,
+        "max": 20.0,
+        "default": 2.0,
+        "log": true,
+        "unit": "ratio",
+        "moves": true
+      },
+      {
+        "id": "g4",
+        "name": "High gain",
+        "min": -18.0,
+        "max": 18.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "attack",
+        "name": "Attack",
+        "min": 0.1,
+        "max": 200.0,
+        "default": 15.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "release",
+        "name": "Release",
+        "min": 5.0,
+        "max": 4000.0,
+        "default": 150.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "deEsser",
+    "name": "De-esser",
+    "group": "Dynamics",
+    "about": "Turns down sharp S and T sounds and nothing else.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "freq",
+        "name": "Freq",
+        "min": 2000.0,
+        "max": 16000.0,
+        "default": 6000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "threshold",
+        "name": "Threshold",
+        "min": -60.0,
+        "max": 0.0,
+        "default": -30.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "range",
+        "name": "Range",
+        "min": 0.0,
+        "max": 24.0,
+        "default": 8.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "listen",
+        "name": "Hear the S",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Off",
+          "On"
+        ],
+        "moves": false
+      }
+    ]
+  },
+  {
+    "id": "transient",
+    "name": "Transient designer",
+    "group": "Dynamics",
+    "about": "More or less of the hit, and more or less of what rings after it.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "attack",
+        "name": "Attack",
+        "min": -15.0,
+        "max": 15.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "sustain",
+        "name": "Sustain",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "output",
+        "name": "Output",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "clipper",
+    "name": "Clipper",
+    "group": "Dynamics",
+    "about": "Cuts peaks off at the ceiling, hard or rounded.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "drive",
+        "name": "Drive",
+        "min": 0.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "ceiling",
+        "name": "Ceiling",
+        "min": -24.0,
+        "max": 0.0,
+        "default": -1.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "soft",
+        "name": "Softness",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "maximizer",
+    "name": "Loudness maximizer",
+    "group": "Dynamics",
+    "about": "Makes a mix louder and keeps its true peaks under the ceiling.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "gain",
+        "name": "Loudness",
+        "min": 0.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "ceiling",
+        "name": "Ceiling",
+        "min": -12.0,
+        "max": 0.0,
+        "default": -1.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "release",
+        "name": "Release",
+        "min": 5.0,
+        "max": 1000.0,
+        "default": 80.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "autoGain",
+    "name": "Automatic gain",
+    "group": "Dynamics",
+    "about": "Holds a level that wanders: quiet parts come up and loud parts go down.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "target",
+        "name": "Target",
+        "min": -40.0,
+        "max": -6.0,
+        "default": -18.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "most",
+        "name": "Most",
+        "min": 0.0,
+        "max": 24.0,
+        "default": 12.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "speed",
+        "name": "Speed",
+        "min": 0.1,
+        "max": 10.0,
+        "default": 1.5,
+        "log": true,
+        "unit": "secs",
+        "moves": true
+      },
+      {
+        "id": "floor",
+        "name": "Ignore below",
+        "min": -80.0,
+        "max": -20.0,
+        "default": -50.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "space",
+    "name": "Plate, spring or chamber",
+    "group": "Reverb and delay",
+    "about": "Three reverbs built like the real ones.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "type",
+        "name": "Type",
+        "min": 0.0,
+        "max": 2.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Chamber",
+          "Plate",
+          "Spring"
+        ],
+        "moves": false
+      },
+      {
+        "id": "decay",
+        "name": "Decay",
+        "min": 0.2,
+        "max": 12.0,
+        "default": 2.0,
+        "log": true,
+        "unit": "secs",
+        "moves": true
+      },
+      {
+        "id": "damping",
+        "name": "Damping",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "predelay",
+        "name": "Pre-delay",
+        "min": 0.0,
+        "max": 200.0,
+        "default": 10.0,
+        "log": false,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "lowCut",
+        "name": "Low cut",
+        "min": 20.0,
+        "max": 1000.0,
+        "default": 120.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.25,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "convolution",
+    "name": "Convolution reverb",
+    "group": "Reverb and delay",
+    "about": "The sound of a real place or device, from a recording of its response.",
+    "keyed": false,
+    "file": true,
+    "settings": [
+      {
+        "id": "predelay",
+        "name": "Pre-delay",
+        "min": 0.0,
+        "max": 200.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "ms",
+        "moves": false
+      },
+      {
+        "id": "length",
+        "name": "Length",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": false
+      },
+      {
+        "id": "level",
+        "name": "Level",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "multitap",
+    "name": "Multitap delay",
+    "group": "Reverb and delay",
+    "about": "Four echoes, each with its own time, level and place.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "t1",
+        "name": "Time 1",
+        "min": 1.0,
+        "max": 2000.0,
+        "default": 125.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "l1",
+        "name": "Level 1",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.8,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "p1",
+        "name": "Pan 1",
+        "min": -1.0,
+        "max": 1.0,
+        "default": -0.6,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "t2",
+        "name": "Time 2",
+        "min": 1.0,
+        "max": 2000.0,
+        "default": 250.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "l2",
+        "name": "Level 2",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "p2",
+        "name": "Pan 2",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.6,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "t3",
+        "name": "Time 3",
+        "min": 1.0,
+        "max": 2000.0,
+        "default": 375.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "l3",
+        "name": "Level 3",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.45,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "p3",
+        "name": "Pan 3",
+        "min": -1.0,
+        "max": 1.0,
+        "default": -0.3,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "t4",
+        "name": "Time 4",
+        "min": 1.0,
+        "max": 2000.0,
+        "default": 500.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "l4",
+        "name": "Level 4",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "p4",
+        "name": "Pan 4",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.3,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "feedback",
+        "name": "Feedback",
+        "min": 0.0,
+        "max": 0.9,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.35,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "tapeDelay",
+    "name": "Tape delay",
+    "group": "Reverb and delay",
+    "about": "Echoes that darken, saturate and drift. Short times with no feedback give a slapback.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "time",
+        "name": "Time",
+        "min": 20.0,
+        "max": 1500.0,
+        "default": 110.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "feedback",
+        "name": "Feedback",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "wear",
+        "name": "Wear",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "drift",
+        "name": "Drift",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.2,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "drive",
+        "name": "Drive",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.35,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "vibrato",
+    "name": "Vibrato",
+    "group": "Modulation",
+    "about": "Pitch that sways up and down.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "rate",
+        "name": "Rate",
+        "min": 0.5,
+        "max": 14.0,
+        "default": 5.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "depth",
+        "name": "Depth",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 25.0,
+        "log": false,
+        "unit": "cents",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "tremolo",
+    "name": "Tremolo",
+    "group": "Modulation",
+    "about": "Level that sways, in both sides together or from side to side.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "rate",
+        "name": "Rate",
+        "min": 0.1,
+        "max": 20.0,
+        "default": 5.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "depth",
+        "name": "Depth",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "square",
+        "name": "Shape",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "spread",
+        "name": "Side to side",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "ringMod",
+    "name": "Ring modulator",
+    "group": "Modulation",
+    "about": "Multiplies the sound by a tone: bells and robots.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "freq",
+        "name": "Freq",
+        "min": 1.0,
+        "max": 8000.0,
+        "default": 440.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "freqShift",
+    "name": "Frequency shifter",
+    "group": "Modulation",
+    "about": "Moves every frequency by the same amount.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "shift",
+        "name": "Shift",
+        "min": -2000.0,
+        "max": 2000.0,
+        "default": 20.0,
+        "log": false,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "vocoder",
+    "name": "Vocoder",
+    "group": "Modulation",
+    "about": "The words of this channel spoken by a synthesizer, or by the channel chosen as its key.",
+    "keyed": true,
+    "file": false,
+    "settings": [
+      {
+        "id": "note",
+        "name": "Note",
+        "min": 40.0,
+        "max": 880.0,
+        "default": 110.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "noise",
+        "name": "Breath",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.2,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "speed",
+        "name": "Response",
+        "min": 2.0,
+        "max": 200.0,
+        "default": 15.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "shift",
+        "name": "Shift",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "semitones",
+        "moves": true
+      },
+      {
+        "id": "level",
+        "name": "Level",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "drive",
+    "name": "Drive",
+    "group": "Distortion",
+    "about": "Overdrive, fuzz and a curve you shape yourself.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "type",
+        "name": "Type",
+        "min": 0.0,
+        "max": 2.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Overdrive",
+          "Fuzz",
+          "Waveshaper"
+        ],
+        "moves": false
+      },
+      {
+        "id": "drive",
+        "name": "Drive",
+        "min": 0.0,
+        "max": 48.0,
+        "default": 12.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "tone",
+        "name": "Tone",
+        "min": 500.0,
+        "max": 20000.0,
+        "default": 8000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "c1",
+        "name": "Curve at 25%",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.25,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "c2",
+        "name": "Curve at 50%",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "c3",
+        "name": "Curve at 75%",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.75,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "c4",
+        "name": "Curve at 100%",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "output",
+        "name": "Output",
+        "min": -36.0,
+        "max": 12.0,
+        "default": -6.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "crusher",
+    "name": "Bitcrusher",
+    "group": "Distortion",
+    "about": "Fewer bits and fewer samples, like early digital machines.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "bits",
+        "name": "Bits",
+        "min": 1.0,
+        "max": 16.0,
+        "default": 8.0,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "rate",
+        "name": "Rate",
+        "min": 200.0,
+        "max": 48000.0,
+        "default": 12000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "exciter",
+    "name": "Exciter",
+    "group": "Distortion",
+    "about": "New harmonics above a frequency, for air and presence.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "freq",
+        "name": "Freq",
+        "min": 1000.0,
+        "max": 12000.0,
+        "default": 4000.0,
+        "log": true,
+        "unit": "hz",
+        "moves": true
+      },
+      {
+        "id": "amount",
+        "name": "Amount",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "even",
+        "name": "Warmth",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "pitch",
+    "name": "Pitch shifter",
+    "group": "Pitch and time",
+    "about": "Moves the pitch and keeps the time.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "shift",
+        "name": "Pitch",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "semitones",
+        "moves": true
+      },
+      {
+        "id": "fine",
+        "name": "Fine",
+        "min": -100.0,
+        "max": 100.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "cents",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "harmonizer",
+    "name": "Harmonizer",
+    "group": "Pitch and time",
+    "about": "Up to three voices beside the original.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "s1",
+        "name": "Voice 1",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 4.0,
+        "log": false,
+        "unit": "semitones",
+        "moves": true
+      },
+      {
+        "id": "l1",
+        "name": "Level 1",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "p1",
+        "name": "Pan 1",
+        "min": -1.0,
+        "max": 1.0,
+        "default": -0.5,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "s2",
+        "name": "Voice 2",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 7.0,
+        "log": false,
+        "unit": "semitones",
+        "moves": true
+      },
+      {
+        "id": "l2",
+        "name": "Level 2",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "p2",
+        "name": "Pan 2",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "s3",
+        "name": "Voice 3",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 12.0,
+        "log": false,
+        "unit": "semitones",
+        "moves": true
+      },
+      {
+        "id": "l3",
+        "name": "Level 3",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "p3",
+        "name": "Pan 3",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "dry",
+        "name": "Original",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "octaver",
+    "name": "Octave generator",
+    "group": "Pitch and time",
+    "about": "One and two octaves below, and one above.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "down1",
+        "name": "Octave down",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "down2",
+        "name": "Two down",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "up",
+        "name": "Octave up",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "dry",
+        "name": "Original",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "granular",
+    "name": "Granular",
+    "group": "Pitch and time",
+    "about": "Cuts the sound into grains and scatters them in time and pitch.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "size",
+        "name": "Grain",
+        "min": 10.0,
+        "max": 500.0,
+        "default": 90.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "density",
+        "name": "Density",
+        "min": 1.0,
+        "max": 16.0,
+        "default": 4.0,
+        "log": true,
+        "unit": "number",
+        "moves": true
+      },
+      {
+        "id": "reach",
+        "name": "Reach back",
+        "min": 10.0,
+        "max": 2000.0,
+        "default": 300.0,
+        "log": true,
+        "unit": "ms",
+        "moves": true
+      },
+      {
+        "id": "scatter",
+        "name": "Scatter",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.3,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "pitch",
+        "name": "Pitch",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "semitones",
+        "moves": true
+      },
+      {
+        "id": "reverse",
+        "name": "Reverse",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "spread",
+        "name": "Spread",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "mix",
+        "name": "Mix",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      }
+    ]
+  },
+  {
+    "id": "denoise",
+    "name": "Noise reduction",
+    "group": "Repair",
+    "about": "Finds the steady noise under a recording and takes it away.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "amount",
+        "name": "Reduction",
+        "min": 0.0,
+        "max": 40.0,
+        "default": 12.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "sense",
+        "name": "Sensitivity",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      },
+      {
+        "id": "listen",
+        "name": "Hear the noise",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Off",
+          "On"
+        ],
+        "moves": false
+      }
+    ]
+  },
+  {
+    "id": "declick",
+    "name": "De-click",
+    "group": "Repair",
+    "about": "Removes clicks and pops and mends the gap.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "sense",
+        "name": "Sensitivity",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "listen",
+        "name": "Hear the clicks",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Off",
+          "On"
+        ],
+        "moves": false
+      }
+    ]
+  },
+  {
+    "id": "decrackle",
+    "name": "De-crackle",
+    "group": "Repair",
+    "about": "Smooths dense small crackle, as on an old record.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "amount",
+        "name": "Amount",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5,
+        "log": false,
+        "unit": "percent",
+        "moves": true
+      },
+      {
+        "id": "listen",
+        "name": "Hear the crackle",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "number",
+        "choices": [
+          "Off",
+          "On"
+        ],
+        "moves": false
+      }
+    ]
+  },
+  {
+    "id": "declip",
+    "name": "De-clip",
+    "group": "Repair",
+    "about": "Rebuilds peaks that were cut off when the sound was recorded.",
+    "keyed": false,
+    "file": false,
+    "settings": [
+      {
+        "id": "level",
+        "name": "Clipped at",
+        "min": -24.0,
+        "max": 0.0,
+        "default": -0.5,
+        "log": false,
+        "unit": "db",
+        "moves": false
+      },
+      {
+        "id": "output",
+        "name": "Output",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "log": false,
+        "unit": "db",
+        "moves": true
+      }
+    ]
+  }
+]

@@ -16,6 +16,7 @@ fn session(id: &str, name: &str, gain: f64) -> Session {
         channels: 2,
         frames: 0,
         fingerprint: None,
+        recipe: None,
     }];
     let track = |id: &str, kind| Track {
         id: id.into(),
@@ -28,6 +29,7 @@ fn session(id: &str, name: &str, gain: f64) -> Session {
         solo: false,
         colour: Some("#ff5a36".into()),
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -50,6 +52,7 @@ fn session(id: &str, name: &str, gain: f64) -> Session {
         fade_in: 0,
         fade_out: 0,
         mute: false,
+        reversed: false,
     }];
     let mut bus = track("bus", TrackKind::Bus);
     bus.output = Some("master".into());

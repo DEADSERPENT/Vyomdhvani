@@ -22,6 +22,7 @@ fn session(tracks: usize, frames: u64) -> Session {
         channels: 2,
         frames,
         fingerprint: None,
+        recipe: None,
     }];
     let mut list: Vec<Track> = (0..tracks)
         .map(|k| Track {
@@ -35,6 +36,7 @@ fn session(tracks: usize, frames: u64) -> Session {
             solo: false,
             colour: None,
             folder: None,
+            frozen: None,
             output: if k % 2 == 0 { Some("bus".into()) } else { None },
             sends: if k % 3 == 0 {
                 vec![Send {
@@ -56,6 +58,7 @@ fn session(tracks: usize, frames: u64) -> Session {
                 fade_in: 480,
                 fade_out: 480,
                 mute: false,
+                reversed: false,
             }],
         })
         .collect();
@@ -70,6 +73,7 @@ fn session(tracks: usize, frames: u64) -> Session {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -86,6 +90,7 @@ fn session(tracks: usize, frames: u64) -> Session {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

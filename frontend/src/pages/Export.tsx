@@ -217,10 +217,10 @@ function Stems({ rate, overwrite }: { rate: string; overwrite: boolean }) {
 
 function Session() {
   return (
-    <Panel title="Session" className="shrink-0" bodyClass="flex flex-col gap-3 p-4">
+    <Panel title="Project" className="shrink-0" bodyClass="flex flex-col gap-3 p-4">
       <div className="flex items-center gap-3">
-        <button type="button" className="btn h-9 px-5" onClick={() => void actions.saveSession()}><Save size={13} /> Save session…</button>
-        <button type="button" className="btn h-9 px-5" onClick={() => void actions.openSession()}><FolderOpen size={13} /> Open session…</button>
+        <button type="button" className="btn h-9 px-5" onClick={() => void actions.saveProject()}><Save size={13} /> Save project…</button>
+        <button type="button" className="btn h-9 px-5" onClick={() => void actions.openProject()}><FolderOpen size={13} /> Open project…</button>
       </div>
     </Panel>
   );

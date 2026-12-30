@@ -14,6 +14,7 @@ fn track(id: &str, kind: TrackKind) -> Track {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

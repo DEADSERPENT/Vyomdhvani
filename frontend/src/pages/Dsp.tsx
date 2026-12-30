@@ -23,10 +23,12 @@ function Venues() {
   const params = useStore((s) => s.params);
   const venues = useStore((s) => s.venues);
   const current = matchingVenue(venues, params);
+  const last = useStore((s) => s.used.venue);
+  const changed = !current && last ? last : null;
   return (
     <Panel
       fig="Fig. 10" title="Venues" className="shrink-0" bodyClass="p-3"
-      aside={<button type="button" className="btn btn-sm shrink-0" onClick={() => actions.resetFx()}>All effects off</button>}
+      aside={<>{(current || changed) && <span className="chip chip-on" role="status">{current ? current.name : `${changed} · changed`}</span>}<button type="button" className="btn btn-sm shrink-0" onClick={() => actions.resetFx()}>All effects off</button></>}
     >
       <div className="grid grid-cols-4 gap-2">
         {venues.map((v) => {
@@ -34,7 +36,7 @@ function Venues() {
           return (
             <button
               key={v.name} type="button" aria-pressed={active} title={v.description} onClick={() => actions.applyVenue(v)}
-              className={`cursor-pointer border px-3 py-1.5 text-left font-[inherit] transition-colors ${active ? "border-signal bg-signal/10" : "border-rule-strong bg-transparent hover:border-bone-dim"}`}
+              className={`cursor-pointer border px-3 py-1.5 text-left font-[inherit] transition-colors ${active ? "border-signal bg-signal/10" : v.name === changed ? "border-signal/60 border-dashed bg-transparent" : "border-rule-strong bg-transparent hover:border-bone-dim"}`}
             >
               <span className="display-i block text-[16px] text-bone">{v.name}</span>
               <span className="label mt-0.5 block normal-case tracking-[0.03em] [@media(max-height:820px)]:hidden">RT60 {v.measuredRt60Secs.toFixed(2)} s · {v.bestOn}</span>

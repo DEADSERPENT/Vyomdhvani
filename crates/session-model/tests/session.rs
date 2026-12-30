@@ -15,6 +15,7 @@ fn rich() -> Session {
             channels: 1,
             frames: 441_000,
             fingerprint: Some("fnv:0123456789abcdef".into()),
+            recipe: None,
         },
         Media {
             id: "m2".into(),
@@ -24,6 +25,7 @@ fn rich() -> Session {
             channels: 2,
             frames: 0,
             fingerprint: None,
+            recipe: None,
         },
     ];
     let clip = |id: &str, media: &str, start, offset, length| Clip {
@@ -36,6 +38,7 @@ fn rich() -> Session {
         fade_in: 480,
         fade_out: 960,
         mute: false,
+        reversed: false,
     };
     let track = |id: &str, kind| Track {
         id: id.into(),
@@ -48,6 +51,7 @@ fn rich() -> Session {
         solo: false,
         colour: Some("#ff5a36".into()),
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -330,6 +334,7 @@ fn a_routing_loop_is_found_wherever_it_hides() {
             solo: false,
             colour: None,
             folder: None,
+            frozen: None,
             output: (i < 199).then(|| format!("b{}", i + 1)),
             sends: vec![],
             strip: Default::default(),

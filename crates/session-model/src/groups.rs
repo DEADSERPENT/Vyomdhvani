@@ -4,6 +4,7 @@
 //! and automation goes on moving inside it. Linked channels have no control of their own: what is done to one is done to the others.
 //! (Tracks that go through one bus, MIX-09, need nothing here: that is their output.)
 
+use crate::rack::Insert;
 use crate::{Command, Lane, Session, Strip, Track, TrackKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -264,6 +265,11 @@ pub fn carry(s: &Session, mut new: Track) -> Vec<Track> {
                 if n.strip.comp.key.as_ref() == Some(&n.id) {
                     n.strip.comp.key = own.1;
                 }
+                for x in &mut n.strip.rack {
+                    if x.key.as_ref() == Some(&n.id) {
+                        x.key = None;
+                    }
+                }
             });
         }
     }
@@ -274,6 +280,66 @@ pub fn carry(s: &Session, mut new: Track) -> Vec<Track> {
 /// Rounded to a millionth, so that moving up and back down ends exactly where it began.
 fn round(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
+}
+
+/// The effects of `other` with what happened between `old` and `new` done to them as well: an effect is known by its id, and those
+/// only `other` has stay as they are.
+fn follow_rack(old: &[Insert], new: &[Insert], other: &[Insert]) -> Vec<Insert> {
+    let of = |rack: &[Insert], id: &str| rack.iter().position(|x| x.id == id);
+    let mut out: Vec<Insert> = other
+        .iter()
+        .filter(|x| of(old, &x.id).is_none() || of(new, &x.id).is_some())
+        .cloned()
+        .collect();
+    for (i, n) in new.iter().enumerate() {
+        match (of(old, &n.id), of(&out, &n.id)) {
+            (Some(o), Some(k)) => {
+                let (o, x) = (&old[o], &mut out[k]);
+                if n.enabled != o.enabled {
+                    x.enabled = n.enabled;
+                }
+                if n.key != o.key {
+                    x.key.clone_from(&n.key);
+                }
+                if n.media != o.media {
+                    x.media.clone_from(&n.media);
+                }
+                x.values
+                    .retain(|k, _| !o.values.contains_key(k) || n.values.contains_key(k));
+                for (k, v) in n.values.iter().filter(|(k, v)| o.values.get(*k) != Some(v)) {
+                    x.values.insert(k.clone(), *v);
+                }
+            }
+            (None, None) if out.len() < crate::rack::MAX_INSERTS => {
+                // after the one it follows, where the other channel has that one too
+                let at = new[..i]
+                    .iter()
+                    .rev()
+                    .find_map(|b| of(&out, &b.id))
+                    .map_or(0, |k| k + 1);
+                out.insert(at, n.clone());
+            }
+            _ => {}
+        }
+    }
+    // a new order is followed by the effects both have; the others keep their places
+    let order = |rack: &[Insert]| -> Vec<String> {
+        rack.iter()
+            .filter(|x| of(old, &x.id).is_some() && of(new, &x.id).is_some())
+            .map(|x| x.id.clone())
+            .collect()
+    };
+    if order(old) != order(new) {
+        let places: Vec<usize> = (0..out.len())
+            .filter(|&k| of(new, &out[k].id).is_some())
+            .collect();
+        let mut moved: Vec<Insert> = places.iter().map(|&k| out[k].clone()).collect();
+        moved.sort_by_key(|x| of(new, &x.id));
+        for (k, x) in places.into_iter().zip(moved) {
+            out[k] = x;
+        }
+    }
+    out
 }
 
 /// `other` with every setting that differs between `old` and `new` put to what it is in `new`; its other settings stay its own.
@@ -299,10 +365,18 @@ fn follow(old: &Strip, new: &Strip, other: &Strip) -> Strip {
             }
         }
     }
-    let as_value = |s: &Strip| serde_json::to_value(s).unwrap_or(Value::Null);
+    let rack = follow_rack(&old.rack, &new.rack, &other.rack);
+    let as_value = |s: &Strip| {
+        let bare = Strip {
+            rack: Vec::new(),
+            ..s.clone()
+        };
+        serde_json::to_value(bare).unwrap_or(Value::Null)
+    };
     let mut out = as_value(other);
     merge(&as_value(old), &as_value(new), &mut out);
-    serde_json::from_value(out).unwrap_or_else(|_| other.clone())
+    let out = serde_json::from_value(out).unwrap_or_else(|_| other.clone());
+    Strip { rack, ..out }
 }
 
 /// The edits that take a group away and leave the sound as it is: a VCA hands its level and its mute to its members.

@@ -171,6 +171,8 @@ export interface Params {
   limiterCeilingDb: number;
   bassManagement: boolean;
   eq: Band[];
+  /** Curves of single channels in place of `eq`, by the channel's place in the source; null follows `eq`. */
+  eqChannels?: (Band[] | null)[];
   fx: Fx;
   /** Index of the EQ band being soloed (the output is filtered to what that band acts on), or null. */
   eqSolo?: number | null;

@@ -91,9 +91,12 @@ pub fn save(
     })
 }
 
+/// No preset comes near this.
+const MAX_BYTES: u64 = 8 << 20;
+
 pub fn load(dir: &Path, name: &str) -> Result<PresetFile, String> {
     let name = sanitize(name)?;
-    let text = fs::read_to_string(path_for(dir, &name))
+    let text = crate::guard::read_small(&path_for(dir, &name), MAX_BYTES)
         .map_err(|e| format!("could not read preset '{name}': {e}"))?;
     let file: PresetFile =
         serde_json::from_str(&text).map_err(|e| format!("preset '{name}' is damaged: {e}"))?;
@@ -158,6 +161,7 @@ mod tests {
 
     fn params() -> ParamsDto {
         ParamsDto {
+            eq_channels: vec![],
             gain_db: -2.5,
             limiter_enabled: true,
             limiter_ceiling_db: -1.5,
@@ -204,6 +208,34 @@ mod tests {
         assert!(matches!(f.mode, ModeDto::Orbit { period_secs, .. } if period_secs == 12.0));
         delete(&d, "alpha").unwrap();
         assert_eq!(super::list(&d).len(), 1);
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_preset_keeps_the_curves_of_single_channels() {
+        let d = dir("own");
+        let mut p = params();
+        let mut own = p.eq.clone();
+        own[0].gain_db = -4.0;
+        p.eq_channels = vec![None, None, Some(own)];
+        save(&d, "own", ModeDto::Bypass, p.clone(), false).unwrap();
+        let back = load(&d, "own").unwrap().params;
+        assert_eq!(back.eq_channels.len(), 3);
+        assert!(back.eq_channels[0].is_none());
+        assert_eq!(back.eq_channels[2].as_ref().unwrap()[0].gain_db, -4.0);
+        // one from before there were any still loads, with none
+        let mut old = serde_json::to_value(params()).unwrap();
+        assert!(old.as_object().unwrap().get("eqChannels").is_none());
+        old.as_object_mut().unwrap().remove("eqChannels");
+        let old: ParamsDto = serde_json::from_value(old).unwrap();
+        assert!(old.eq_channels.is_empty());
+        // and neither too many nor a broken one is taken
+        p.eq_channels = vec![None; audio_graph::MAX_OWN_EQ + 1];
+        assert!(p.validate().is_err());
+        let mut bad = params().eq;
+        bad[0].freq = f64::NAN as _;
+        p.eq_channels = vec![Some(bad)];
+        assert!(p.validate().is_err());
         let _ = fs::remove_dir_all(d);
     }
 

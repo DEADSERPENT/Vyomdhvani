@@ -1,19 +1,28 @@
-import { Folder, Trash2, X } from "lucide-react";
+import { Folder, Snowflake, Trash2, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MuteKey } from "./Mixer";
 import { AutomationLane, AUTO_H } from "./AutomationLane";
+import { autoParams } from "../lib/automation";
+import { steer, useAuto } from "../lib/ride";
 import { actions, useStore } from "../lib/store";
 import {
-  barTicks, dbToGain, overviewBucket, peakRange, snapFrame, timeTicks,
+  barTicks, dbToGain, mediaName, overviewBucket, peakRange, snapFrame, spare, timeTicks,
   type GridKind, type LaneParam, type Overview, type StudioClip, type StudioDoc, type StudioTrack,
 } from "../lib/studio";
 import { bridge } from "../services/audioBridge";
 
 export const HEAD_W = 288;
 export const RULER_H = 48;
+/** The row under the tracks that opens the lanes of the buses and the master. */
+export const OTHERS_H = 28;
 export const LANE_H = 66;
 const EDGE = 7;
 
 export type Tool = "select" | "split";
+
+/** Sent when a sound dragged out of the browser is let go somewhere on the page. */
+export const SOUND_DROP = "vyom-sound-drop";
+export interface SoundDrop { x: number; y: number; paths: string[] }
 
 // Canvas colours: the same graphite, bone and vermilion as the stylesheet, as values the canvas can use.
 const C = { laneA: "#151411", laneB: "#131210", bar: "#2f2b25", beat: "#1f1d19", bone: "#e9e4d8", signal: "#ff5a36", amber: "#f0b84a", mute: "#8c8576", ink: "#11100e", rule: "#2a2722" };
@@ -24,8 +33,6 @@ const mix = (hex: string, into: string, k: number) => {
   const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k);
   return `rgb(${ch(16)} ${ch(8)} ${ch(0)})`;
 };
-
-const stem = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.[^.]+$/, "");
 
 interface Geometry {
   start: number;
@@ -67,8 +74,31 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
   const [size, setSize] = useState({ w: 900, h: 400 });
   const [tick, setTick] = useState(0);
   const [drag, setDrag] = useState<Drag | null>(null);
-  /** The automation lanes that are open, by track, and what each one controls. */
-  const [autoOpen, setAutoOpen] = useState<Record<string, LaneParam>>({});
+  /** The automation lanes that are open, by channel, and what each one controls. */
+  const [autoOpen, setAutoOpen] = useState<Record<string, LaneParam[]>>({});
+  const automated = (id: string) => doc.automation.filter((l) => l.target.track === id).map((l) => l.target.param);
+  const lanesOf = (t: StudioTrack) => { const known = autoParams(doc, t); return (autoOpen[t.id] ?? []).filter((p) => known.some((q) => q.name === p)); };
+  /** Open every lane a channel has, or its level when it has none; or close them. */
+  const toggleAuto = (t: StudioTrack) => setAutoOpen((o) => {
+    const n = { ...o };
+    if (lanesOf(t).length) delete n[t.id];
+    else { const known = autoParams(doc, t), has = automated(t.id).filter((p) => known.some((q) => q.name === p)); n[t.id] = has.length ? has : ["gain"]; }
+    return n;
+  });
+  const others = doc.tracks.filter((t) => t.kind !== "audio");
+  const lanes = (t: StudioTrack, shade: boolean) => {
+    const open = lanesOf(t);
+    const put = (next: LaneParam[]) => setAutoOpen((o) => ({ ...o, [t.id]: next }));
+    return open.map((p, k) => (
+      <AutomationLane
+        key={k} doc={doc} track={t} param={p} open={open}
+        onParam={(x) => put(open.map((y, j) => (j === k ? x : y)))}
+        onAdd={() => { const all = autoParams(doc, t), has = automated(t.id); const free = all.find((q) => has.includes(q.name) && !open.includes(q.name)) ?? all.find((q) => !q.off && !open.includes(q.name)); if (free) put([...open.slice(0, k + 1), free.name, ...open.slice(k + 1)]); }}
+        onClose={() => put(open.filter((_, j) => j !== k))}
+        scroll={scroll} viewW={viewW} ppf={ppf} headW={HEAD_W} snap={(f) => snap(f, "")} shade={shade}
+      />
+    ));
+  };
   /** A marker or a loop edge being dragged: where it is now, before it is committed. */
   const [live, setLive] = useState<{ marker?: { id: string; frame: number }; loop?: [number, number] } | null>(null);
   const sel = useStore((s) => s.studioSel);
@@ -96,9 +126,10 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
   const innerW = HEAD_W + totalFrames * ppf;
   const tops = useMemo(() => {
     let y = RULER_H;
-    return tracks.map((t) => { const top = y; y += laneH + (autoOpen[t.id] ? AUTO_H : 0); return top; });
-  }, [tracks, laneH, autoOpen]);
-  const innerH = (tops.length ? tops[tops.length - 1] + laneH + (autoOpen[tracks[tracks.length - 1].id] ? AUTO_H : 0) : RULER_H) + 4;
+    return tracks.map((t) => { const top = y; y += laneH + lanesOf(t).length * AUTO_H; return top; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracks, laneH, autoOpen, doc]);
+  const innerH = RULER_H + tracks.length * laneH + OTHERS_H + [...tracks, ...others].reduce((n, t) => n + lanesOf(t).length, 0) * AUTO_H + 4;
   const loopRange: [number, number] | null = live?.loop ?? doc.loopRange;
   const missing = useMemo(() => new Set(doc.missing.map((m) => m.media)), [doc.missing]);
   const mediaById = useMemo(() => new Map(doc.media.map((m) => [m.id, m])), [doc.media]);
@@ -294,7 +325,7 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
       for (let px = from; px < to; px++) {
         const sf = Math.floor(px / ppf);
         const ef = Math.max(sf + 1, Math.floor((px + 1) / ppf));
-        const [mn, mx] = peakRange(ov, g.offset + sf, g.offset + ef);
+        const [mn, mx] = c.reversed ? peakRange(ov, g.offset + g.length - ef, g.offset + g.length - sf) : peakRange(ov, g.offset + sf, g.offset + ef);
         let env = gain;
         if (g.fadeIn > 0 && sf < g.fadeIn) env *= sf / g.fadeIn;
         const rest = g.length - sf;
@@ -336,7 +367,7 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
     ctx.fillStyle = "#d9d2c1";
     ctx.font = "9.5px 'Instrument Sans', sans-serif";
     ctx.textBaseline = "middle";
-    const label = stem(mediaById.get(c.media)?.path ?? c.media);
+    const label = `${c.reversed ? "◂ " : ""}${mediaName(mediaById.get(c.media))}`;
     if (w > 36) {
       ctx.save();
       if (nameH > 0) {
@@ -454,15 +485,18 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
   const onLaneMove = (e: React.PointerEvent<HTMLCanvasElement>, i: number) => {
     if (drag) return;
     const h = hit(i, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
-    e.currentTarget.style.cursor = tool === "split" ? "crosshair" : !h ? "default" : h.zone === "trimL" || h.zone === "trimR" ? "ew-resize" : h.zone === "fadeIn" || h.zone === "fadeOut" ? "pointer" : "grab";
+    e.currentTarget.style.cursor = h?.track.frozen ? "default" : tool === "split" ? "crosshair" : !h ? "default" : h.zone === "trimL" || h.zone === "trimR" ? "ew-resize" : h.zone === "fadeIn" || h.zone === "fadeOut" ? "pointer" : "grab";
   };
 
   const onLaneDown = (e: React.PointerEvent<HTMLCanvasElement>, i: number) => {
     if (e.button !== 0) return;
     const h = hit(i, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
     if (!h) { actions.selectClip(null); return; }
-    const { clip, track, zone } = h;
+    const { clip, track } = h;
     actions.selectClip(clip.id);
+    // a frozen track is looked at, not changed
+    if (track.frozen) return;
+    const zone = h.zone;
     if (tool === "split") {
       const at = snap(frameAt(e.clientX), "");
       if (at > clip.start && at < clip.start + clip.length) void actions.studioOp({ op: "split", clip: clip.id, at }, (d) => d.tracks.flatMap((t) => t.clips).find((c) => c.start === at && c.media === clip.media && c.id !== clip.id)?.id ?? clip.id);
@@ -471,8 +505,9 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
     const startX = e.clientX;
     const origin: Geometry = { start: clip.start, length: clip.length, offset: clip.offset, fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, trackId: track.id };
     const end0 = clip.start + clip.length;
-    const earliest = clip.start - clip.offset;
-    const latest = clip.start + (sessionFrames(clip.media) - clip.offset);
+    const room = spare(clip, sessionFrames(clip.media));
+    const earliest = clip.start - room.before;
+    const latest = end0 + room.after;
     const minLen = Math.max(1, Math.round(ppf > 0 ? 6 / ppf : 1));
     let cur: Geometry = origin;
     let moved = false;
@@ -489,10 +524,10 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
         cur = { ...origin, start: Math.max(0, useEnd ? endSnap - clip.length : start), trackId: tracks[laneAt(ev.clientY)].id };
       } else if (zone === "trimL") {
         const s = Math.min(end0 - minLen, Math.max(earliest, snap(origin.start + df, clip.id)));
-        cur = { ...origin, start: s, offset: clip.offset + (s - clip.start), length: end0 - s, fadeIn: Math.min(clip.fadeIn, end0 - s), fadeOut: Math.min(clip.fadeOut, end0 - s) };
+        cur = { ...origin, start: s, offset: clip.reversed ? clip.offset : clip.offset + (s - clip.start), length: end0 - s, fadeIn: Math.min(clip.fadeIn, end0 - s), fadeOut: Math.min(clip.fadeOut, end0 - s) };
       } else if (zone === "trimR") {
         const en = Math.max(clip.start + minLen, Math.min(latest, snap(end0 + df, clip.id)));
-        cur = { ...origin, length: en - clip.start, fadeIn: Math.min(clip.fadeIn, en - clip.start), fadeOut: Math.min(clip.fadeOut, en - clip.start) };
+        cur = { ...origin, offset: clip.reversed ? clip.offset + end0 - en : clip.offset, length: en - clip.start, fadeIn: Math.min(clip.fadeIn, en - clip.start), fadeOut: Math.min(clip.fadeOut, en - clip.start) };
       } else if (zone === "fadeIn") {
         cur = { ...origin, fadeIn: Math.round(Math.min(clip.length, Math.max(0, clip.fadeIn + df))) };
       } else {
@@ -518,6 +553,22 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
   };
+
+  // a sound let go over a lane lands on that track, on the grid; under the tracks it gets one of its own
+  useEffect(() => {
+    const el = scroll.current;
+    if (!el) return;
+    const drop = (e: Event) => {
+      const { x, y, paths } = (e as CustomEvent<SoundDrop>).detail;
+      const r = el.getBoundingClientRect();
+      if (x < r.left + HEAD_W || x > r.right || y < r.top || y > r.bottom) return;
+      const last = tracks.length - 1, over = el.scrollTop + y - r.top;
+      const t = last >= 0 && over < tops[last] + laneH ? tracks[laneAt(y)] : undefined;
+      void actions.studioImport(paths, snap(frameAt(x), ""), t && !t.frozen ? t.id : undefined);
+    };
+    window.addEventListener(SOUND_DROP, drop);
+    return () => window.removeEventListener(SOUND_DROP, drop);
+  });
 
   const onRulerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
@@ -579,8 +630,8 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
           <Fragment key={t.id}>
           <div className="tl-row" style={{ height: laneH }}>
             <TrackHead
-              t={t} index={i} laneH={laneH} folder={t.folder ? { name: doc.tracks.find((x) => x.id === t.folder)?.name ?? "Folder", folded: folded.includes(t.folder), hidden: doc.tracks.filter((x) => x.kind === "audio" && x.folder === t.folder).length - 1 } : null} auto={!!autoOpen[t.id]} hasLane={doc.automation.some((l) => l.target.track === t.id)}
-              onAuto={() => setAutoOpen((o) => { const n = { ...o }; if (n[t.id]) delete n[t.id]; else n[t.id] = (doc.automation.find((l) => l.target.track === t.id)?.target.param as LaneParam | undefined) ?? "gain"; return n; })}
+              t={t} index={i} laneH={laneH} folder={t.folder ? { name: doc.tracks.find((x) => x.id === t.folder)?.name ?? "Folder", folded: folded.includes(t.folder), hidden: doc.tracks.filter((x) => x.kind === "audio" && x.folder === t.folder).length - 1 } : null} auto={lanesOf(t).length > 0} hasLane={doc.automation.some((l) => l.target.track === t.id)}
+              onAuto={() => toggleAuto(t)}
             />
             <canvas
               ref={(el) => { laneCv.current[i] = el; }}
@@ -588,16 +639,20 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
               onPointerDown={(e) => onLaneDown(e, i)} onPointerMove={(e) => onLaneMove(e, i)}
               aria-label={`Track ${t.name}: clips`}
             />
+            {t.frozen && <div className="tl-frozen" style={{ left: HEAD_W, width: viewW, height: laneH }} aria-hidden />}
             <Recording track={t.id} ppf={ppf} height={laneH} />
           </div>
-          {autoOpen[t.id] && (
-            <AutomationLane
-              doc={doc} track={t} param={autoOpen[t.id]} onParam={(p) => setAutoOpen((o) => ({ ...o, [t.id]: p }))}
-              scroll={scroll} viewW={viewW} ppf={ppf} headW={HEAD_W} snap={(f) => snap(f, "")} shade={i % 2 === 1}
-            />
-          )}
+          {lanes(t, i % 2 === 1)}
           </Fragment>
         ))}
+        <div className="tl-others" style={{ height: OTHERS_H, width: HEAD_W + viewW }} role="group" aria-label="Automation of the buses and the master">
+          <span className="label">Automate</span>
+          {others.map((t) => {
+            const on = lanesOf(t).length > 0, has = automated(t.id).length > 0;
+            return <button key={t.id} type="button" className="tl-other" aria-pressed={on} data-on={on} data-has={has} style={{ ["--track" as string]: t.colour ?? "#ff5a36" }} title={on ? `Close the automation lanes of ${t.name}` : has ? `${t.name} is automated. Open its lanes` : `Open an automation lane of ${t.name}`} onClick={() => toggleAuto(t)}><i aria-hidden />{t.name}</button>;
+          })}
+        </div>
+        {others.map((t, i) => <Fragment key={t.id}>{lanes(t, i % 2 === 1)}</Fragment>)}
         <Playhead doc={doc} ppf={ppf} scroll={scroll} height={Math.max(innerH, size.h - 14)} />
       </div>
     </div>
@@ -658,7 +713,8 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
   const recording = useStore((s) => !!s.recording);
   const [editing, setEditing] = useState(false);
   const [level, setLevel] = useState<number | null>(null);
-  const shown = level ?? t.gainDb;
+  const now = useAuto(t.id, "gain", t.gainDb);
+  const shown = Math.max(-60, level ?? now);
   const commit = () => { if (level !== null && level !== t.gainDb) void actions.studioOp({ op: "setTrack", id: t.id, gainDb: level }); setLevel(null); };
   const compact = laneH < 44;
   const db = shown <= -60 ? "−∞" : shown === 0 ? "0.0" : `${shown > 0 ? "+" : "−"}${Math.abs(shown).toFixed(1)}`;
@@ -673,8 +729,8 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
   );
   const ms = (
     <>
-      <button type="button" className="tl-ms" aria-pressed={armed} data-on={armed} disabled={recording} title={armed ? "Armed: this track records (click to disarm)" : "Arm for recording"} aria-label={`Arm ${t.name} for recording`} onClick={() => actions.toggleArm(t.id)}>R</button>
-      <button type="button" className="tl-ms" aria-pressed={t.mute} data-on={t.mute} title="Mute track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, mute: !t.mute })}>M</button>
+      <button type="button" className="tl-ms" aria-pressed={armed} data-on={armed} disabled={recording || !!t.frozen} title={armed ? "Armed: this track records (click to disarm)" : "Arm for recording"} aria-label={`Arm ${t.name} for recording`} onClick={() => actions.toggleArm(t.id)}>R</button>
+      <MuteKey t={t} />
       <button type="button" className="tl-ms" aria-pressed={t.solo} data-on={t.solo} data-tone="solo" title="Solo track" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, solo: !t.solo })}>S</button>
     </>
   );
@@ -682,14 +738,15 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
     <button type="button" className="tl-ms" aria-pressed={folder.folded} data-on={folder.folded} title={folder.folded ? `Open the folder ${folder.name} (${folder.hidden} more track${folder.hidden === 1 ? "" : "s"})` : `Fold the folder ${folder.name}`} aria-label={`${folder.folded ? "Open" : "Fold"} the folder ${folder.name}`} onClick={() => actions.toggleFolder(t.folder!)}><Folder size={10} /></button>
   );
   const pick = () => { actions.selectClip(null); actions.selectTrack(t.id); };
+  const thaw = t.frozen && <button type="button" className="tl-ms" data-on data-tone="frozen" aria-label={`Unfreeze ${t.name}`} title="Frozen: it plays its worked-out sound. Click to unfreeze it" onClick={() => void actions.studioFreeze(t.id, false)}><Snowflake size={10} /></button>;
   const autoKey = (
-    <button type="button" className="tl-ms" aria-pressed={auto} data-on={auto} data-tone={hasLane ? "solo" : undefined} title={auto ? "Close the automation lane" : hasLane ? "Open the automation lane (this track is automated)" : "Open the automation lane"} aria-label={`Automation of ${t.name}`} onClick={onAuto}>A</button>
+    <button type="button" className="tl-ms" aria-pressed={auto} data-on={auto} data-has={hasLane} data-tone={hasLane ? "solo" : undefined} title={auto ? "Close the automation lane" : hasLane ? "Open the automation lane (this track is automated)" : "Open the automation lane"} aria-label={`Automation of ${t.name}`} onClick={onAuto}>A</button>
   );
   const fader = (
     <input
       type="range" min={-60} max={12} step={0.5} value={shown} className={`tl-level ${compact ? "!w-[46px] !flex-none" : "ml-1"}`} aria-label={`Level of track ${t.name}`} title={`Level ${db} dB. Double-click for 0 dB.`}
       style={{ ["--fill" as string]: `${((shown + 60) / 72) * 100}%` }}
-      onChange={(e) => setLevel(Number(e.target.value))}
+      onChange={(e) => { const v = Number(e.target.value); if (!steer(t.id, "gain", v)) setLevel(v); }}
       onPointerUp={commit} onKeyUp={commit}
       onDoubleClick={() => void actions.studioOp({ op: "setTrack", id: t.id, gainDb: 0 })}
     />
@@ -699,17 +756,18 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
       <span className="tl-strip" aria-hidden />
       {compact ? (
         <div className="flex min-w-0 flex-1 items-center gap-1 pr-2 pl-2">
-          <button type="button" className="num h-[24px] w-4 shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`Select track ${t.name}`} title="Track settings" onClick={pick}>{index + 1}</button>
+          <button type="button" className="num h-[24px] w-4 shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`${index + 1}: select track ${t.name}`} title="Track settings" onClick={pick}>{index + 1}</button>
           {nameEl}
           {ms}
           {autoKey}
           {folderKey}
+          {thaw}
           {fader}
         </div>
       ) : (
         <div className="flex min-w-0 flex-1 flex-col justify-center gap-[7px] py-1 pr-3 pl-3">
           <div className="flex items-baseline gap-2">
-            <button type="button" className="num -my-[6px] h-[24px] cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`Select track ${t.name}`} title="Track settings" onClick={pick}>{String(index + 1).padStart(2, "0")}</button>
+            <button type="button" className="num -my-[6px] h-[24px] cursor-pointer border-0 bg-transparent p-0 text-[9px] text-faint hover:text-bone" aria-label={`${String(index + 1).padStart(2, "0")}: select track ${t.name}`} title="Track settings" onClick={pick}>{String(index + 1).padStart(2, "0")}</button>
             {nameEl}
             <span className="num shrink-0 text-[11px] leading-none text-bone-dim" title="Track level">{db}</span>
           </div>
@@ -717,6 +775,7 @@ function TrackHead({ t, index, laneH, auto, hasLane, onAuto, folder }: { t: Stud
             {ms}
             {autoKey}
             {folderKey}
+            {thaw}
             {fader}
             <button type="button" className="tl-x" aria-label="Reset level to 0 dB" title="Back to 0 dB" onClick={() => void actions.studioOp({ op: "setTrack", id: t.id, gainDb: 0 })}><X size={10} /></button>
             <button type="button" className="tl-x" aria-label={`Delete track ${t.name}`} title="Delete track" onClick={() => void actions.studioOp({ op: "removeTrack", id: t.id })}><Trash2 size={11} /></button>

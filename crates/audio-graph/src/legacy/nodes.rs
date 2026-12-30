@@ -36,7 +36,7 @@ pub(crate) struct EqNode {
 impl Processor for EqNode {
     fn control(&mut self, msg: &mut dyn Any) -> bool {
         if let Some(p) = msg.downcast_ref::<GraphParams>() {
-            self.eq.set_bands(&p.eq.bands[..p.eq.count]);
+            p.set_eq(&mut self.eq);
             return true;
         }
         false

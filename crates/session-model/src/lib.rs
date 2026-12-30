@@ -10,13 +10,18 @@
 //! * 2: adds media, tracks with clips, sends and outputs, automation lanes, tempo map, markers, notes. The v1 fields move
 //!   into `playback`.
 
+pub mod automation;
 pub mod backup;
 pub mod edit;
+pub mod freeze;
 pub mod grid;
 pub mod groups;
 mod history;
+pub mod instrument;
 pub mod media;
 mod migrate;
+pub mod modulation;
+pub mod rack;
 pub mod recovery;
 pub mod scenes;
 mod strip;
@@ -144,6 +149,9 @@ pub struct Playback {
     /// `queue`, possibly shorter). A moved project folder still finds its files through these.
     #[serde(default)]
     pub queue_relative: Vec<Option<String>>,
+    /// The page that was open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 fn minus_one() -> i64 {
@@ -162,6 +170,7 @@ impl Default for Playback {
             layout_bass_management: false,
             hrtf: None,
             queue_relative: Vec::new(),
+            page: None,
         }
     }
 }
@@ -182,6 +191,9 @@ pub struct Media {
     pub frames: u64,
     #[serde(default)]
     pub fingerprint: Option<String>,
+    /// Audio that an instrument plays and no file holds. Its `path` is empty and its rate is that of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<Box<instrument::Recipe>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +237,10 @@ pub struct Track {
     pub strip: Strip,
     #[serde(default)]
     pub clips: Vec<Clip>,
+    /// While a track is frozen it plays what its clips and its strip came to when it was, and neither can be changed. This names that
+    /// audio; it is worked out again when the session is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<String>,
 }
 
 fn two() -> u16 {
@@ -261,6 +277,13 @@ pub struct Clip {
     pub fade_out: u64,
     #[serde(default)]
     pub mute: bool,
+    /// It plays its part of the source from the end to the start.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reversed: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !v
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -271,7 +294,8 @@ pub struct Lane {
     pub points: Vec<Point>,
 }
 
-/// What a lane controls: a parameter of a track (`gain`, `pan`, `mute`) or of one of its processors (`fx.<name>.<param>`).
+/// What a lane controls: a parameter of a track (`gain`, `pan`, `mute`), a send (`send.<bus>`) or a number of its channel strip
+/// (`fx.<section>.<name>`). The names are in [`automation`].
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {

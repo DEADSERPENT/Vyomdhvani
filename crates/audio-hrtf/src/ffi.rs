@@ -9,7 +9,7 @@ use std::path::Path;
 use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH,
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 
 pub const STEAMAUDIO_VERSION: u32 = (4 << 16) | (8 << 8) | 1;
@@ -177,6 +177,37 @@ macro_rules! sym {
     }};
 }
 
+/// SHA-256 of the phonon.dll of Steam Audio 4.8.1 for Windows x64. A new version of the SDK brings a new one.
+const GENUINE: &str = "ca3dbc01dbc24492717011e80f6a51404ca143ae344ca660971d2c983f1e058d";
+
+/// The library is code that runs with everything the user may do, so only the very file that is shipped is loaded, wherever it lies.
+fn genuine(path: &Path) -> Result<std::fs::File, String> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    const SHARE_READ: u32 = 1;
+    const MOST: u64 = 256 << 20;
+    let shown = path.display();
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(path)
+        .map_err(|e| format!("could not load {shown}: {e}"))?;
+    let mut bytes = Vec::new();
+    (f.by_ref().take(MOST).read_to_end(&mut bytes))
+        .map_err(|e| format!("could not load {shown}: {e}"))?;
+    let mut hash = [0u8; 32];
+    // SAFETY: both slices live through the call, and the output is as long as a SHA-256 is
+    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &bytes, &mut hash) };
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    if status.is_err() || hex != GENUINE {
+        return Err(format!(
+            "{shown} is not the Steam Audio library that Vyomdhvani was made with, so it was not loaded"
+        ));
+    }
+    Ok(f)
+}
+
 impl Api {
     pub fn load(path: &Path) -> Result<Self, String> {
         use std::os::windows::ffi::OsStrExt;
@@ -185,8 +216,10 @@ impl Api {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
+        // held open so that nobody can put another file in its place between the check and the load
+        let _held = genuine(path)?;
         unsafe {
-            let module = LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_WITH_ALTERED_SEARCH_PATH)
+            let module = LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
                 .map_err(|e| format!("could not load {}: {}", path.display(), e.message()))?;
             Ok(Self {
                 module,
@@ -383,5 +416,37 @@ impl Api {
     ) {
         let mut params = VirtualSurroundEffectParams { hrtf };
         (self.vs_apply)(fx, &mut params, input, output);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_library_that_was_changed_by_one_byte_or_is_another_is_not_loaded() {
+        let dir = std::env::temp_dir().join(format!("vyom-phonon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("phonon.dll");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let shipped = [
+            "app/src-tauri/resources/phonon.dll",
+            "app/src-tauri/phonon.dll",
+            "vendor/steamaudio/lib/windows-x64/phonon.dll",
+        ];
+        let mut cases = vec![b"MZ not a library".to_vec(), Vec::new()];
+        if let Some(real) = shipped.iter().map(|s| root.join(s)).find(|p| p.is_file()) {
+            assert!(genuine(&real).is_ok());
+            let mut b = std::fs::read(real).unwrap();
+            let middle = b.len() / 2;
+            b[middle] ^= 1;
+            cases.push(b);
+        }
+        for b in cases {
+            std::fs::write(&p, b).unwrap();
+            let e = Api::load(&p).err().unwrap();
+            assert!(e.contains("not the Steam Audio library"), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

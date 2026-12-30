@@ -36,6 +36,35 @@ fn same_path(a: &str, b: &Path) -> bool {
     norm(a) == norm(&b.display().to_string())
 }
 
+/// Libraries come from Setup's own folder or System32 only. Setup is often started from a downloads folder, where anything may lie.
+pub fn harden() {
+    use windows::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, SetDllDirectoryW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    let none = wide("");
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+        let _ = SetDllDirectoryW(PCWSTR(none.as_ptr()));
+    }
+}
+
+/// A program of Windows by its full path, so that one of the same name lying elsewhere is never started in its place.
+pub fn system_program(name: &str) -> PathBuf {
+    use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
+    let mut buf = [0u16; 512];
+    let n = unsafe {
+        if name == "explorer.exe" {
+            GetWindowsDirectoryW(Some(&mut buf))
+        } else {
+            GetSystemDirectoryW(Some(&mut buf))
+        }
+    } as usize;
+    if n == 0 || n >= buf.len() {
+        return PathBuf::from(name);
+    }
+    Path::new(&String::from_utf16_lossy(&buf[..n])).join(name)
+}
+
 /// Process ids whose image is exactly `exe`.
 pub fn pids_running(exe: &Path) -> Vec<u32> {
     let mut found = Vec::new();

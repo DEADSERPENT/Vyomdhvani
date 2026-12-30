@@ -459,7 +459,7 @@ fn read_files(
 
 /// The takes of a recording that a killed run never finished, repaired. None when there was none.
 pub fn recover_takes(manifest: &Path) -> CmdResult<Option<Finished>> {
-    let Ok(text) = std::fs::read_to_string(manifest) else {
+    let Ok(text) = crate::guard::read_small(manifest, 16 << 20) else {
         return Ok(None);
     };
     let doc: Manifest = serde_json::from_str(&text)

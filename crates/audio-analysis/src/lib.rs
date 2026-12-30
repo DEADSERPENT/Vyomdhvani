@@ -12,6 +12,8 @@
 //! Offline analysis of a decoded buffer. Measurement tolerance is documented in the tests, which
 //! compare against an independent implementation (ffmpeg `ebur128`) on real programme material.
 
+pub mod tone;
+
 use audio_types::{AudioBuffer, SpeakerPosition};
 use std::f64::consts::PI;
 

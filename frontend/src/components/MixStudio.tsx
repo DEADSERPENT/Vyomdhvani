@@ -1,12 +1,13 @@
 import { KeyRound, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Knob } from "../controls";
+import { effectOf } from "../lib/effects";
 import { actions, useStore } from "../lib/store";
 import { busesFor, cleanStrip, defaultStrip, switchSection, type StudioDoc, type StudioTrack } from "../lib/studio";
 import { ChannelStrip } from "./ChannelStrip";
 import { GroupTags, VcaChannel, vcasOf } from "./Groups";
 import { useMeters, type Register } from "./meters";
-import { MasterFader, panText, SendsKey, TrackFader, useSettled } from "./Mixer";
+import { MasterFader, panText, MuteKey, SendsKey, TrackFader, useControl, useSettled } from "./Mixer";
 
 const colourOf = (t: StudioTrack) => (t.kind === "master" ? "#ff5a36" : t.colour ?? "#f0b84a");
 const tagOf = (t: StudioTrack, i: number) => (t.kind === "master" ? "M" : t.kind === "bus" ? `B${i + 1}` : String(i + 1).padStart(2, "0"));
@@ -32,6 +33,10 @@ function Inserts({ t, roomy, register, onOpen }: { t: StudioTrack; roomy: boolea
     const next = switchSection(strip, id, !strip[id].enabled, t.kind === "bus");
     void actions.studioOp({ op: "setStrip", id: t.id, strip: cleanStrip(next) });
   };
+  const rack = strip.rack ?? [], sounding = rack.some((x) => x.enabled);
+  const fx = rack.length ? rack.map((x) => effectOf(x.kind).name + (x.enabled ? "" : " (off)")).join(", ") : "No effects yet";
+  /** All of the rack off, or all of it on. */
+  const flipRack = () => { if (rack.length) void actions.studioOp({ op: "setStrip", id: t.id, strip: cleanStrip({ ...strip, rack: rack.map((x) => ({ ...x, enabled: !sounding })) }) }); else onOpen(); };
   return (
     <div className="ms-ins" data-roomy={roomy}>
       {INSERTS.filter((x) => roomy || (x.id !== "delay" && x.id !== "reverb")).map((x) => (
@@ -40,7 +45,13 @@ function Inserts({ t, roomy, register, onOpen }: { t: StudioTrack; roomy: boolea
           {roomy && <button type="button" className="ms-in-name" data-on={strip[x.id].enabled} title={keyOf(x.id) ? `Keyed by ${keyOf(x.id)}. Open the channel strip` : "Open the channel strip"} onClick={onOpen}>{x.name}<span className="sr-only"> of {t.name}{keyOf(x.id) ? `, keyed by ${keyOf(x.id)}` : ""}: open the channel strip</span><span className="num" ref={(el) => { if (x.meter) register(`ins|${t.id}:${x.meter}`, el); }} /></button>}
         </div>
       ))}
-      {!roomy && <button type="button" className="tl-ms" data-on={strip.delay.enabled || strip.reverb.enabled} aria-haspopup="dialog" aria-label={`Channel strip of ${t.name}`} title="Open the channel strip" onClick={onOpen}>···</button>}
+      {roomy && (
+        <div className="ms-in">
+          <button type="button" className="tl-ms" aria-pressed={sounding} data-on={sounding} aria-label={`Effects of ${t.name}`} title={rack.length ? `Effects on or off: ${fx}` : "Add effects"} onClick={flipRack}>F</button>
+          <button type="button" className="ms-in-name" data-on={sounding} title={`${fx}. Open the channel strip`} onClick={onOpen}>Effects<span className="sr-only"> of {t.name}: open the channel strip</span><span className="num">{rack.length || ""}</span></button>
+        </div>
+      )}
+      {!roomy && <button type="button" className="tl-ms" data-on={strip.delay.enabled || strip.reverb.enabled || sounding} aria-haspopup="dialog" aria-label={`Channel strip of ${t.name}`} title="Open the channel strip" onClick={onOpen}>···</button>}
     </div>
   );
 }
@@ -49,7 +60,7 @@ const SEND_MIN = -60;
 /** One send as a bar to drag: at the bottom it is off. */
 function SendBar({ t, bus }: { t: StudioTrack; bus: StudioTrack }) {
   const s = t.sends.find((x) => x.target === bus.id);
-  const [level, setLevel] = useSettled(s ? Math.max(SEND_MIN, s.gainDb) : SEND_MIN, (v) => {
+  const [level, setLevel] = useControl(t, `send.${bus.id}`, s ? Math.max(SEND_MIN, s.gainDb) : SEND_MIN, (v) => {
     if (v <= SEND_MIN) { if (s) void actions.studioOp({ op: "removeSend", id: t.id, target: bus.id }); }
     else if (v !== s?.gainDb) void actions.studioOp({ op: "setSend", id: t.id, target: bus.id, gainDb: v });
   });
@@ -66,7 +77,7 @@ function SendBar({ t, bus }: { t: StudioTrack; bus: StudioTrack }) {
 }
 
 function PanCell({ t, roomy }: { t: StudioTrack; roomy: boolean }) {
-  const [pan, setPan] = useSettled(t.pan, (v) => { if (v !== t.pan) void actions.studioOp({ op: "setTrack", id: t.id, pan: v }); });
+  const [pan, setPan] = useControl(t, "pan", t.pan, (v) => void actions.studioOp({ op: "setTrack", id: t.id, pan: v }));
   return <Knob label="Pan" value={pan} min={-1} max={1} step={0.01} defaultValue={0} bipolar size={roomy ? 38 : 26} inline={!roomy} format={panText} hint="Position in the stereo field. Constant power, unity at the centre." onChange={setPan} />;
 }
 
@@ -115,7 +126,7 @@ function Channel({ doc, t, index, roomy, faderH, register, clear, onOpen, levelR
   const master = t.kind === "master", audio = t.kind === "audio";
   // only the buses that do not already feed this channel: anything else would be a loop
   const open = master ? [] : busesFor(doc, t.id);
-  const set = (patch: { mute?: boolean; solo?: boolean }) => void actions.studioOp({ op: "setTrack", id: t.id, ...patch });
+  const set = (patch: { solo?: boolean }) => void actions.studioOp({ op: "setTrack", id: t.id, ...patch });
   return (
     <section className="ms-ch" data-channel={t.id} data-kind={t.kind} data-selected={selected && !master} data-muted={t.mute} aria-label={t.name}>
       <NameCell doc={doc} t={t} index={index} />
@@ -133,7 +144,7 @@ function Channel({ doc, t, index, roomy, faderH, register, clear, onOpen, levelR
       </div>
       <div className="ms-cell ms-centre">{master ? <span className="ms-none">stereo</span> : <PanCell t={t} roomy={roomy} />}</div>
       <div className="ms-cell ms-centre ms-keys">
-        <button type="button" className="tl-ms" aria-pressed={t.mute} data-on={t.mute} aria-label={`Mute ${t.name}`} title="Mute" onClick={() => set({ mute: !t.mute })}>M</button>
+        <MuteKey t={t} />
         {audio && <button type="button" className="tl-ms" aria-pressed={t.solo} data-on={t.solo} data-tone="solo" aria-label={`Solo ${t.name}`} title="Solo" onClick={() => set({ solo: !t.solo })}>S</button>}
         {audio && <button type="button" className="tl-ms" aria-pressed={armed} data-on={armed} disabled={recording} aria-label={`Arm ${t.name} for recording`} title={armed ? "Armed: this track records" : "Arm for recording"} onClick={() => actions.toggleArm(t.id)}>R</button>}
       </div>

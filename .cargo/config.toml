@@ -1,0 +1,6 @@
+# Protections built into every program made here, the application and its installer alike:
+#   control-flow-guard   an indirect call can only land on the start of a real function
+#   /CETCOMPAT           return addresses are checked against the processor's shadow stack
+#   /DEPENDENTLOADFLAG   Windows libraries are loaded from System32 only, never from the folder the program happens to be in
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard=yes", "-C", "link-arg=/CETCOMPAT", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

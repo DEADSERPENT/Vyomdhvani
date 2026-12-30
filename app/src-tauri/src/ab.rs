@@ -273,6 +273,7 @@ mod tests {
         use crate::dto::{BandDto, FxDto, ParamsDto};
         let cancel = AtomicBool::new(false);
         let params = |auto: bool, gain: f64| ParamsDto {
+            eq_channels: vec![],
             gain_db: 0.0,
             limiter_enabled: false,
             limiter_ceiling_db: -1.0,

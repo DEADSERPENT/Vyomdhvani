@@ -227,6 +227,10 @@ pub fn strip_to_template(s: &Session, name: &str) -> Session {
     t.markers.clear();
     for tr in &mut t.tracks {
         tr.clips.clear();
+        tr.strip.rack.iter_mut().for_each(|x| x.media = None);
+    }
+    for c in t.scenes.iter_mut().flat_map(|x| &mut x.channels) {
+        c.strip.rack.iter_mut().for_each(|x| x.media = None);
     }
     t.playback.queue.clear();
     t.playback.queue_index = -1;

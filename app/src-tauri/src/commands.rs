@@ -191,7 +191,7 @@ pub async fn set_device(
 }
 
 /// The venue presets (room character built from the effects rack), with measured reverb times.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_venues() -> Vec<crate::venues::Venue> {
     crate::venues::venues()
 }
@@ -280,12 +280,12 @@ fn strips_dir(app: &AppHandle) -> CmdResult<PathBuf> {
     Ok(presets_dir(app)?.with_file_name("channel-presets"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_strip_presets(app: AppHandle) -> CmdResult<Vec<crate::strip_presets::StripPreset>> {
     Ok(crate::strip_presets::list(&strips_dir(&app)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_strip_preset(
     app: AppHandle,
     name: String,
@@ -295,17 +295,17 @@ pub fn save_strip_preset(
     crate::strip_presets::save(&strips_dir(&app)?, &name, strip, overwrite)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_strip_preset(app: AppHandle, name: String) -> CmdResult<()> {
     crate::strip_presets::delete(&strips_dir(&app)?, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_presets(app: AppHandle) -> CmdResult<Vec<crate::presets::PresetSummary>> {
     Ok(crate::presets::list(&presets_dir(&app)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn save_preset(
     app: AppHandle,
     name: String,
@@ -316,12 +316,12 @@ pub fn save_preset(
     crate::presets::save(&presets_dir(&app)?, &name, mode, params, overwrite)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_preset(app: AppHandle, name: String) -> CmdResult<crate::presets::PresetFile> {
     crate::presets::load(&presets_dir(&app)?, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_preset(app: AppHandle, name: String) -> CmdResult<()> {
     crate::presets::delete(&presets_dir(&app)?, &name)
 }
@@ -349,7 +349,7 @@ pub fn log_dir() -> Option<String> {
 }
 
 /// Whether the Steam Audio SDK loaded (HRTF modes need it).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hrtf_status() -> HrtfStatusDto {
     audio_engine::hrtf_availability().into()
 }
@@ -366,7 +366,7 @@ pub async fn hrtf_inspect(path: String) -> CmdResult<SofaDto> {
 }
 
 /// The SOFA HRTF in use, or `None` for the built-in default.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hrtf_current(state: State<'_, AppState>) -> Option<SofaDto> {
     let path = state.sofa_path.lock().ok().and_then(|p| p.clone());
     audio_engine::current_hrtf()
@@ -416,7 +416,7 @@ fn library_file(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
 }
 
 /// The measured HRTF sets that ship with the app and are present on disk.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hrtf_library(app: tauri::AppHandle) -> Vec<HrtfLibraryDto> {
     HRTF_LIBRARY
         .iter()
@@ -575,7 +575,7 @@ pub struct ResamplerDto {
 }
 
 /// How a conversion between two sample rates is done, for the integrity inspector.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resampler_info(in_rate: u32, out_rate: u32) -> CmdResult<ResamplerDto> {
     if !(8_000..=768_000).contains(&in_rate) || !(8_000..=768_000).contains(&out_rate) {
         return Err("sample rates must be between 8 kHz and 768 kHz".into());
@@ -729,7 +729,7 @@ pub async fn engine_health(state: State<'_, AppState>) -> CmdResult<EngineHealth
 // ---------------------------------------------------------------- third-party notices
 
 /// The text of one of the notices installed beside the application (`licenses/`). Only the named files can be read.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn third_party_notice(app: AppHandle, name: String) -> CmdResult<String> {
     let file = match name.as_str() {
         "steam-audio" => "licenses/Steam-Audio-LICENSE.txt",
@@ -801,10 +801,10 @@ pub async fn diagnostics_report(
 }
 
 /// Show the log folder in Explorer.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_log_folder() -> CmdResult<()> {
     let dir = crate::logging::dir().ok_or("the log folder is not available")?;
-    std::process::Command::new("explorer")
+    std::process::Command::new(crate::guard::system_program("explorer.exe"))
         .arg(dir)
         .spawn()
         .map(|_| ())
@@ -905,33 +905,6 @@ pub struct SessionLoadDto {
     pub session: crate::session::SessionFile,
     /// Queue entries that are no longer on disk.
     pub missing: Vec<String>,
-}
-
-/// Save a session file. The text is validated first and written atomically. A file that is replaced is kept as a backup.
-#[tauri::command]
-pub async fn session_save(app: AppHandle, path: String, text: String) -> CmdResult<()> {
-    let backups = backups_store(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let (_, warning) = crate::session::save_with_backup(Path::new(&path), &text, &backups)?;
-        if let Some(w) = warning {
-            crate::logging::log(&format!("session save: {w}"));
-        }
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Open a session file: size-capped, parsed and range-checked before the UI sees any of it.
-#[tauri::command]
-pub async fn session_load(path: String) -> CmdResult<SessionLoadDto> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let session = crate::session::load(Path::new(&path))?;
-        let missing = crate::session::missing_files(&session);
-        Ok(SessionLoadDto { session, missing })
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------- media
@@ -1068,7 +1041,7 @@ fn data_subdir(app: &AppHandle, name: &str) -> CmdResult<PathBuf> {
         .map_err(|e| e.to_string())
 }
 
-fn backups_store(app: &AppHandle) -> CmdResult<session_model::backup::Backups> {
+pub(crate) fn backups_store(app: &AppHandle) -> CmdResult<session_model::backup::Backups> {
     Ok(session_model::backup::Backups::new(data_subdir(
         app, "backups",
     )?))
@@ -1081,7 +1054,7 @@ fn templates_store(app: &AppHandle) -> CmdResult<session_model::backup::Template
     )?))
 }
 
-fn backup_dto(i: session_model::backup::BackupInfo) -> crate::dto::BackupDto {
+pub(crate) fn backup_dto(i: session_model::backup::BackupInfo) -> crate::dto::BackupDto {
     crate::dto::BackupDto {
         project: i.project,
         name: i.name,
@@ -1093,7 +1066,7 @@ fn backup_dto(i: session_model::backup::BackupInfo) -> crate::dto::BackupDto {
 }
 
 /// The identity under which "Back up now" keeps versions of the work in the window.
-const WORKSPACE_PROJECT: &str = "workspace";
+pub(crate) const WORKSPACE_PROJECT: &str = "workspace";
 
 /// Every backup version, newest first.
 #[tauri::command]
@@ -1101,33 +1074,6 @@ pub async fn backup_list(app: AppHandle) -> CmdResult<Vec<crate::dto::BackupDto>
     let b = backups_store(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         Ok(b.list(None).into_iter().map(backup_dto).collect())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Keep a version of the work as it is now. Returns None when the newest version is already identical.
-#[tauri::command]
-pub async fn backup_now(app: AppHandle, text: String) -> CmdResult<Option<crate::dto::BackupDto>> {
-    let b = backups_store(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let flat = crate::session::parse(&text)?;
-        let model = crate::session::to_model(&flat, WORKSPACE_PROJECT.into())?;
-        Ok(b.create(&model)?.map(backup_dto))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// Read a backup version back as a session the interface can apply.
-#[tauri::command]
-pub async fn backup_restore(app: AppHandle, path: String) -> CmdResult<SessionLoadDto> {
-    let b = backups_store(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let m = b.restore(Path::new(&path))?;
-        let session = crate::session::flat_from_model(&m)?;
-        let missing = crate::session::missing_files(&session);
-        Ok(SessionLoadDto { session, missing })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1277,13 +1223,13 @@ pub fn end_recovery(app: &AppHandle) {
 }
 
 /// Work from an interrupted run, if there is some. The interface offers to restore it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recovery_pending(state: State<'_, AppState>) -> Option<crate::dto::RecoveryDto> {
     state.pending_recovery.lock().ok().and_then(|p| p.clone())
 }
 
 /// The user restored or discarded the recovered work: forget it and clear the autosaves it came from.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn recovery_resolve(state: State<'_, AppState>) {
     if let Ok(mut p) = state.pending_recovery.lock() {
         *p = None;
@@ -1653,7 +1599,7 @@ pub async fn set_monitor(
 
 /// Magnitude response (dB) of the EQ at `points` log-spaced frequencies from 20 Hz to 20 kHz.
 /// Uses the same coefficient code as the audio path, so the plotted curve is the real curve.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn eq_response(bands: Vec<BandDto>, points: usize, sample_rate: u32) -> CmdResult<Vec<f32>> {
     let rate = sample_rate.clamp(8000, 384_000) as f64;
     let coeffs: Vec<BiquadCoeffs> = bands
@@ -3907,6 +3853,7 @@ mod tests {
                 solo: false,
                 colour: None,
                 folder: None,
+                frozen: None,
                 output: None,
                 sends: vec![],
                 strip: Strip::default(),
@@ -3922,6 +3869,7 @@ mod tests {
                 channels: 2,
                 frames,
                 fingerprint: None,
+                recipe: None,
             });
             let mut a = track("a", TrackKind::Audio);
             a.clips.push(session_model::Clip {
@@ -3934,6 +3882,7 @@ mod tests {
                 fade_in: 0,
                 fade_out: 0,
                 mute: false,
+                reversed: false,
             });
             s.tracks = vec![a, track("master", TrackKind::Master)];
             type Set = fn(&mut Track);

@@ -19,6 +19,7 @@ fn track(id: &str, kind: TrackKind) -> Track {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -37,6 +38,7 @@ fn clip(id: &str, media: &str, start: u64, length: u64) -> Clip {
         fade_in: 0,
         fade_out: 0,
         mute: false,
+        reversed: false,
     }
 }
 
@@ -66,6 +68,7 @@ fn setup() -> (Session, MemoryMedia) {
             channels: 2,
             frames: 20_000,
             fingerprint: None,
+            recipe: None,
         });
     }
     let mut a = track("a", TrackKind::Audio);
@@ -364,6 +367,7 @@ fn files_load_at_the_session_rate_and_a_missing_one_is_reported() {
             channels: 1,
             frames: 44_100,
             fingerprint: None,
+            recipe: None,
         },
         Media {
             id: "gone".into(),
@@ -373,6 +377,7 @@ fn files_load_at_the_session_rate_and_a_missing_one_is_reported() {
             channels: 1,
             frames: 44_100,
             fingerprint: None,
+            recipe: None,
         },
     ];
     let (mem, failed) = audio_timeline::load_media(&s, None);
@@ -456,4 +461,35 @@ fn a_track_nothing_is_done_to_comes_out_bit_for_bit_and_two_add_up_exactly() {
     assert!(Timeline::new(&s).render_offline(&media, 0, 4_800, 512) == sum);
     s.tracks[1].mute = true;
     assert!(Timeline::new(&s).render_offline(&media, 0, 4_800, 512) == a);
+}
+
+#[test]
+fn a_reversed_clip_plays_its_part_from_the_end() {
+    let (mut s, mem) = setup();
+    s.tracks[1].clips.clear();
+    s.tracks[0].clips = vec![clip("c1", "m1", 1000, 6000)];
+    s.tracks[0].clips[0].offset = 3000;
+    let forward = render(&s, &mem, 512);
+    let c = session_model::edit::reverse_clip(&s, "c1").unwrap();
+    let mut h = session_model::History::default();
+    h.exec(&mut s, "Reverse", c).unwrap();
+    let back = render(&s, &mem, 512);
+    for k in 0..6000 {
+        assert_eq!(at(&back, 1000 + k), at(&forward, 6999 - k), "frame {k}");
+    }
+    assert_eq!(back, render(&s, &mem, 37), "blocks do not matter");
+    // cut in two it sounds the same, and each half can be drawn out into the audio beside it
+    let split = session_model::edit::split_clip(&s, "c1", 3500, "c1b").unwrap();
+    h.exec(&mut s, "Split", split).unwrap();
+    assert_eq!(render(&s, &mem, 512), back);
+    let trim = session_model::edit::trim_clip(&s, "c1", 2000, 3000).unwrap();
+    h.exec(&mut s, "Trim", trim).unwrap();
+    let less = render(&s, &mem, 512);
+    for f in 2000..3000 {
+        assert_eq!(at(&less, f), at(&back, f));
+    }
+    assert_eq!(at(&less, 1999), [0.0; 2]);
+    let whole = session_model::edit::trim_clip(&s, "c1", 1000, 3500).unwrap();
+    h.exec(&mut s, "Trim", whole).unwrap();
+    assert_eq!(render(&s, &mem, 512), back);
 }

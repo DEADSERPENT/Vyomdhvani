@@ -5,6 +5,7 @@
 
 mod capture;
 mod device;
+mod priority;
 mod stream;
 mod volume;
 mod watch;
@@ -17,6 +18,7 @@ pub use device::{
     list_devices, list_inputs, probe_device, DeviceInfo, EnginePeriods, FormatProbe, InputInfo,
     ProbeReport, Support,
 };
+pub use priority::ahead_of_ordinary_work;
 pub use stream::{
     open_stream, ClockReading, RenderCallback, StreamHandle, StreamInfo, StreamOptions,
 };

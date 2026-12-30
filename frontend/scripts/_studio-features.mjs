@@ -74,7 +74,7 @@ ok(`gain line dragged (${gainText} dB)`, gainText !== "none" && Number(gainText.
 await click("button", /^\s*Fades\s*$/); await wait(300);
 await page.screenshot({ path: process.env.OUT ?? "studio-features.png" });
 // the Track panel: colour, folder, a new version, notes
-await page.evaluate(() => document.querySelector('button[aria-label^="Select track"]')?.click()); await wait(400);
+await page.evaluate(() => document.querySelector('button[title="Track settings"]')?.click()); await wait(400);
 ok("track panel", !!(await page.$('[aria-label^="Colour of"]')));
 await page.evaluate(() => document.querySelector('[aria-label^="Colour of"] button[aria-label="Colour #9cb4ff"]')?.click()); await wait(300);
 ok("colour set", (await page.$eval('[aria-label^="Colour of"] button[aria-label="Colour #9cb4ff"]', (b) => b.getAttribute("aria-pressed"))) === "true");

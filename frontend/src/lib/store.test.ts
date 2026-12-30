@@ -457,14 +457,18 @@ describe("sessions and stems", () => {
     actions.moveFxStage(2, -1);
     const order = [...store.get().params.fx.order];
     actions.setModeKind("upmix");
-    await actions.saveSession();
+    await actions.saveProject();
+    const file = store.get().studio!.path!;
 
     // change everything, then open the session again
     actions.patchParams({ gainDb: 6 });
     actions.resetFx();
     actions.setModeKind("bypass");
     store.set({ queue: [], queueIndex: -1 });
-    await actions.openSession();
+    const opening = actions.openProject(file);
+    await vi.waitFor(() => expect(store.get().leaving).not.toBeNull());
+    actions.leave("discard");
+    await opening;
 
     const s = store.get();
     expect(s.params.gainDb).toBe(-3.5);
@@ -626,9 +630,13 @@ describe("stem import and session round trip", () => {
   it("a session saved after an import reopens the same assembled file", async () => {
     await actions.importStems();
     const assembled = store.get().track!.path;
-    await actions.saveSession();
+    await actions.saveProject();
+    const file = store.get().studio!.path!;
     store.set({ queue: [], queueIndex: -1 });
-    await actions.openSession();
+    const opening = actions.openProject(file);
+    await vi.waitFor(() => expect(store.get().leaving).not.toBeNull());
+    actions.leave("discard");
+    await opening;
     expect(store.get().queue).toContain(assembled);
     expect(store.get().track?.path).toBe(assembled);
   });

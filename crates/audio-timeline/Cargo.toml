@@ -10,6 +10,7 @@ publish.workspace = true
 session-model.workspace = true
 audio-types.workspace = true
 audio-dsp.workspace = true
+audio-instruments.workspace = true
 audio-decode.workspace = true
 audio-resample.workspace = true
 

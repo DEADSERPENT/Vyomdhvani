@@ -5,8 +5,8 @@ import { useEffect, useState } from "react";
 import { HelpLink, Panel } from "../components/ui";
 import { BypassSwitch, EqBandSelector, GainReductionMeter, NumericField, param, ParamFader, ParamKnob, PeakMeter } from "../controls";
 import { EQ_PRESETS, matchingPreset } from "../lib/eqPresets";
-import { fmtHz } from "../lib/format";
-import { actions, DEFAULT_BANDS, useStore } from "../lib/store";
+import { channelNames, fmtHz } from "../lib/format";
+import { actions, DEFAULT_BANDS, eqOf, useStore } from "../lib/store";
 import { bridge } from "../services/audioBridge";
 import type { BandKind } from "../services/types";
 import { EqCurve } from "../visualizers/EqCurve";
@@ -36,42 +36,76 @@ function AutoGain() {
   );
 }
 
+const CHANNEL_NAMES: Record<string, string> = { FL: "Left", FR: "Right", FC: "Centre", LFE: "LFE", BL: "Back left", BR: "Back right", SL: "Side left", SR: "Side right", TFL: "Top front left", TFR: "Top front right", TBL: "Top back left", TBR: "Top back right" };
+/** How many channels of the source can have a curve of their own (MAX_OWN_EQ in the audio graph). */
+const OWN = 8;
+
+/** Which curve is being shaped: the one all channels share, or one channel's own. */
+function Channels() {
+  const channel = useStore((s) => s.eqChannel);
+  const own = useStore((s) => s.params.eqChannels);
+  const track = useStore((s) => s.track);
+  const names = channelNames(track?.layout ?? "stereo");
+  const count = Math.min(OWN, Math.max(track?.channels ?? names.length, own?.length ?? 0));
+  const name = (i: number) => (names[i] && names.length > 1 ? CHANNEL_NAMES[names[i]] ?? names[i] : count === 1 ? "Mono" : `Channel ${i + 1}`);
+  // another source may have fewer channels than the one whose curve was open
+  useEffect(() => { if (channel !== null && channel >= count) actions.setEqChannel(null); }, [channel, count]);
+  if (count < 2) return null;
+  const mine = channel !== null && !!own?.[channel];
+  return (
+    <div className="eq-chans" role="group" aria-label="Channels">
+      <button type="button" className="eq-chan" aria-pressed={channel === null} onClick={() => actions.setEqChannel(null)}>{own?.some(Boolean) ? "The rest" : "All channels"}</button>
+      {Array.from({ length: count }, (_, i) => (
+        <button key={i} type="button" className="eq-chan" aria-pressed={channel === i} data-own={!!own?.[i]} title={own?.[i] ? `${name(i)} has its own curve` : `Shape ${name(i)} alone`} onClick={() => actions.setEqChannel(i)}>{name(i)}{own?.[i] && <><i aria-hidden /><span className="sr-only">, own curve</span></>}</button>
+      ))}
+      {channel !== null && <span className="eq-note">{mine ? <button type="button" className="btn btn-sm" onClick={() => actions.joinEq(channel)}>Same as the rest</button> : "Change a band to give it a curve of its own"}</span>}
+    </div>
+  );
+}
+
 export default function Equalizer() {
   const params = useStore((s) => s.params);
   const [selected, setSelected] = useState(3);
-  const current = matchingPreset(params.eq);
-  const active = params.eq.filter((b) => b.enabled !== false && Math.abs(b.gainDb) > 1e-6).length;
+  const channel = useStore((s) => s.eqChannel);
+  const eq = eqOf(params, channel);
+  const current = matchingPreset(eq);
+  const last = useStore((s) => s.used.eq);
+  const changed = !current && last ? last : null;
+  const active = eq.filter((b) => b.enabled !== false && Math.abs(b.gainDb) > 1e-6).length;
+  const flat = [params.eq, ...(params.eqChannels ?? [])].every((c) => !c || c.every((b) => b.enabled === false || Math.abs(b.gainDb) <= 1e-6));
 
   return (
     <div className="flex h-full flex-col gap-[8px] overflow-y-auto p-[8px]">
       <Panel
-        fig="Fig. 08" title="Magnitude response" bodyClass="p-0" className="min-h-[90px] flex-1"
+        fig="Fig. 08" title="Magnitude response" bodyClass="p-0" className="min-h-[230px] flex-1"
         aside={<>
           <SlotBar />
           <AutoGain />
           {params.eqSolo != null && <span className="chip chip-on">Solo band {params.eqSolo + 1}</span>}
-          <span className={`chip ${active ? "chip-on" : ""}`}>{active ? `${active} active` : "flat · bit-exact"}</span>
-          
+          <span className={`chip ${active ? "chip-on" : ""}`}>{active ? `${active} active` : flat ? "flat · bit-exact" : "flat"}</span>
         </>}
       >
-        <EqCurve selected={selected} onSelect={setSelected} />
+        <div className="flex h-full min-h-0 flex-col">
+          <Channels />
+          <div className="min-h-0 flex-1"><EqCurve selected={selected} onSelect={setSelected} /></div>
+        </div>
       </Panel>
 
-      <div className="grid shrink-0 grid-cols-[236px_minmax(0,1fr)_360px] items-start gap-[8px]">
+      <div className="grid shrink-0 grid-cols-[236px_minmax(0,1fr)_360px] max-[1200px]:grid-cols-[196px_minmax(0,1fr)_330px] items-start gap-[8px]">
         <div className="flex min-w-0 flex-col gap-[8px]">
           <Panel title="Band" className="shrink-0" bodyClass="flex flex-wrap items-center gap-3 p-3">
             <EqBandSelector
-              bands={params.eq} selected={selected} onSelect={setSelected}
+              bands={eq} selected={selected} onSelect={setSelected}
               onToggle={(i, en) => actions.patchBand(i, { enabled: en })}
               onReset={(i) => actions.patchBand(i, { ...DEFAULT_BANDS[i], enabled: true })}
             />
           </Panel>
 
-          <Panel fig="Fig. 10" title="Presets" className="shrink-0" bodyClass="flex flex-wrap items-center gap-2 p-3">
+          <Panel fig="Fig. 10" title="Presets" className="shrink-0" aside={(current || changed) && <span className="chip chip-on" role="status">{current ? current.name : `${changed} · changed`}</span>} bodyClass="flex flex-wrap items-center gap-2 p-3">
             {EQ_PRESETS.map((p) => (
               <button
                 key={p.name} type="button" title={p.hint} aria-pressed={current?.name === p.name}
-                className={`btn h-[26px] px-3 ${current?.name === p.name ? "btn-signal" : ""}`}
+                className={`btn h-[26px] px-3 ${current?.name === p.name ? "btn-signal" : p.name === changed ? "border-dashed !border-signal/60" : ""}`}
                 onClick={() => actions.applyEqPreset(p)}
               >
                 {p.name}
@@ -85,12 +119,12 @@ export default function Equalizer() {
           fig="Fig. 09" title="Bands" bodyClass="p-0"
           aside={<button type="button" className="btn h-[24px] px-3" onClick={actions.resetEq}><RotateCcw size={11} /> Reset</button>}
         >
-          <table className="tbl">
+          <table className="tbl table-fixed">
             <thead>
-              <tr><th className="w-8">#</th><th className="w-[72px]">Solo · On</th><th className="w-[128px]">Type</th><th className="w-28 text-right">Freq Hz</th><th className="w-24 text-right">Gain dB</th><th className="w-24 text-right">Q</th></tr>
+              <tr><th className="w-8">#</th><th className="w-[84px]">Solo · On</th><th className="w-[132px]">Type</th><th className="text-right">Freq Hz</th><th className="text-right">Gain dB</th><th className="text-right">Q</th></tr>
             </thead>
             <tbody>
-              {params.eq.map((b, i) => (
+              {eq.map((b, i) => (
                 <tr key={i} onClick={() => setSelected(i)} className={`cursor-pointer ${i === selected ? "bg-signal/10" : "hover:bg-bone/5"}`}>
                   <td className={i === selected ? "text-signal" : "text-mute"}>{i + 1}</td>
                   <td>
@@ -135,7 +169,7 @@ export default function Equalizer() {
             </div>
             <ParamKnob id="params.limiterCeilingDb" value={params.limiterCeilingDb} disabled={!params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterCeilingDb: v })} />
           </div>
-          <p className="label m-0 leading-5">Band {selected + 1} · {fmtHz(params.eq[selected]?.freq ?? 0)} Hz · True-peak limiter <HelpLink topic="eq" /></p>
+          <p className="label m-0 leading-5">Band {selected + 1} · {fmtHz(eq[selected]?.freq ?? 0)} Hz · True-peak limiter <HelpLink topic="eq" /></p>
         </Panel>
       </div>
     </div>

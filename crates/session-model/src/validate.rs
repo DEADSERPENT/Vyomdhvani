@@ -3,6 +3,8 @@
 use crate::{Session, TrackKind, FORMAT, VERSION};
 use std::collections::{HashMap, HashSet};
 
+/// All parts together: they are held in memory.
+const MAX_PARTS_SECS: f64 = 4.0 * 3600.0;
 const MAX_TRACKS: usize = 1024;
 const MAX_MEDIA: usize = 100_000;
 const MAX_CLIPS: usize = 1_000_000;
@@ -84,7 +86,20 @@ pub fn validate(s: &Session) -> Result<(), String> {
         if !id_ok(&m.id) {
             return Err(format!("media id {:?} is not valid", m.id));
         }
-        if !path_ok(&m.path) || m.relative.as_deref().is_some_and(|r| !path_ok(r)) {
+        if let Some(r) = &m.recipe {
+            crate::instrument::check(r).map_err(|e| format!("part {}: {e}", m.id))?;
+            for f in r.files() {
+                if !s.media.iter().any(|x| x.id == f && x.recipe.is_none()) {
+                    return Err(format!("part {} plays a recording that is not there", m.id));
+                }
+            }
+            if !m.path.is_empty() || m.sample_rate != s.sample_rate || m.frames == 0 {
+                return Err(format!("part {} has an invalid format", m.id));
+            }
+        }
+        if (m.recipe.is_none() && !path_ok(&m.path))
+            || m.relative.as_deref().is_some_and(|r| !path_ok(r))
+        {
             return Err(format!("media {} has an invalid path", m.id));
         }
         if !rate_ok(m.sample_rate) || m.channels == 0 || m.channels > 256 || m.frames > MAX_FRAME {
@@ -96,6 +111,11 @@ pub fn validate(s: &Session) -> Result<(), String> {
         if media.insert(&m.id, (m.sample_rate, m.frames)).is_some() {
             return Err(format!("media id {} is used twice", m.id));
         }
+    }
+
+    let parts = s.media.iter().filter_map(|m| m.recipe.as_deref());
+    if parts.map(|r| r.secs()).sum::<f64>() > MAX_PARTS_SECS {
+        return Err("the parts of the session are longer than the format allows".into());
     }
 
     // tracks
@@ -115,6 +135,7 @@ pub fn validate(s: &Session) -> Result<(), String> {
     }
     let mut clip_ids: HashSet<&str> = HashSet::new();
     let mut clips = 0usize;
+    let mut frozen: HashSet<&str> = HashSet::new();
     for t in &s.tracks {
         if !text_ok(&t.name, MAX_NAME) || t.channels == 0 || t.channels > 256 {
             return Err(format!(
@@ -126,7 +147,15 @@ pub fn validate(s: &Session) -> Result<(), String> {
             return Err(format!("track {} has a gain or pan out of range", t.id));
         }
         if let Err(what) = crate::strip::check(&t.strip) {
-            return Err(format!("track {} has a {what} out of range", t.id));
+            return Err(format!("track {}: {what}", t.id));
+        }
+        for m in t.strip.rack.iter().filter_map(|x| x.media.as_deref()) {
+            if !s.media.iter().any(|x| x.id == m) {
+                return Err(format!(
+                    "an effect of track {} uses media {m} that is not in the session",
+                    t.id
+                ));
+            }
         }
         for k in t.strip.keys() {
             // everything ends in the master, so a key from it would always be a loop
@@ -135,6 +164,14 @@ pub fn validate(s: &Session) -> Result<(), String> {
                     "track {} is keyed by something that is not another track or bus",
                     t.id
                 ));
+            }
+        }
+        if let Some(f) = &t.frozen {
+            if t.kind != TrackKind::Audio || t.clips.is_empty() || t.strip.keys().next().is_some() {
+                return Err(format!("track {} cannot be frozen", t.id));
+            }
+            if !id_ok(f) || media.contains_key(f.as_str()) || !frozen.insert(f.as_str()) {
+                return Err(format!("track {} has a bad frozen id", t.id));
             }
         }
         if t.colour.as_deref().is_some_and(|c| !colour_ok(c)) {
@@ -341,6 +378,11 @@ pub fn validate(s: &Session) -> Result<(), String> {
 
     // the playback workspace
     let p = &s.playback;
+    if (p.page.as_deref())
+        .is_some_and(|x| x.len() > 32 || !x.bytes().all(|b| b.is_ascii_lowercase()))
+    {
+        return Err("the session names a page that cannot be".into());
+    }
     if p.queue.len() > MAX_QUEUE || p.queue.iter().any(|q| !path_ok(q)) {
         return Err("the playback queue has an invalid path or too many tracks".into());
     }

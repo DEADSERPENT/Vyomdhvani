@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 audio-types.workspace = true
+audio-dsp.workspace = true
 audio-diagnostics = { path = "../audio-diagnostics" }
 
 [dev-dependencies]

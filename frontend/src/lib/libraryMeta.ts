@@ -21,6 +21,8 @@ export interface Measured {
 export interface UserMeta {
   rating: number;
   tag: Tag | null;
+  /** Words of the user's own, for finding a sound again. */
+  tags?: string[];
 }
 
 export type Filter = "all" | Tag | "rated";
@@ -58,13 +60,16 @@ function remember(path: string, m: Measured) {
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* measured again next run */ }
 }
 
+/** A tag as it is kept: lower case, single spaces, at most 32 characters. */
+export const cleanTag = (t: string) => t.trim().replace(/[\s,]+/g, " ").toLowerCase().slice(0, 32).trim();
+
 function loadUser(): Record<string, UserMeta> {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, Partial<UserMeta>>;
     const out: Record<string, UserMeta> = {};
     for (const [p, m] of Object.entries(raw)) {
       const rating = Number(m.rating);
-      out[p] = { rating: Number.isInteger(rating) && rating >= 0 && rating <= 5 ? rating : 0, tag: TAGS.includes(m.tag as Tag) ? (m.tag as Tag) : null };
+      out[p] = { rating: Number.isInteger(rating) && rating >= 0 && rating <= 5 ? rating : 0, tag: TAGS.includes(m.tag as Tag) ? (m.tag as Tag) : null, ...(Array.isArray(m.tags) && m.tags.length ? { tags: m.tags.filter((t) => typeof t === "string").map(cleanTag).filter(Boolean) } : {}) };
     }
     return out;
   } catch {
@@ -96,6 +101,23 @@ export function setTag(path: string, tag: Tag | null) {
   const cur = state.user[path] ?? { rating: 0, tag: null };
   set({ ...state, user: { ...state.user, [path]: { ...cur, tag } } });
   persist();
+}
+
+/** Put words on a file, or take one away. */
+export function setTags(path: string, tags: string[]) {
+  const { tags: _, ...cur } = state.user[path] ?? { rating: 0, tag: null };
+  const next = [...new Set(tags.map(cleanTag).filter(Boolean))].slice(0, 24);
+  set({ ...state, user: { ...state.user, [path]: { ...cur, ...(next.length ? { tags: next } : {}) } } });
+  persist();
+}
+
+/** All the words a file can be found by: the user's own and its category. */
+export const wordsOf = (user: UserMeta | undefined): string[] => [...(user?.tag ? [user.tag.toLowerCase()] : []), ...(user?.tags ?? [])];
+/** Every word in use on these files, the most used first. */
+export function tagsInUse(paths: string[], user: Record<string, UserMeta>): { tag: string; n: number }[] {
+  const n = new Map<string, number>();
+  for (const p of paths) for (const t of wordsOf(user[p])) n.set(t, (n.get(t) ?? 0) + 1);
+  return [...n].map(([tag, n]) => ({ tag, n })).sort((a, b) => b.n - a.n || a.tag.localeCompare(b.tag));
 }
 
 // ---- measuring: one file at a time, so the interface stays quick however many files come in

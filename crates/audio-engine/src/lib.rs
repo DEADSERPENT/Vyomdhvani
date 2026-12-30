@@ -356,12 +356,20 @@ impl Engine {
         let worker = match (dec, feed) {
             (Some(dec), _) => std::thread::Builder::new()
                 .name("decoder".into())
-                .spawn(move || worker::run(dec, rs, prod, worker_shared, in_ch, out_rate)),
+                .spawn(move || {
+                    #[cfg(windows)]
+                    audio_output_wasapi::ahead_of_ordinary_work();
+                    worker::run(dec, rs, prod, worker_shared, in_ch, out_rate)
+                }),
             (None, Feed::Timeline(live)) => {
                 let live = live.clone();
                 std::thread::Builder::new()
                     .name("timeline".into())
-                    .spawn(move || worker::run_timeline(live, rs, prod, worker_shared, out_rate))
+                    .spawn(move || {
+                        #[cfg(windows)]
+                        audio_output_wasapi::ahead_of_ordinary_work();
+                        worker::run_timeline(live, rs, prod, worker_shared, out_rate)
+                    })
             }
             (None, Feed::File(_)) => unreachable!("a file feed always has a decoder"),
         }

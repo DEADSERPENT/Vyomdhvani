@@ -96,6 +96,9 @@ pub fn check(s: &Session, base: Option<&Path>) -> Vec<(String, Status)> {
     s.media
         .iter()
         .map(|m| {
+            if m.recipe.is_some() {
+                return (m.id.clone(), Status::Found);
+            }
             let found = if Path::new(&m.path).is_file() {
                 Some((PathBuf::from(&m.path), false))
             } else {
@@ -423,7 +426,8 @@ pub fn consolidate(
     // absolute without resolving links, so the stored paths are the ordinary ones, not the verbatim `\?\` form
     let abs_dest = std::path::absolute(dest_dir).map_err(|e| e.to_string())?;
     let media_dir = abs_dest.join("Media");
-    let mut sources: Vec<PathBuf> = s.media.iter().map(|m| PathBuf::from(&m.path)).collect();
+    let files = s.media.iter().filter(|m| m.recipe.is_none());
+    let mut sources: Vec<PathBuf> = files.map(|m| PathBuf::from(&m.path)).collect();
     sources.extend(s.playback.queue.iter().map(PathBuf::from));
     let (map, report) = collect(&sources, &media_dir)?;
     let moved = |p: &str| -> Option<PathBuf> {
@@ -448,7 +452,7 @@ pub fn consolidate(
         }
     }
     out.playback.queue_relative = rel;
-    let file = abs_dest.join(format!("{file_stem}.vydsession"));
+    let file = abs_dest.join(format!("{file_stem}.vyom"));
     crate::save(&file, &out)?;
     Ok((file, out, report))
 }

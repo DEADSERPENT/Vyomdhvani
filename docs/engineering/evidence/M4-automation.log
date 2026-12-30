@@ -1,0 +1,127 @@
+Automation in the real application, 28 Dec 2026 (frontend/scripts/automation-real.mjs). Levels of a 400 Hz tone and first changed frames read back from the exported files.
+pass  a click in the lane is a point in the session  ([{"target":{"track":"t-2","param":"fx.eq.2.gain"},"points":[{"frame":96000,"value":12.3,"curve":"linear"}]}])
+pass  an EQ band rises 12 dB as drawn  (0.00 / 6.11 / 12.00)
+pass  fx.input of the track changes on the sample it is drawn at  (100003, drawn at 100003)
+pass  gain of the track changes on the sample it is drawn at  (100003, drawn at 100003)
+pass  fx.eq.2.gain of the master changes on the sample it is drawn at  (100003, drawn at 100003)
+pass  gain of the master changes on the sample it is drawn at  (100003, drawn at 100003)
+pass  a send goes down 24 dB as drawn  (0.00 / -12.00 / -24.00)
+pass  saved and reopened with the same lanes
+pass  and the same sound
+pass  it plays with no underruns  (0)
+pass  an automated track can be deleted, and its lanes go with it
+pass  one undo brings them back
+
+The maths: cargo test --release -p audio-timeline --test automation
+test a_jump_into_the_middle_lands_on_the_settings_of_that_place ... ok
+test a_moving_filter_adds_no_tones_of_its_own ... moving EQ: worst added tone -85.6 dB below the signal
+test a_repeat_that_grows_by_automation_is_let_out_to_its_end ... ok
+test automated_strip_cost ... one full strip: 2.22 % of real time still, 3.81 % with all 36 settings moving
+test everything_moving_at_once_sounds_the_same_in_blocks_of_any_size ... ok
+test gate_rg14_automation_lands_on_its_own_sample_live_and_offline ... ok
+test levels_move_exactly_as_drawn_even_behind_a_limiter ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s
+
+The screen in three window sizes: frontend/scripts/automation-check.mjs
+pass  1659x960: A opens the level of the track  (t-2:gain)
+pass  1659x960: the list has the channel and every section of the strip  (Channel:3 Input:2 Gate (off):5 EQ (off):11 Compressor (off):7 Delay (off):3 Reverb (off):4 Limiter (off):2)
+pass  1659x960: a section that is off says so
+pass  1659x960: the lane takes the setting chosen  (400 Hz)
+pass  1659x960: two clicks, two points, and the last is selected  (8.97 kHz · 75.00 s)
+pass  1659x960: the shape of the selected point changes
+pass  1659x960: another lane opens under it, for something else  (t-2:fx.eq.2.freq,t-2:gain)
+pass  1659x960: the buses and the master have theirs  (Master)
+pass  1659x960: the master opens with its level alone in its channel  (gain)
+pass  1659x960: everything fits, and the last lane can be scrolled to  ({"over":[],"end":true,"body":true})
+pass  1659x960: accessibility rules
+pass  1659x960: closed and opened again, the automation is still there  (t-2:fx.eq.2.freq 2 points)
+pass  1659x960: a double click removes a point  (1 point)
+pass  1659x960: Clear takes it all away  (400 Hz)
+pass  1659x960: no errors on the page
+pass  1280x720: A opens the level of the track  (t-2:gain)
+pass  1280x720: the list has the channel and every section of the strip  (Channel:3 Input:2 Gate (off):5 EQ (off):11 Compressor (off):7 Delay (off):3 Reverb (off):4 Limiter (off):2)
+pass  1280x720: a section that is off says so
+pass  1280x720: the lane takes the setting chosen  (400 Hz)
+pass  1280x720: two clicks, two points, and the last is selected  (8.97 kHz · 75.00 s)
+pass  1280x720: the shape of the selected point changes
+pass  1280x720: another lane opens under it, for something else  (t-2:fx.eq.2.freq,t-2:gain)
+pass  1280x720: the buses and the master have theirs  (Master)
+pass  1280x720: the master opens with its level alone in its channel  (gain)
+pass  1280x720: everything fits, and the last lane can be scrolled to  ({"over":[],"end":true,"body":true})
+pass  1280x720: accessibility rules
+pass  1280x720: closed and opened again, the automation is still there  (t-2:fx.eq.2.freq 2 points)
+pass  1280x720: a double click removes a point  (1 point)
+pass  1280x720: Clear takes it all away  (400 Hz)
+pass  1280x720: no errors on the page
+pass  1100x620: A opens the level of the track  (t-2:gain)
+pass  1100x620: the list has the channel and every section of the strip  (Channel:3 Input:2 Gate (off):5 EQ (off):11 Compressor (off):7 Delay (off):3 Reverb (off):4 Limiter (off):2)
+pass  1100x620: a section that is off says so
+pass  1100x620: the lane takes the setting chosen  (400 Hz)
+pass  1100x620: two clicks, two points, and the last is selected  (8.97 kHz · 75.00 s)
+pass  1100x620: the shape of the selected point changes
+pass  1100x620: another lane opens under it, for something else  (t-2:fx.eq.2.freq,t-2:gain)
+pass  1100x620: the buses and the master have theirs  (Master)
+pass  1100x620: the master opens with its level alone in its channel  (gain)
+pass  1100x620: everything fits, and the last lane can be scrolled to  ({"over":[],"end":true,"body":true})
+pass  1100x620: accessibility rules
+pass  1100x620: closed and opened again, the automation is still there  (t-2:fx.eq.2.freq 2 points)
+pass  1100x620: a double click removes a point  (1 point)
+pass  1100x620: Clear takes it all away  (400 Hz)
+pass  1100x620: no errors on the page
+
+Real music in the real application, 28 Dec 2026 (frontend/scripts/automation-music.mjs): 40 s from the middle of each of 13 songs, then four whole songs together.
+pass  song 1: the ride is the one drawn  (-147 dB left over)
+pass  song 1: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -355 dB left over)
+pass  song 1: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 1: the sweep takes the bass away  (-29.1 to -63.8 dB under 60 Hz)
+pass  song 2: the ride is the one drawn  (-147 dB left over)
+pass  song 2: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -353 dB left over)
+pass  song 2: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 2: the sweep takes the bass away  (-26.3 to -59.4 dB under 60 Hz)
+pass  song 3: the ride is the one drawn  (-147 dB left over)
+pass  song 3: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -356 dB left over)
+pass  song 3: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 3: the sweep takes the bass away  (-33 to -62.3 dB under 60 Hz)
+pass  song 4: the ride is the one drawn  (-147 dB left over)
+pass  song 4: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -353 dB left over)
+pass  song 4: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 4: the sweep takes the bass away  (-24.8 to -59.6 dB under 60 Hz)
+pass  song 5: the ride is the one drawn  (-147 dB left over)
+pass  song 5: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -350 dB left over)
+pass  song 5: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 5: the sweep takes the bass away  (-35.3 to -61.5 dB under 60 Hz)
+pass  song 6: the ride is the one drawn  (-147 dB left over)
+pass  song 6: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -350 dB left over)
+pass  song 6: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 6: the sweep takes the bass away  (-23.4 to -64.9 dB under 60 Hz)
+pass  song 7: the ride is the one drawn  (-147 dB left over)
+pass  song 7: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -353 dB left over)
+pass  song 7: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 7: the sweep takes the bass away  (-27.2 to -61 dB under 60 Hz)
+pass  song 8: the ride is the one drawn  (-147 dB left over)
+pass  song 8: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -354 dB left over)
+pass  song 8: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 8: the sweep takes the bass away  (-24.7 to -54.7 dB under 60 Hz)
+pass  song 9: the ride is the one drawn  (-147 dB left over)
+pass  song 9: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -353 dB left over)
+pass  song 9: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 9: the sweep takes the bass away  (-21.4 to -59.6 dB under 60 Hz)
+pass  song 10: the ride is the one drawn  (-147 dB left over)
+pass  song 10: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -348 dB left over)
+pass  song 10: true peaks follow the ceiling  (-1.1 / -8.2 dBTP for -1 / -8)
+pass  song 10: the sweep takes the bass away  (-23.9 to -60.8 dB under 60 Hz)
+pass  song 11: the ride is the one drawn  (-147 dB left over)
+pass  song 11: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -353 dB left over)
+pass  song 11: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 11: the sweep takes the bass away  (-18.1 to -56.5 dB under 60 Hz)
+pass  song 12: the ride is the one drawn  (-147 dB left over)
+pass  song 12: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -355 dB left over)
+pass  song 12: true peaks follow the ceiling  (-1.2 / -8.2 dBTP for -1 / -8)
+pass  song 12: the sweep takes the bass away  (-31.5 to -56.6 dB under 60 Hz)
+pass  song 13: the ride is the one drawn  (-147 dB left over)
+pass  song 13: the EQ moves on its sample and sounds as if set by hand  (frame 960003, drawn at 960003; -345 dB left over)
+pass  song 13: true peaks follow the ceiling  (-1.1 / -8 dBTP for -1 / -8)
+pass  song 13: the sweep takes the bass away  (-25 to -65 dB under 60 Hz)
+pass  4 whole songs mix with 34 lanes moving  (360 s of music)
+pass  saved, reopened and exported again, every sample is the same  (-1)
+pass  36 s of playing with two jumps, no underruns  (0, )

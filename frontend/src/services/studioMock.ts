@@ -1,7 +1,11 @@
 // Browser-preview stand-in for the studio commands: the same edits and undo as the host, on an in-memory session, with a
 // synthetic waveform per file. It produces no audio. Used when the interface runs outside Tauri, and by the tests.
 
-import { busesFor, defaultStrip, keySources, type BusFx, type StudioStrip } from "../lib/studio";
+import { busesFor, defaultStrip, findClip, keySources, spare, type BusFx, type StudioStrip } from "../lib/studio";
+import { laneRange } from "../lib/automation";
+import { effectOf } from "../lib/effects";
+import { patternSecs, type Recipe } from "../lib/instruments";
+import type { Tone, ToneSubject } from "../lib/tone";
 import type { StudioClip, StudioDoc, StudioOp, StudioTrack } from "../lib/studio";
 
 const RATE = 48_000;
@@ -45,7 +49,7 @@ function recallScene(k: Kept) {
     const t = doc.tracks.find((x) => x.id === c.id);
     if (!t) continue;
     Object.assign(t, c, { output: has(c.output) ? c.output : null, sends: c.sends.filter((s) => has(s.target)) });
-    for (const s of [t.strip?.gate, t.strip?.comp]) if (s?.key && !has(s.key)) { s.key = null; s.enabled = false; }
+    for (const s of [t.strip?.gate, t.strip?.comp, ...(t.strip?.rack ?? [])]) if (s?.key && !has(s.key)) { s.key = null; s.enabled = false; }
   }
   const known = k.channels.map((c) => c.id), least = (g: StudioDoc["groups"][number]) => g.members.length >= (g.kind === "link" ? 2 : 1);
   doc.groups = [
@@ -80,6 +84,7 @@ function view(): StudioDoc {
 const find = (cid: string) => {
   for (const t of doc.tracks) {
     const c = t.clips.find((x) => x.id === cid);
+    if (c && t.frozen) throw new Error(`${t.name} is frozen. Unfreeze it to change it`);
     if (c) return { t, c };
   }
   throw new Error(`there is no clip ${cid}`);
@@ -92,7 +97,7 @@ const leave = (ids: string[], only?: "vca" | "link", keep?: string) => {
 };
 /** Let go of a channel that keyed others: what it controlled is switched off, as in the host. */
 const releaseKey = (gone: string) => {
-  for (const { strip } of doc.tracks) if (strip) for (const p of [strip.gate, strip.comp]) if (p.key === gone) { p.key = null; p.enabled = false; }
+  for (const { strip } of doc.tracks) if (strip) for (const p of [strip.gate, strip.comp, ...(strip.rack ?? [])]) if (p.key === gone) { p.key = null; p.enabled = false; }
 };
 const numbered = (base: string) => { let k = 1; while (doc.tracks.some((t) => t.name === `${base} ${k}`) || doc.groups.some((g) => g.name === `${base} ${k}`)) k++; return `${base} ${k}`; };
 
@@ -103,6 +108,7 @@ function applyOp(o: StudioOp) {
       if (o.at <= c.start || o.at >= c.start + c.length) throw new Error("the cut has to fall inside the clip");
       const first = o.at - c.start;
       const right: StudioClip = { ...c, id: id("c"), start: o.at, offset: c.offset + first, length: c.length - first, fadeIn: 0, fadeOut: Math.min(c.fadeOut, c.length - first) };
+      if (c.reversed) { right.offset = c.offset; c.offset += right.length; }
       c.length = first; c.fadeOut = 0; c.fadeIn = Math.min(c.fadeIn, first);
       t.clips.splice(t.clips.indexOf(c) + 1, 0, right);
       return "Split clip";
@@ -110,9 +116,10 @@ function applyOp(o: StudioOp) {
     case "trim": {
       const { c } = find(o.clip);
       if (o.end <= o.start) throw new Error("a clip needs a length");
-      if (o.start < c.start - c.offset) throw new Error("that is before the start of the audio");
       const m = doc.media.find((x) => x.id === c.media)!;
-      const off = c.offset + o.start - c.start;
+      if (o.start < c.start - spare(c, m.frames).before) throw new Error("that is before the start of the audio");
+      const off = c.reversed ? c.offset + c.start + c.length - o.end : c.offset + o.start - c.start;
+      if (off < 0) throw new Error("that is past the end of the audio");
       if (off + (o.end - o.start) > m.frames) throw new Error("that is past the end of the audio");
       c.offset = off; c.start = o.start; c.length = o.end - o.start; c.fadeIn = Math.min(c.fadeIn, c.length); c.fadeOut = Math.min(c.fadeOut, c.length);
       return "Trim clip";
@@ -141,6 +148,13 @@ function applyOp(o: StudioOp) {
       if (o.fadeIn > c.length || o.fadeOut > c.length) throw new Error("a fade longer than the clip");
       c.fadeIn = o.fadeIn; c.fadeOut = o.fadeOut;
       return "Clip fades";
+    }
+    case "reverse": { const { c } = find(o.clip); if (c.reversed) delete c.reversed; else c.reversed = true; return "Reverse clip"; }
+    case "freeze": {
+      const t = doc.tracks.find((x) => x.id === o.id);
+      if (!t?.clips.length) throw new Error("only a track with clips can be frozen");
+      if (o.on) t.frozen = `f-${++n}`; else delete t.frozen;
+      return `${o.on ? "Freeze" : "Unfreeze"} ${t.name}`;
     }
     case "mute": { find(o.clip).c.mute = o.mute; return o.mute ? "Mute clip" : "Unmute clip"; }
     case "crossfade": {
@@ -177,18 +191,21 @@ function applyOp(o: StudioOp) {
     case "setStrip": {
       const t = doc.tracks.find((x) => x.id === o.id);
       if (!t) throw new Error(`there is no track ${o.id}`);
-      const keys = [o.strip.gate.key, o.strip.comp.key].filter((k) => k !== null);
+      if (t.frozen) throw new Error(`${t.name} is frozen. Unfreeze it to change it`);
+      const keys = [o.strip.gate.key, o.strip.comp.key, ...(o.strip.rack ?? []).map((x) => x.key)].filter((k) => !!k);
       if (keys.some((k) => !keySources(doc, t.id).some((x) => x.id === k))) throw new Error("the routing has a loop");
       t.strip = o.strip;
+      doc.automation = doc.automation.filter((l) => l.target.track !== t.id || !l.target.param.startsWith("rack.") || laneRange(t, l.target.param));
       return "Channel strip";
     }
     case "removeTrack": {
       const i = doc.tracks.findIndex((x) => x.id === o.id && x.kind === "audio");
       if (i < 0) throw new Error("only audio tracks can be removed here");
       doc.tracks.splice(i, 1); leave([o.id]); releaseKey(o.id);
+      doc.automation = doc.automation.filter((l) => l.target.track !== o.id);
       return "Delete track";
     }
-    case "tempo": doc.tempo[0] = { frame: 0, bpm: o.bpm, numerator: o.numerator, denominator: o.denominator }; return "Change tempo";
+    case "tempo": for (const m of doc.media) if (m.recipe) setPart(m, { ...m.recipe, bpm: o.bpm }); doc.tempo[0] = { frame: 0, bpm: o.bpm, numerator: o.numerator, denominator: o.denominator }; return "Change tempo";
     case "addBus": {
       const audio = doc.tracks.filter((t) => t.kind === "audio").length;
       const buses = doc.tracks.filter((t) => t.kind === "bus").length;
@@ -199,7 +216,7 @@ function applyOp(o: StudioOp) {
       const i = doc.tracks.findIndex((x) => x.id === o.id && x.kind === "bus");
       if (i < 0) throw new Error("that is not a bus");
       for (const t of doc.tracks) { if (t.output === o.id) t.output = null; t.sends = t.sends.filter((s) => s.target !== o.id); }
-      doc.automation = doc.automation.filter((l) => l.target.track !== o.id);
+      doc.automation = doc.automation.filter((l) => l.target.track !== o.id && l.target.param !== `send.${o.id}`);
       for (const t of doc.tracks) if (t.folder === o.id) t.folder = null;
       doc.tracks.splice(i, 1); leave([o.id]); releaseKey(o.id);
       return "Delete bus";
@@ -226,17 +243,23 @@ function applyOp(o: StudioOp) {
       const t = doc.tracks.find((x) => x.id === o.id);
       if (!t) throw new Error(`there is no track ${o.id}`);
       t.sends = t.sends.filter((x) => x.target !== o.target);
+      doc.automation = doc.automation.filter((l) => l.target.track !== o.id || l.target.param !== `send.${o.target}`);
       return "Remove send";
     }
     case "lane": {
+      const t = doc.tracks.find((x) => x.id === o.track);
+      if (!t) throw new Error(`there is no track ${o.track}`);
+      const range = laneRange(t, o.param);
+      if (!range) throw new Error(o.param.startsWith("send.") ? `${t.name} has no send to ${o.param.slice(5)}` : `${o.param} cannot be automated`);
       const pts = [...o.points].sort((a, b) => a.frame - b.frame).filter((p, i, all) => i === 0 || p.frame !== all[i - 1].frame)
-        .map((p) => ({ ...p, value: o.param === "gain" ? Math.max(-150, Math.min(24, p.value)) : o.param === "pan" ? Math.max(-1, Math.min(1, p.value)) : p.value >= 0.5 ? 1 : 0 }));
+        .map((p) => ({ ...p, value: o.param === "mute" ? (p.value >= 0.5 ? 1 : 0) : Math.max(range[0], Math.min(range[1], p.value)) }));
       const i = doc.automation.findIndex((l) => l.target.track === o.track && l.target.param === o.param);
       if (pts.length === 0) { if (i >= 0) doc.automation.splice(i, 1); }
       else if (i >= 0) doc.automation[i].points = pts;
       else doc.automation.push({ target: { track: o.track, param: o.param }, points: pts });
-      return `Automate ${o.param}`;
+      return "Automation";
     }
+    case "lanes": for (const l of o.lanes) applyOp({ op: "lane", ...l }); return "Record automation";
     case "addMarker": {
       let k = 1; while (doc.markers.some((m) => m.id === `k-${k}`)) k++;
       doc.markers.push({ id: `k-${k}`, name: o.name ?? `Marker ${doc.markers.length + 1}`, frame: o.frame });
@@ -358,8 +381,43 @@ function applyOp(o: StudioOp) {
   }
 }
 
+/** Give a piece of audio a part; clips that played all of it still do. */
+function setPart(m: StudioDoc["media"][number], recipe: Recipe) {
+  const was = m.frames;
+  m.recipe = recipe;
+  m.frames = Math.round((patternSecs(recipe) + 0.4) * RATE);
+  for (const c of [...doc.tracks, ...doc.playlists].flatMap((t) => t.clips)) if (c.media === m.id) { c.length = c.offset === 0 && c.length === was ? m.frames : Math.min(c.length, m.frames - Math.min(c.offset, m.frames - 1)); c.offset = Math.min(c.offset, m.frames - c.length); }
+}
+
+/** The peaks of a part: a hit for each of its notes. */
+function partPeaks(r: Recipe, from: number, to: number, buckets: number): number[] {
+  const step = 60 / (r.bpm * r.pattern.perBeat), whole = r.pattern.steps * step;
+  const on = Array.from({ length: Math.min(r.pattern.repeats, 64) }, (_, k) => r.pattern.notes.map((x) => ({ at: k * whole + x.step * step, len: x.length * step, v: x.velocity }))).flat();
+  return Array.from({ length: buckets }, (_, b) => {
+    const t = (from + ((b + 0.5) * (to - from)) / buckets) / RATE;
+    const a = Math.min(0.95, on.reduce((m, x) => Math.max(m, t >= x.at ? x.v * 0.8 * Math.exp(-Math.max(0, t - x.at - x.len * 0.5) * 9) : 0), 0));
+    return [-a, a * 0.96];
+  }).flat();
+}
+
+/** A made-up tone, the same each time for the same sound. */
+function tone(of: ToneSubject, other: ToneSubject | null, side: boolean): Tone {
+  const nameOf = (s: ToneSubject) => (s.kind === "file" ? name(s.path) : doc.tracks.find((t) => t.id === s.id)?.name ?? "");
+  const centres = Array.from({ length: 120 }, (_, i) => 20 * 2 ** ((i + 0.5) / 12));
+  const levels = (s: ToneSubject) => { const h = hash(nameOf(s)) % 97; return centres.map((f, i) => -34 - 3.6 * Math.max(0, Math.log2(f / 110)) - 5 * Math.max(0, Math.log2(70 / f)) + 3 * Math.sin(i * 0.17 + h) + 2 * Math.sin(i * 0.61 + h * 2) - (side ? 12 : 0)); };
+  const a = levels(of);
+  return {
+    name: nameOf(of), centres, levels: a, alike: centres.map((f, i) => Math.max(-0.4, Math.min(1, 1.05 - Math.log2(f / 40) * 0.11 + 0.12 * Math.sin(i * 0.5)))),
+    peaks: [{ hz: 98, db: -28.4, over: 9.1 }, { hz: 440.2, db: -36.9, over: 7.4 }, { hz: 3140, db: -47.2, over: 6.2 }],
+    moves: [{ what: "rumble", hz: 42, gainDb: 0, q: 0.7 }, { what: "tooMuch", hz: 310, gainDb: -3.2, q: 1.1 }, { what: "ring", hz: 3140, gainDb: -5, q: 8 }],
+    other: other && { name: nameOf(other), levels: levels(other), toMatch: Array.from({ length: 31 }, (_, i) => Math.round(50 * Math.sin(i * 0.35 + (hash(nameOf(other)) % 7))) / 10), hides: [{ fromHz: 180, toHz: 420, share: 0.62, over: 11 }], hidden: [{ fromHz: 2400, toHz: 3900, share: 0.31, over: 8 }] },
+  };
+}
+
 /** Peaks for a synthetic file: a phrase-like envelope with bursts, from a seed per file. */
 function peaks(media: string, from: number, to: number, buckets: number): number[] {
+  const part = doc.media.find((m) => m.id === media)?.recipe;
+  if (part) return partPeaks(part, from, to, buckets);
   const seed = seeds.get(media) ?? hash(media);
   const out: number[] = [];
   const span = (to - from) / buckets;
@@ -417,17 +475,66 @@ export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
     }
     case "studio_import": {
       const paths = a.paths as string[];
-      const at = typeof a.at === "number" ? a.at : 0;
+      let at = typeof a.at === "number" ? a.at : 0;
+      const onto = doc.tracks.find((t) => t.id === a.track && t.kind === "audio" && !t.frozen);
       commit(paths.length === 1 ? `Import ${name(paths[0])}` : `Import ${paths.length} files`, () => {
         for (const p of paths) {
           const mid = id("m");
           const frames = RATE * (45 + (hash(p) % 120));
           seeds.set(mid, hash(p) % 1000);
           doc.media.push({ id: mid, path: p, sampleRate: RATE, channels: 2, frames });
+          if (onto) { onto.clips.push({ id: id("c"), media: mid, start: at, offset: 0, length: frames, gainDb: 0, fadeIn: 0, fadeOut: 0, mute: false }); at += frames; continue; }
           const audio = doc.tracks.filter((t) => t.kind === "audio").length;
           doc.tracks.splice(audio, 0, { id: id("t"), name: name(p), kind: "audio", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: COLOURS[audio % COLOURS.length], output: null, sends: [], clips: [{ id: id("c"), media: mid, start: at, offset: 0, length: frames, gainDb: 0, fadeIn: 0, fadeOut: 0, mute: false }] });
         }
       });
+      return view();
+    }
+    case "studio_ride": return null;
+    case "studio_part": {
+      const e = a.edit as { clip?: string; alone?: boolean; track?: string; at?: number; recipe: Recipe };
+      const recipe: Recipe = { ...JSON.parse(JSON.stringify(e.recipe)), bpm: doc.tempo[0].bpm };
+      let clip = e.clip ?? "";
+      if (e.clip) {
+        const { c } = find(e.clip);
+        const old = doc.media.find((m) => m.id === c.media);
+        if (!old?.recipe) throw new Error("that clip plays a recording and not a part");
+        if (JSON.stringify(old.recipe) === JSON.stringify(recipe)) return { studio: view(), clip };
+        commit("Change part", () => {
+          if (e.alone && doc.tracks.some((t) => t.clips.some((x) => x.media === old.id && x.id !== c.id))) {
+            const m = { ...old, id: id("part") }, now = findClip(doc, c.id)!.clip;
+            doc.media.push(m); now.media = m.id; setPart(m, recipe);
+          } else setPart(doc.media.find((m) => m.id === old.id)!, recipe);
+        });
+      } else commit("Add part", () => {
+        const m = { id: id("part"), path: "", sampleRate: RATE, channels: 2, frames: 0 };
+        doc.media.push(m); setPart(m, recipe);
+        const c: StudioClip = { id: id("c"), media: m.id, start: e.at ?? 0, offset: 0, length: m.frames, gainDb: 0, fadeIn: 0, fadeOut: 0, mute: false };
+        clip = c.id;
+        const on = doc.tracks.find((t) => t.id === e.track && t.kind === "audio"), audio = doc.tracks.filter((t) => t.kind === "audio").length;
+        if (on) on.clips.push(c);
+        else doc.tracks.splice(audio, 0, { id: id("t"), name: recipe.name || `Track ${audio + 1}`, kind: "audio", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: COLOURS[audio % COLOURS.length], output: null, sends: [], clips: [c] });
+      });
+      return { studio: view(), clip };
+    }
+    case "studio_bounce": {
+      const t = doc.tracks.find((x) => x.id === a.id);
+      if (!t || t.kind === "master") throw new Error("The master is bounced with Export");
+      commit(`Bounce ${t.name}`, () => {
+        const s = doc.tracks.find((x) => x.id === t.id)!, mid = id("m"), start = Math.min(...s.clips.map((c) => c.start)), length = Math.max(...s.clips.map((c) => c.start + c.length)) - start;
+        doc.media.push({ id: mid, path: `C:\\Demo\\${s.name} bounce 1.wav`, sampleRate: RATE, channels: 2, frames: length });
+        doc.tracks.splice(doc.tracks.indexOf(s) + 1, 0, { ...s, id: id("t"), name: `${s.name} bounce`, strip: undefined, frozen: undefined, clips: [{ id: id("c"), media: mid, start, offset: 0, length, gainDb: 0, fadeIn: 0, fadeOut: 0, mute: false }] });
+        s.mute = true;
+      });
+      return view();
+    }
+    case "studio_tone": return tone(a.of as ToneSubject, a.other as ToneSubject | null, a.part === "side");
+    case "audition": { const w = a.what as { kind: string; recipe?: Recipe } | null; return !w ? 0 : w.kind === "file" ? 45 : w.kind === "note" ? 1 : patternSecs(w.recipe!) + 0.4; }
+    case "studio_load_into": {
+      const x = doc.tracks.find((t) => t.id === a.track)?.strip?.rack?.find((e) => e.id === a.insert);
+      if (!x) throw new Error("that effect is no longer on the channel");
+      const p = String(a.path);
+      commit(`Impulse response ${name(p)}`, () => { const mid = id("m"); doc.media.push({ id: mid, path: p, sampleRate: RATE, channels: 2, frames: RATE * 3 }); x.media = mid; });
       return view();
     }
     case "studio_do": {
@@ -450,13 +557,16 @@ export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
       doc.tracks.forEach((tr, i) => { if (!tr.mute) out[tr.id] = Math.min(0.95, 0.12 + 0.5 * Math.abs(Math.sin(t * (1.3 + i * 0.37)) * Math.sin(t * 0.7 + i))); });
       out.master = 0.8 * Math.abs(Math.sin(t * 1.1)) + 0.1;
       for (const [id, v] of Object.entries(out)) { out[`${id}:l`] = v; out[`${id}:r`] = v * 0.8; }
-      for (const { id, strip } of doc.tracks) { if (strip?.gate.enabled) out[`${id}:gate`] = 12.5; if (strip?.comp.enabled) out[`${id}:gr`] = 12.5; }
+      for (const { id, strip } of doc.tracks) {
+        for (const x of strip?.rack ?? []) if (x.enabled) out[`${id}:rack.${x.id}`] = effectOf(x.kind).group === "Dynamics" ? 6.5 : 0;
+        if (strip?.gate.enabled) out[`${id}:gate`] = 12.5; if (strip?.comp.enabled) out[`${id}:gr`] = 12.5; }
       return out;
     }
     case "studio_waveform": return peaks(String(a.media), Number(a.from), Number(a.to), Number(a.buckets));
     case "studio_new": doc = fresh(); past = []; future = []; saved = 0; return view();
-    case "studio_save": doc.path = String(a.path); doc.name = name(String(a.path)).replace(/\.vydsession$/, ""); saved = past.length; return view();
-    case "studio_open": doc.path = String(a.path); return view();
+    case "project_save": doc.path = String(a.path); doc.name = name(String(a.path)).replace(/\.(vyom|vydsession)$/, ""); saved = past.length; return view();
+    case "project_keep": return JSON.stringify(doc);
+    case "project_open": doc = { ...(JSON.parse(String(a.kept)) as StudioDoc), path: String(a.path) }; past = []; future = []; saved = 0; return view();
     case "studio_prepare": {
       const v = view();
       return { path: "Timeline", name: v.name, codec: "Timeline", sampleRate: RATE, channels: 2, layout: "stereo", bits: null, durationSecs: v.end / RATE, outputRate: RATE, outputLayout: "stereo" };

@@ -1,20 +1,22 @@
-import { AudioLines, Copy, Circle, Crosshair, FileOutput, FilePlus2, Flag, FolderOpen, Minus, MousePointer2, Plus, Rows3, Save, Scissors, VolumeX, Waypoints, X } from "lucide-react";
+import { ArrowLeftRight, AudioLines, Copy, Circle, Crosshair, FileOutput, FilePlus2, Flag, FolderOpen, Minus, MousePointer2, Plus, Rows3, Save, Scissors, Snowflake, VolumeX, Waypoints, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { InspectorPage, InspectorToggle, useInspector } from "../components/Inspector";
+import { Analyse } from "../components/Analyse";
 import { ClipEditor, ClipEditorHeader, type EditorMode } from "../components/ClipEditor";
+import { AddPart, PartEditor } from "../components/PartEditor";
+import { SoundBrowser } from "../components/SoundBrowser";
 import { GroupKey } from "../components/Groups";
 import { AddBusKey, Mixer } from "../components/Mixer";
 import { MixStudio } from "../components/MixStudio";
 import { Routing } from "../components/Routing";
 import { ScenesKey } from "../components/Scenes";
-import { HEAD_W, MAX_PPS, MIN_PPS, RULER_H, Timeline, type Tool } from "../components/Timeline";
+import { HEAD_W, MAX_PPS, MIN_PPS, OTHERS_H, RULER_H, Timeline, type Tool } from "../components/Timeline";
 import { Panel, Segmented, Spec } from "../components/ui";
+import { AUTO_MODES } from "../lib/ride";
 import { actions, notify, store, useStore, remember, remembered } from "../lib/store";
 import {
-  channelChoices, findClip, fmtBars, fmtClock, fmtSpan, GRIDS, nextClip, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
+  channelChoices, findClip, fmtBars, fmtClock, fmtSpan, GRIDS, mediaName, nextClip, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
 } from "../lib/studio";
-
-const stem = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.[^.]+$/, "");
 
 /** Where the playhead is, in bars and as a clock: the engine's position while it plays the timeline, else the placed cursor. */
 function useFrame(doc: StudioDoc) {
@@ -93,12 +95,14 @@ function ClipInspector({ doc, clip, track }: { doc: StudioDoc; clip: StudioClip;
     </label>
   );
   return (
-    <Panel title="Clip" aside={<span className="label num">{track.name}</span>} bodyClass="px-3.5 py-3">
-      <div className="display mb-2 truncate text-[24px] leading-none text-bone" title={media?.path}>{stem(media?.path ?? clip.media)}</div>
+    <Panel title={media?.recipe ? "Part" : "Clip"} aside={<span className="label num">{track.name}</span>} bodyClass="px-3.5 py-3">
+      {track.frozen && <button type="button" className="btn btn-sm mb-3 w-full justify-center" onClick={() => void actions.studioFreeze(track.id, false)} title="A frozen track plays its worked-out sound. Unfreeze it to change its clips"><Snowflake size={11} /> Unfreeze {track.name}</button>}
+      <div inert={!!track.frozen} className={track.frozen ? "opacity-60" : undefined}>
+      <div className="display mb-2 truncate text-[24px] leading-none text-bone" title={media?.path || undefined}>{mediaName(media)}</div>
       <dl className="m-0">
         <Spec k="Starts at" v={<span className="num">{fmtBars(doc, clip.start)} · {fmtClock(clip.start, rate)}</span>} />
         <Spec k="Length" v={<span className="num">{fmtSpan(clip.length, rate)}</span>} />
-        <Spec k="From the file" v={<span className="num">{fmtClock(clip.offset, rate)}</span>} />
+        <Spec k={media?.recipe ? "From its start" : "From the file"} v={<span className="num">{fmtClock(clip.offset, rate)}</span>} />
       </dl>
       <div className="mt-3">
         <div className="label mb-1.5 flex justify-between"><span>Clip gain</span><span className="num text-bone">{shown > 0 ? "+" : shown < 0 ? "−" : ""}{Math.abs(shown).toFixed(1)} dB</span></div>
@@ -116,12 +120,14 @@ function ClipInspector({ doc, clip, track }: { doc: StudioDoc; clip: StudioClip;
       </dl>
       <div className="mt-3 flex flex-wrap gap-1.5">
         <button type="button" className="btn btn-sm" onClick={() => splitAtPlayhead()} title="Split at the playhead (S)"><Scissors size={11} /> Split</button>
-        <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "duplicate", clip: clip.id, at: clip.start + clip.length }, (d) => d.tracks.flatMap((t) => t.clips).find((c) => c.start === clip.start + clip.length && c.media === clip.media && c.id !== clip.id)?.id ?? clip.id)} title="Duplicate after this clip (Ctrl+D)"><Copy size={11} /> Duplicate</button>
+        <button type="button" className="btn btn-sm" onClick={() => actions.studioRepeat(clip.id)} title="Duplicate after this clip (Ctrl+D)"><Copy size={11} /> Duplicate</button>
         <button type="button" className="btn btn-sm" aria-pressed={clip.mute} onClick={() => void actions.studioOp({ op: "mute", clip: clip.id, mute: !clip.mute })} title="Mute this clip (M)"><VolumeX size={11} /> Mute</button>
+        <button type="button" className="btn btn-sm" aria-pressed={!!clip.reversed} onClick={() => void actions.studioOp({ op: "reverse", clip: clip.id })} title="Play this clip backwards (R)"><ArrowLeftRight size={11} /> Reverse</button>
         <button type="button" className="btn btn-sm" disabled={!next} onClick={() => next && crossfadeWithNext(doc, clip, next)} title="Crossfade into the next clip on this track (X)"><Waypoints size={11} /> Crossfade</button>
         <button type="button" className="btn btn-sm btn-danger" onClick={() => void actions.studioOp({ op: "delete", clip: clip.id })} title="Delete this clip (Delete)">Delete</button>
       </div>
       {missing && <div className="mt-3 rounded-[3px] border border-oxide-dim bg-oxide-tint px-2.5 py-2 text-[11.5px] leading-[1.45] text-amber">The audio file is not where the session says. This clip is silent until it is found again.</div>}
+      </div>
     </Panel>
   );
 }
@@ -133,12 +139,22 @@ function crossfadeWithNext(doc: StudioDoc, clip: StudioClip, next: StudioClip) {
   void actions.studioOp({ op: "crossfade", first: clip.id, second: next.id, length });
 }
 
+/** What a move of a control does to its automation while the timeline plays. */
+function AutoMode() {
+  const mode = useStore((s) => s.autoMode), writing = useStore((s) => Object.keys(s.rides).length > 0);
+  return (
+    <select className="field auto-mode" data-mode={mode} data-writing={writing} aria-label="Automation mode" title={`Automation: ${AUTO_MODES.find((m) => m.id === mode)?.hint}`} value={mode} onChange={(e) => store.set({ autoMode: e.target.value as typeof mode })}>
+      {AUTO_MODES.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+    </select>
+  );
+}
+
 /** Split the selected clip (or the one under the playhead) where the playhead is. */
 function markAtPlayhead() {
   const s = store.get();
   const doc = s.studio;
   if (!doc) return;
-  const frame = Math.round(s.track?.path === "Timeline" && s.status ? s.status.positionSecs * doc.sampleRate : s.studioCursor);
+  const frame = actions.studioFrame();
   void actions.studioOp({ op: "addMarker", frame });
 }
 
@@ -146,7 +162,7 @@ function splitAtPlayhead() {
   const s = store.get();
   const doc = s.studio;
   if (!doc) return;
-  const frame = Math.round(s.track?.path === "Timeline" && s.status ? s.status.positionSecs * doc.sampleRate : s.studioCursor);
+  const frame = actions.studioFrame();
   const inside = doc.tracks.flatMap((t) => t.clips).filter((c) => frame > c.start && frame < c.start + c.length);
   const target = inside.find((c) => c.id === s.studioSel) ?? inside[0];
   if (!target) return notify("Move the playhead inside a clip to split it.", "error");
@@ -247,9 +263,14 @@ function TrackPanel({ doc, track }: { doc: StudioDoc; track: StudioTrack }) {
   const lists = doc.playlists.filter((p) => p.track === track.id);
   const active = lists.find((p) => p.active);
   const colour = (track.colour ?? "").toLowerCase();
+  const busy = useStore((s) => !!s.busy);
   return (
     <Panel title="Track" aside={<span className="label num max-w-[130px] truncate">{track.name}</span>} bodyClass="flex flex-col gap-3 px-3.5 py-3">
       <RecordFrom track={track} />
+      <div className="grid grid-cols-2 gap-1.5">
+        <button type="button" className="btn btn-sm justify-center" aria-pressed={!!track.frozen} disabled={busy || (!track.frozen && !track.clips.length)} onClick={() => void actions.studioFreeze(track.id, !track.frozen)} title={track.frozen ? "Work it out live again, so that its clips and effects can be changed" : "Work out its clips and effects once and play the result. Its level, pan and sends stay free"}><Snowflake size={11} /> {track.frozen ? "Unfreeze" : "Freeze"}</button>
+        <button type="button" className="btn btn-sm justify-center" disabled={busy || !track.clips.length} onClick={() => void actions.studioBounce(track.id)} title="Write it with its effects to a file, on a new track beside it. This one is kept, muted"><AudioLines size={11} /> Bounce</button>
+      </div>
       <div>
         <span className="label mb-1.5 block">Colour</span>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Colour of ${track.name}`}>
@@ -309,6 +330,7 @@ function Summary({ doc }: { doc: StudioDoc }) {
 }
 
 function EmptyStudio() {
+  const doc = useStore((s) => s.studio);
   return (
     <div className="grid h-full place-items-center p-6">
       <div className="max-w-[460px] text-center">
@@ -317,6 +339,7 @@ function EmptyStudio() {
         <div className="flex flex-wrap justify-center gap-2">
           <button type="button" className="btn btn-signal h-9 px-5" onClick={() => void actions.studioImport()}><FilePlus2 size={13} /> Import audio</button>
           <button type="button" className="btn h-9 px-4" onClick={() => void actions.studioOp({ op: "addTrack" })}><Plus size={13} /> Add an empty track</button>
+          {doc && <AddPart doc={doc} track={null} />}
         </div>
       </div>
     </div>
@@ -335,18 +358,24 @@ export default function Studio() {
   const [tool, setTool] = useState<Tool>("select");
   // the workspace: how tall a lane is, whether the mixer is docked under the timeline, and how tall that dock is. Kept while the application runs.
   const [density, setDensity] = useState<Density>(() => remembered("studio.density", "compact") as Density);
-  type Dock = "editor" | "mixer" | "none";
-  const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "none" ? v : "mixer"; });
+  type Dock = "editor" | "mixer" | "sounds" | "none";
+  const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "sounds" || v === "none" ? v : "mixer"; });
   // the workspaces of the Studio: the timeline, the full-size mixer, and the routing matrix
-  type View = "arrange" | "mix" | "routing";
-  const [view, setView] = useState<View>(() => { const v = remembered("studio.view", "arrange"); return v === "mix" || v === "routing" ? v : "arrange"; });
+  type View = "arrange" | "mix" | "routing" | "analyse";
+  const [view, setView] = useState<View>(() => { const v = remembered("studio.view", "arrange"); return v === "mix" || v === "routing" || v === "analyse" ? v : "arrange"; });
   useEffect(() => { remember("studio.view", view); }, [view]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "F3") { e.preventDefault(); setView((v) => (v === "mix" ? "arrange" : "mix")); } else if (e.key === "F4" && !e.altKey) { e.preventDefault(); setView((v) => (v === "routing" ? "arrange" : "routing")); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "F3") { e.preventDefault(); setView((v) => (v === "mix" ? "arrange" : "mix")); } else if (e.key === "F4" && !e.altKey) { e.preventDefault(); setView((v) => (v === "routing" ? "arrange" : "routing")); } else if (e.key === "F6") { e.preventDefault(); setView((v) => (v === "analyse" ? "arrange" : "analyse")); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   const [edMode, setEdMode] = useState<EditorMode>("gain");
+  // what the editor shows of a part: its pattern, its sounds, or the clip as audio
+  const [partView, setPartView] = useState<"pattern" | "sound" | "clip">(() => { const v = remembered("studio.edMode", "pattern"); return v === "sound" || v === "clip" ? v : "pattern"; });
+  useEffect(() => { remember("studio.edMode", partView); }, [partView]);
+  // a part just made or picked is there to be edited
+  const isPart = useStore((s) => { const f = s.studio && findClip(s.studio, s.studioSel); return f && s.studio?.media.find((m) => m.id === f.clip.media)?.recipe ? f.clip.id : null; });
+  useEffect(() => { if (isPart) setDock((d) => (d === "sounds" ? d : "editor")); }, [isPart]);
   const [dockH, setDockH] = useState<number>(() => Number(remembered("studio.dockH", 300)));
   useEffect(() => { remember("studio.density", density); }, [density]);
   useEffect(() => { remember("studio.dockMode", dock); }, [dock]);
@@ -405,11 +434,12 @@ export default function Studio() {
       const k = e.key.toLowerCase();
       const found = findClip(d, s.studioSel);
       const frame = Math.round(s.track?.path === "Timeline" && s.status ? s.status.positionSecs * d.sampleRate : s.studioCursor);
-      if ((e.ctrlKey || e.metaKey) && k === "d" && found) { e.preventDefault(); void actions.studioOp({ op: "duplicate", clip: found.clip.id, at: found.clip.start + found.clip.length }); return; }
+      if ((e.ctrlKey || e.metaKey) && k === "d" && found) { e.preventDefault(); actions.studioRepeat(found.clip.id); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (k === "s") { e.preventDefault(); splitAtPlayhead(); }
       else if ((k === "delete" || k === "backspace") && found) { e.preventDefault(); void actions.studioOp({ op: "delete", clip: found.clip.id }); }
       else if (k === "m" && found) void actions.studioOp({ op: "mute", clip: found.clip.id, mute: !found.clip.mute });
+      else if (k === "r" && found) void actions.studioOp({ op: "reverse", clip: found.clip.id });
       else if (k === "x" && found) { const n = nextClip(found.track, found.clip); if (n) crossfadeWithNext(d, found.clip, n); }
       else if (k === "[" && found && frame > found.clip.start && frame < found.clip.start + found.clip.length) void actions.studioOp({ op: "trim", clip: found.clip.id, start: frame, end: found.clip.start + found.clip.length });
       else if (k === "]" && found && frame > found.clip.start && frame < found.clip.start + found.clip.length) void actions.studioOp({ op: "trim", clip: found.clip.id, start: found.clip.start, end: frame });
@@ -424,6 +454,7 @@ export default function Studio() {
 
   if (!doc) return <div className="label grid h-full place-items-center">Loading the studio…</div>;
   const found = findClip(doc, sel);
+  const part = (found && doc.media.find((m) => m.id === found.clip.media)?.recipe) || null;
   const pickedTrack = doc.tracks.find((t) => t.id === pickedId && t.kind === "audio") ?? null;
   const audio = doc.tracks.filter((t) => t.kind === "audio");
   const fit = () => {
@@ -435,7 +466,7 @@ export default function Studio() {
     <InspectorPage ctl={view !== "arrange" ? { ...ctl, mode: "collapsible", open: false } : ctl} aside={<>{found ? <ClipInspector doc={doc} clip={found.clip} track={found.track} /> : pickedTrack ? <TrackPanel doc={doc} track={pickedTrack} /> : <Summary doc={doc} />}<Markers doc={doc} /></>}>
       <div className="flex min-h-0 min-w-0 flex-col gap-[4px]">
         <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1" role="toolbar" aria-label="Studio tools">
-          <Segmented id="studio-view" value={view} onChange={setView} options={[{ value: "arrange", label: "Arrange", hint: "The timeline (F3)" }, { value: "mix", label: "Mix", hint: "The full-size mixer (F3)" }, { value: "routing", label: "Routing", hint: "What goes where: outputs, sends and sidechains (F4)" }]} />
+          <Segmented id="studio-view" value={view} onChange={setView} options={[{ value: "arrange", label: "Arrange", hint: "The timeline (F3)" }, { value: "mix", label: "Mix", hint: "The full-size mixer (F3)" }, { value: "routing", label: "Routing", hint: "What goes where: outputs, sends and sidechains (F4)" }, { value: "analyse", label: "Analyse", hint: "Spectrum, suggestions, matching and masking (F6)" }]} />
           {view === "arrange" && <>
           <Segmented
             id="tool" value={tool} onChange={setTool}
@@ -457,24 +488,28 @@ export default function Studio() {
           </>}
           <Readouts doc={doc} />
           <div className="ml-auto flex items-center gap-1">
+            <AutoMode />
             <RecordKey />
             <button type="button" className="btn btn-sm" disabled={doc.end === 0} onClick={markAtPlayhead} title="Put a marker at the playhead"><Flag size={11} /> <span className="max-[1799px]:hidden">Marker</span></button>
-            {view === "arrange" && <Segmented id="dock" value={dock} onChange={setDock} options={[{ value: "editor", label: "Editor", hint: "The selected clip, zoomed, under the timeline" }, { value: "mixer", label: "Mixer", hint: "The mixer under the timeline" }, { value: "none", label: "Hide" }]} />}
+            {view === "arrange" && <Segmented id="dock" value={dock} onChange={setDock} options={[{ value: "editor", label: "Editor", hint: "The selected clip, zoomed, under the timeline" }, { value: "mixer", label: "Mixer", hint: "The mixer under the timeline" }, { value: "sounds", label: "Sounds", hint: "Find sounds, listen to them and drag them onto a track" }, { value: "none", label: "Hide" }]} />}
             {view === "arrange" && <InspectorToggle ctl={ctl} />}
             <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "addTrack" })} aria-label="Add a track" title="Add an empty track"><Plus size={12} /></button>
+            <AddPart doc={doc} track={found?.track ?? pickedTrack} />
             <AddBusKey />
             <GroupKey doc={doc} />
             <ScenesKey doc={doc} />
             <button type="button" className="btn btn-signal btn-sm" disabled={!!busy} onClick={() => void actions.studioImport()}><AudioLines size={11} /> Import</button>
             <span className="mx-0.5 h-4 w-px bg-rule" aria-hidden />
-            <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.studioNew()} aria-label="New session" title="New session"><FilePlus2 size={12} /></button>
-            <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.studioOpen()} aria-label="Open session" title="Open a session"><FolderOpen size={12} /></button>
-            <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" disabled={audio.length === 0} onClick={() => void actions.studioSave()} aria-label="Save session" title="Save (Ctrl+S)"><Save size={12} /></button>
+            <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.studioNew()} aria-label="New project" title="New project"><FilePlus2 size={12} /></button>
+            <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.openProject()} aria-label="Open project" title="Open a project"><FolderOpen size={12} /></button>
+            <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" onClick={() => void actions.saveProject()} aria-label="Save project" title="Save the project (Ctrl+S)"><Save size={12} /></button>
             <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" disabled={doc.end === 0} onClick={actions.exportStudioMix} aria-label="Export the mix" title="Export the mix as an audio file"><FileOutput size={12} /></button>
           </div>
         </div>
         {view === "routing" ? (
           <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{audio.length === 0 ? <EmptyStudio /> : <Routing doc={doc} />}</Panel>
+        ) : view === "analyse" ? (
+          <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{doc.end === 0 ? <EmptyStudio /> : <Analyse doc={doc} />}</Panel>
         ) : view === "mix" ? (
           <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{audio.length === 0 ? <EmptyStudio /> : <MixStudio doc={doc} />}</Panel>
         ) : (
@@ -490,12 +525,19 @@ export default function Studio() {
                 onKeyDown={(e) => { if (e.key === "ArrowUp") { e.preventDefault(); setDockH(clampDock(dockH + 20)); } else if (e.key === "ArrowDown") { e.preventDefault(); setDockH(clampDock(dockH - 20)); } }}
               />
               <Panel
-                className="shrink-0" style={{ height: areaH ? Math.max(120, Math.min(dockH, areaH - (audio.length * LANE[density] + RULER_H + 24))) : dockH }} bodyClass="relative min-h-0 flex-1 overflow-hidden p-0"
-                title={dock === "editor" ? "Clip editor" : undefined}
-                aside={dock === "editor" ? <ClipEditorHeader doc={doc} clip={found?.clip ?? null} mode={edMode} onMode={setEdMode} /> : undefined}
+                className="shrink-0" style={{ height: areaH ? Math.max(120, Math.min(dockH, areaH - (audio.length * LANE[density] + RULER_H + OTHERS_H + 24))) : dockH }} bodyClass="relative min-h-0 flex-1 overflow-hidden p-0"
+                title={dock === "editor" ? (part ? "Part" : "Clip editor") : undefined}
+                aside={dock === "editor" ? (
+                  <>
+                    {(!part || partView === "clip") && <ClipEditorHeader doc={doc} clip={found?.clip ?? null} mode={edMode} onMode={setEdMode} />}
+                    {part && <Segmented id="part-view" value={partView} onChange={setPartView} options={[{ value: "pattern", label: "Pattern" }, { value: "sound", label: "Sound" }, { value: "clip", label: "Clip", hint: "Its gain and fades" }]} />}
+                  </>
+                ) : undefined}
               >
                 {dock === "mixer"
                   ? <Mixer doc={doc} selectedTrack={found?.track.id ?? null} compact />
+                  : dock === "sounds" ? <SoundBrowser doc={doc} track={found?.track ?? pickedTrack} />
+                  : part && found && partView !== "clip" ? <PartEditor key={found.clip.id} doc={doc} clip={found.clip} track={found.track} recipe={part} view={partView} />
                   : <ClipEditor clip={found?.clip ?? null} colour={found?.track.colour ?? "#f0b84a"} mode={edMode} />}
               </Panel>
             </>

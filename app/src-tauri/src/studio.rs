@@ -15,7 +15,7 @@ use session_model::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{Manager, State};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -23,20 +23,23 @@ type CmdResult<T> = Result<T, String>;
 pub const RATE: u32 = 48_000;
 
 /// Track colours: warm and cool in turn, all readable on the graphite of the interface.
-const PALETTE: [&str; 8] = [
+pub(crate) const PALETTE: [&str; 8] = [
     "#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8",
 ];
 
 pub struct Studio {
     live: Arc<Live>,
-    history: History,
+    pub(crate) history: History,
     /// Where the session was last saved or opened from.
     path: Option<PathBuf>,
     counter: u64,
     /// Media that could not be read when the session was opened (id, reason).
     missing: Vec<(String, String)>,
     /// Counts every change to the session's content, so the autosave knows when there is something new to keep.
-    rev: u64,
+    pub(crate) rev: u64,
+    /// The highest number given to audio that was worked out: a name is never used for two different sounds.
+    pub(crate) worked: u64,
+    pub(crate) tones: crate::sound::Tones,
     /// Work recovered from a run that did not close cleanly, held until the user restores or discards it.
     pending: Option<Pending>,
     /// Restored work counts as unsaved until it is saved.
@@ -76,6 +79,7 @@ fn fresh_session(name: &str) -> Session {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -93,6 +97,22 @@ pub struct Prepared {
     pub frames: u64,
     pub fingerprint: Option<String>,
     pub samples: Vec<f32>,
+}
+
+impl Prepared {
+    /// How the session speaks of it.
+    pub fn media(&self, id: String) -> Media {
+        Media {
+            id,
+            path: self.path.clone(),
+            relative: None,
+            sample_rate: self.rate,
+            channels: self.channels.min(u16::MAX as usize) as u16,
+            frames: self.frames,
+            fingerprint: self.fingerprint.clone(),
+            recipe: None,
+        }
+    }
 }
 
 /// Read a file for the studio. Heavy: call off the interface's thread.
@@ -194,6 +214,12 @@ pub enum Op {
     },
     #[serde(rename_all = "camelCase")]
     Mute { clip: String, mute: bool },
+    /// Play a clip the other way round.
+    #[serde(rename_all = "camelCase")]
+    Reverse { clip: String },
+    /// Play a track from a finished take of its clips and its strip, or go back to working it out.
+    #[serde(rename_all = "camelCase")]
+    Freeze { id: String, on: bool },
     #[serde(rename_all = "camelCase")]
     Crossfade {
         first: String,
@@ -253,6 +279,9 @@ pub enum Op {
         param: String,
         points: Vec<Point>,
     },
+    /// Several lanes at once, as one pass of recording leaves them.
+    #[serde(rename_all = "camelCase")]
+    Lanes { lanes: Vec<LaneEdit> },
     #[serde(rename_all = "camelCase")]
     AddMarker { name: Option<String>, frame: u64 },
     #[serde(rename_all = "camelCase")]
@@ -314,15 +343,20 @@ pub enum Op {
     PlaylistDelete { track: String, id: String },
 }
 
+/// The name of work that has none.
+pub const UNTITLED: &str = "Untitled";
+
 impl Studio {
     pub fn new() -> Self {
         Self {
-            live: Live::new(fresh_session("Untitled"), MemoryMedia::new()),
+            live: Live::new(fresh_session(UNTITLED), MemoryMedia::new()),
             history: History::default(),
             path: None,
             counter: 0,
             missing: Vec::new(),
             rev: 0,
+            worked: 0,
+            tones: Default::default(),
             pending: None,
             unsaved: false,
             recovery: None,
@@ -334,7 +368,12 @@ impl Studio {
         self.live.clone()
     }
 
-    fn fresh_id(&mut self, prefix: &str) -> String {
+    pub(crate) fn media_ids(&self) -> Vec<String> {
+        let g = self.live.lock();
+        g.session.media.iter().map(|m| m.id.clone()).collect()
+    }
+
+    pub(crate) fn fresh_id(&mut self, prefix: &str) -> String {
         loop {
             self.counter += 1;
             let id = format!("{prefix}-{}", self.counter);
@@ -397,6 +436,7 @@ impl Studio {
                     channels: f.channels.min(u16::MAX as usize) as u16,
                     frames: f.frames,
                     fingerprint: f.fingerprint.clone(),
+                    recipe: None,
                 },
             });
             commands.push(Command::InsertTrack {
@@ -412,6 +452,7 @@ impl Studio {
                     solo: false,
                     colour: Some(colour.into()),
                     folder: None,
+                    frozen: None,
                     output: None,
                     sends: vec![],
                     strip: Default::default(),
@@ -425,6 +466,7 @@ impl Studio {
                         fade_in: 0,
                         fade_out: 0,
                         mute: false,
+                        reversed: false,
                     }],
                 },
             });
@@ -462,8 +504,13 @@ impl Studio {
                         .tracks
                         .iter()
                         .find(|t| t.id == *id && t.kind == TrackKind::Audio)
-                        .map(|t| t.name.clone())
-                        .ok_or_else(|| format!("there is no audio track {id}"))?,
+                        .ok_or_else(|| format!("there is no audio track {id}"))
+                        .and_then(|t| match t.frozen {
+                            Some(_) => {
+                                Err(format!("{} is frozen. Unfreeze it to record on it", t.name))
+                            }
+                            None => Ok(t.name.clone()),
+                        })?,
                     None => "Recording".to_string(),
                 };
                 Ok((a, name))
@@ -473,6 +520,33 @@ impl Studio {
 
     /// Put recorded takes on their tracks. One undo step.
     pub fn add_takes(&mut self, takes: Vec<Take>) -> CmdResult<()> {
+        self.place("Record", takes)
+    }
+
+    /// Put files on a track one after the other from `at`, or on tracks of their own when that one is gone or frozen.
+    pub fn import_on(&mut self, files: Vec<Prepared>, track: &str, at: u64) -> CmdResult<()> {
+        let label = match &files[..] {
+            [f] => format!("Import {}", f.name),
+            _ => format!("Import {} files", files.len()),
+        };
+        let mut start = at;
+        let takes = files.into_iter().map(|audio| {
+            let frames = (audio.samples.len() / audio.channels.max(1)) as u64;
+            let take = Take {
+                track: Some(track.into()),
+                name: audio.name.clone(),
+                audio,
+                start,
+                offset: 0,
+            };
+            start += frames;
+            take
+        });
+        let takes = takes.collect();
+        self.place(&label, takes)
+    }
+
+    fn place(&mut self, label: &str, takes: Vec<Take>) -> CmdResult<()> {
         self.rev += 1;
         let mut commands = Vec::new();
         // tracks as they will be, so several takes on one track add up
@@ -488,7 +562,8 @@ impl Studio {
             if length == 0 {
                 continue;
             }
-            self.live.lock().media.insert(&mid, f.channels, &f.samples);
+            let audio = audio_timeline::stereo(f.channels, &f.samples);
+            self.live.lock().media.insert_frames(&mid, audio);
             commands.push(Command::InsertMedia {
                 index: media_count,
                 media: Media {
@@ -499,6 +574,7 @@ impl Studio {
                     channels: f.channels.min(u16::MAX as usize) as u16,
                     frames: f.frames,
                     fingerprint: f.fingerprint.clone(),
+                    recipe: None,
                 },
             });
             media_count += 1;
@@ -512,6 +588,7 @@ impl Studio {
                 fade_in: 0,
                 fade_out: 0,
                 mute: false,
+                reversed: false,
             };
             // the armed track, or the new track already made for this take's earlier file
             let wanted = t.track.clone().or_else(|| {
@@ -522,7 +599,7 @@ impl Studio {
             if let Some(track) = wanted.and_then(|id| {
                 tracks
                     .iter_mut()
-                    .find(|x| x.id == id && x.kind == TrackKind::Audio)
+                    .find(|x| x.id == id && x.kind == TrackKind::Audio && x.frozen.is_none())
             }) {
                 let index = track.clips.len();
                 track.clips.push(clip.clone());
@@ -545,6 +622,7 @@ impl Studio {
                     solo: false,
                     colour: Some(PALETTE[audio % PALETTE.len()].into()),
                     folder: None,
+                    frozen: None,
                     output: None,
                     sends: vec![],
                     strip: Default::default(),
@@ -563,7 +641,7 @@ impl Studio {
         }
         let mut g = self.live.lock();
         self.history
-            .exec(&mut g.session, "Record", Command::Batch { commands })
+            .exec(&mut g.session, label, Command::Batch { commands })
     }
 
     /// Apply one edit as one undo step.
@@ -611,6 +689,11 @@ impl Studio {
                     if mute { "Mute clip" } else { "Unmute clip" }.into(),
                     edit::set_clip_mute(s, &clip, mute)?,
                 ),
+                Op::Reverse { clip } => ("Reverse clip".into(), edit::reverse_clip(s, &clip)?),
+                Op::Freeze { id, on } => (
+                    if on { "Freeze track" } else { "Unfreeze track" }.into(),
+                    self.frozen(s, &id, on)?,
+                ),
                 Op::Crossfade {
                     first,
                     second,
@@ -638,6 +721,7 @@ impl Studio {
                         solo: false,
                         colour: Some(PALETTE[audio % PALETTE.len()].into()),
                         folder: None,
+                        frozen: None,
                         output: None,
                         sends: vec![],
                         strip: Default::default(),
@@ -720,8 +804,8 @@ impl Studio {
                     {
                         return Err("only audio tracks can be removed here".into());
                     }
-                    // the versions a track kept go with it
-                    let mut commands = Vec::new();
+                    // its automation and the versions it kept go with it
+                    let mut commands = drop_lanes(s, |l| l.track == id);
                     if s.playlists.iter().any(|p| p.track == id) {
                         commands.push(Command::SetPlaylists {
                             playlists: s
@@ -766,6 +850,7 @@ impl Studio {
                         solo: false,
                         colour: Some(PALETTE[(buses + 4) % PALETTE.len()].into()),
                         folder: None,
+                        frozen: None,
                         output: None,
                         sends: vec![],
                         strip: fx.map(BusFx::strip).unwrap_or_default(),
@@ -804,11 +889,8 @@ impl Studio {
                         n.sends.retain(|x| x.target != id);
                         commands.push(Command::SetTrack { track: n });
                     }
-                    for l in s.automation.iter().filter(|l| l.target.track == id) {
-                        commands.push(Command::RemoveLane {
-                            target: l.target.clone(),
-                        });
-                    }
+                    let sent = session_model::automation::send(&id);
+                    commands.extend(drop_lanes(s, |l| l.track == id || l.param == sent));
                     commands.extend(leave_groups(s, &id));
                     commands.push(Command::RemoveTrack { id });
                     ("Delete bus".into(), Command::Batch { commands })
@@ -884,52 +966,31 @@ impl Studio {
                         .cloned()
                         .ok_or_else(|| format!("there is no track {id}"))?;
                     t.sends.retain(|x| x.target != target);
-                    ("Remove send".into(), Command::SetTrack { track: t })
+                    let param = session_model::automation::send(&target);
+                    let mut commands = drop_lanes(s, |l| l.track == id && l.param == param);
+                    commands.push(Command::SetTrack { track: t });
+                    ("Remove send".into(), Command::Batch { commands })
                 }
                 Op::Lane {
                     track,
                     param,
-                    mut points,
-                } => {
-                    if !matches!(param.as_str(), "gain" | "pan" | "mute") {
-                        return Err("only level, pan and mute can be automated".into());
+                    points,
+                } => match lane_edit(s, track, param, points, 0)? {
+                    Some(c) => ("Automation".to_string(), c),
+                    None => return Ok(()),
+                },
+                Op::Lanes { lanes } => {
+                    let mut commands = Vec::new();
+                    let mut new = 0;
+                    for l in lanes {
+                        let c = lane_edit(s, l.track, l.param, l.points, new)?;
+                        new += matches!(c, Some(Command::InsertLane { .. })) as usize;
+                        commands.extend(c);
                     }
-                    if !s.tracks.iter().any(|t| t.id == track) {
-                        return Err(format!("there is no track {track}"));
+                    if commands.is_empty() {
+                        return Ok(());
                     }
-                    points.sort_by_key(|p| p.frame);
-                    points.dedup_by_key(|p| p.frame);
-                    for p in &mut points {
-                        p.value = match param.as_str() {
-                            "gain" => p.value.clamp(-150.0, 24.0),
-                            "pan" => p.value.clamp(-1.0, 1.0),
-                            _ => {
-                                if p.value >= 0.5 {
-                                    1.0
-                                } else {
-                                    0.0
-                                }
-                            }
-                        };
-                    }
-                    let target = Target {
-                        track,
-                        param: param.clone(),
-                    };
-                    let has = s.automation.iter().any(|l| l.target == target);
-                    let label = format!("Automate {param}");
-                    match (has, points.is_empty()) {
-                        (false, true) => return Ok(()),
-                        (true, true) => (label, Command::RemoveLane { target }),
-                        (true, false) => (label, Command::SetLanePoints { target, points }),
-                        (false, false) => (
-                            label,
-                            Command::InsertLane {
-                                index: s.automation.len(),
-                                lane: Lane { target, points },
-                            },
-                        ),
-                    }
+                    ("Record automation".into(), Command::Batch { commands })
                 }
                 Op::AddMarker { name, frame } => {
                     let mut n = 1;
@@ -1279,20 +1340,95 @@ impl Studio {
             }
         };
         self.counter += 1;
+        let mut cmd = without_orphans(&self.live.lock().session, cmd);
+        if let Op::Tempo { bpm, .. } = op {
+            let mut commands = self.at_tempo(bpm)?;
+            if !commands.is_empty() {
+                commands.push(cmd);
+                cmd = Command::Batch { commands };
+            }
+        }
+        self.commit(&label, cmd)
+    }
+
+    /// Give an effect the file it plays through: the impulse response of a convolution reverb. One undo step.
+    pub fn load_into(&mut self, track: &str, insert: &str, f: Prepared) -> CmdResult<()> {
+        let id = self.fresh_id("m");
+        self.rev += 1;
         let mut g = self.live.lock();
-        self.history.exec(&mut g.session, &label, cmd)
+        let s = &g.session;
+        let mut t = s
+            .tracks
+            .iter()
+            .find(|t| t.id == track)
+            .cloned()
+            .ok_or_else(|| format!("there is no track {track}"))?;
+        let x = (t.strip.rack.iter_mut())
+            .find(|x| x.id == insert)
+            .ok_or("that effect is no longer on the channel")?;
+        let mut commands = Vec::new();
+        // the same file is held once however many effects play through it
+        let held = s
+            .media
+            .iter()
+            .find(|m| m.path == f.path && m.fingerprint == f.fingerprint && g.media.contains(&m.id))
+            .map(|m| m.id.clone());
+        let label = format!("Impulse response {}", f.name);
+        x.media = Some(held.clone().unwrap_or_else(|| id.clone()));
+        if held.is_none() {
+            commands.push(Command::InsertMedia {
+                index: s.media.len(),
+                media: Media {
+                    id: id.clone(),
+                    path: f.path,
+                    relative: None,
+                    sample_rate: f.rate,
+                    channels: f.channels.min(u16::MAX as usize) as u16,
+                    frames: f.frames,
+                    fingerprint: f.fingerprint,
+                    recipe: None,
+                },
+            });
+        }
+        commands.push(linked(s, t));
+        if held.is_none() {
+            g.media.insert(&id, f.channels, &f.samples);
+        }
+        drop(g);
+        self.commit(&label, Command::Batch { commands })
+    }
+
+    /// See [`studio_ride`].
+    pub fn ride(&self, what: Option<(String, String)>, value: Option<f64>) -> CmdResult<()> {
+        let target = what.map(|(track, param)| Target { track, param });
+        match (target, value) {
+            (Some(target), Some(v)) => {
+                let (lo, hi) = {
+                    let g = self.live.lock();
+                    session_model::automation::range(&g.session, &target.track, &target.param)?
+                };
+                if !v.is_finite() {
+                    return Err("that is not a value".into());
+                }
+                self.live.ride(target, v.clamp(lo, hi));
+            }
+            (target, _) => self.live.let_go(target.as_ref()),
+        }
+        Ok(())
     }
 
     pub fn undo(&mut self) -> CmdResult<()> {
         self.rev += 1;
-        let mut g = self.live.lock();
-        self.history.undo(&mut g.session).map(|_| ())
+        self.history.undo(&mut self.live.lock().session)?;
+        self.complete();
+        Ok(())
     }
 
     pub fn redo(&mut self) -> CmdResult<()> {
         self.rev += 1;
-        let mut g = self.live.lock();
-        self.history.redo(&mut g.session).map(|_| ())
+        self.history.redo(&mut self.live.lock().session)?;
+        self.complete();
+        Ok(())
     }
 
     /// Start an empty session.
@@ -1309,6 +1445,7 @@ impl Studio {
 
     pub fn reset(&mut self) {
         self.rev += 1;
+        self.live.let_go(None);
         self.unsaved = false;
         let mut g = self.live.lock();
         g.session = fresh_session("Untitled");
@@ -1349,7 +1486,7 @@ impl Studio {
     pub fn save(&mut self, path: &Path) -> CmdResult<()> {
         let mut g = self.live.lock();
         if let Some(dir) = path.parent() {
-            for m in &mut g.session.media {
+            for m in g.session.media.iter_mut().filter(|m| m.recipe.is_none()) {
                 m.relative = session_model::media::relative_to(Path::new(&m.path), dir);
             }
         }
@@ -1367,14 +1504,32 @@ impl Studio {
     }
 
     /// Open a saved session: its media are read again (converted to the session rate); files that cannot be found are listed.
+    #[cfg(test)]
     pub fn open(&mut self, path: &Path) -> CmdResult<()> {
+        self.open_asking(path, &|_| Ok(()))
+    }
+
+    /// As [`Studio::open`]; `ask` hears of every file the session names before any is touched.
+    pub fn open_asking(&mut self, path: &Path, ask: crate::session::Ask) -> CmdResult<()> {
+        let session = session_model::load(path)?;
+        ask(&mut session.media.iter().map(|m| m.path.as_str()))?;
+        self.adopt(session, path.parent())?;
+        self.lives_at(path);
+        Ok(())
+    }
+
+    /// Take up a session that was read: its audio is read again, beside `base` where it is no longer where it was.
+    pub fn adopt(&mut self, mut session: Session, base: Option<&Path>) -> CmdResult<()> {
         self.rev += 1;
         self.unsaved = false;
-        let session = session_model::load(path)?;
+        if session.tracks.is_empty() {
+            // a file from before the Studio had anything to do with it
+            session.tracks = fresh_session(UNTITLED).tracks;
+        }
         if session.tracks.iter().all(|t| t.kind != TrackKind::Master) {
             return Err("that session has no master track".into());
         }
-        let (media, missing) = audio_timeline::load_media(&session, path.parent());
+        let (media, missing) = audio_timeline::load_media(&session, base);
         let looped = session.loop_range;
         let mut g = self.live.lock();
         g.session = session;
@@ -1382,10 +1537,41 @@ impl Studio {
         drop(g);
         self.live.set_loop(looped);
         self.history = History::default();
-        self.path = Some(path.to_path_buf());
+        self.path = None;
         self.missing = missing;
-        self.note_path();
         Ok(())
+    }
+
+    /// The file the work is in.
+    pub fn lives_at(&mut self, path: &Path) {
+        self.path = Some(path.to_path_buf());
+        self.note_path();
+    }
+
+    /// The work is in no file, as when it comes back from a backup.
+    pub fn not_in_a_file(&mut self) {
+        self.path = None;
+        self.unsaved = true;
+        self.note_path();
+    }
+
+    /// Save the whole project: the Studio, and what the other pages are set to.
+    pub fn save_project(
+        &mut self,
+        path: &Path,
+        mut playback: session_model::Playback,
+    ) -> CmdResult<()> {
+        if let Some(dir) = path.parent() {
+            playback.queue_relative = session_model::media::relative_queue(&playback.queue, dir);
+        }
+        {
+            let mut g = self.live.lock();
+            g.session.playback = playback;
+            if g.session.id.is_empty() {
+                g.session.id = crate::session::new_id();
+            }
+        }
+        self.save(path)
     }
 
     // ------------------------------------------------------------------------------------------ autosave and recovery
@@ -1449,7 +1635,7 @@ impl Studio {
                 .session
                 .media
                 .iter()
-                .filter(|m| !Path::new(&m.path).is_file())
+                .filter(|m| m.recipe.is_none() && !Path::new(&m.path).is_file())
                 .count(),
         })
     }
@@ -1609,6 +1795,15 @@ impl Studio {
     }
 }
 
+/// The points of one lane.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LaneEdit {
+    pub track: String,
+    pub param: String,
+    pub points: Vec<Point>,
+}
+
 /// How channels are put together.
 #[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1647,6 +1842,71 @@ fn release_keys(s: &Session, id: &str) -> Vec<Command> {
             })
         })
         .collect()
+}
+
+/// The edit that gives a lane its points: none when nothing changes. `new` lanes have been added before it in the same step.
+fn lane_edit(
+    s: &Session,
+    track: String,
+    param: String,
+    mut points: Vec<Point>,
+    new: usize,
+) -> CmdResult<Option<Command>> {
+    let (lo, hi) = session_model::automation::range(s, &track, &param)?;
+    points.sort_by_key(|p| p.frame);
+    points.dedup_by_key(|p| p.frame);
+    for p in &mut points {
+        p.value = p.value.clamp(lo, hi);
+        if param == "mute" {
+            p.value = p.value.round();
+        }
+    }
+    let target = Target { track, param };
+    let has = s.automation.iter().any(|l| l.target == target);
+    Ok(match (has, points.is_empty()) {
+        (false, true) => None,
+        (true, true) => Some(Command::RemoveLane { target }),
+        (true, false) => Some(Command::SetLanePoints { target, points }),
+        (false, false) => Some(Command::InsertLane {
+            index: s.automation.len() + new,
+            lane: Lane { target, points },
+        }),
+    })
+}
+
+/// The edits that take away the automation lanes `gone` picks out.
+fn drop_lanes(s: &Session, gone: impl Fn(&Target) -> bool) -> Vec<Command> {
+    s.automation
+        .iter()
+        .filter(|l| gone(&l.target))
+        .map(|l| Command::RemoveLane {
+            target: l.target.clone(),
+        })
+        .collect()
+}
+
+/// An edit together with the end of the lanes it leaves without anything to move: those of effects that are gone from a rack.
+fn without_orphans(s: &Session, cmd: Command) -> Command {
+    fn strips<'a>(c: &'a Command, out: &mut Vec<&'a Track>) {
+        match c {
+            Command::SetTrack { track } => out.push(track),
+            Command::Batch { commands } => commands.iter().for_each(|c| strips(c, out)),
+            _ => {}
+        }
+    }
+    let mut tracks = Vec::new();
+    strips(&cmd, &mut tracks);
+    let mut commands = drop_lanes(s, |l| {
+        // of several edits of one track the last one stays
+        l.param.starts_with("rack.")
+            && (tracks.iter().rev().find(|t| t.id == l.track))
+                .is_some_and(|t| session_model::rack::find(&t.strip.rack, &l.param).is_none())
+    });
+    if commands.is_empty() {
+        return cmd;
+    }
+    commands.push(cmd);
+    Command::Batch { commands }
 }
 
 /// The edit that takes a track out of its groups before it is deleted.
@@ -1710,6 +1970,7 @@ fn group_new(
             solo: false,
             colour: Some(PALETTE[(buses + 4) % PALETTE.len()].into()),
             folder: None,
+            frozen: None,
             output,
             sends: vec![],
             strip: Default::default(),
@@ -1830,12 +2091,24 @@ impl Studio {
             return Err("The Studio has no clips to export".into());
         }
         for t in g.session.tracks.iter().filter(|t| !t.mute) {
-            if t.clips
-                .iter()
-                .any(|c| !c.mute && !g.media.contains(&c.media))
-            {
+            let gone = |id: &str| !g.media.contains(id);
+            let part = |id: &str| {
+                let m = g.session.media.iter().find(|m| m.id == id);
+                m.and_then(|m| m.recipe.as_deref())
+                    .is_some_and(|r| r.files().any(gone))
+            };
+            if (t.clips.iter()).any(|c| !c.mute && (gone(&c.media) || part(&c.media))) {
                 return Err(format!(
                     "An audio file on track \"{}\" is missing. Find it again or mute the clip, then export",
+                    t.name
+                ));
+            }
+        }
+        for t in g.session.tracks.iter().filter(|t| !t.mute) {
+            let gone = |m: &String| !g.media.contains(m);
+            if (t.strip.rack.iter()).any(|x| x.enabled && x.media.as_ref().is_some_and(gone)) {
+                return Err(format!(
+                    "The impulse response of the convolution reverb on \"{}\" is missing. Load it again or switch the effect off, then export",
                     t.name
                 ));
             }
@@ -2042,7 +2315,7 @@ pub fn write_archive(
     std::fs::create_dir_all(&media_dir)
         .map_err(|e| format!("cannot create the archive folder: {e}"))?;
     let (mut files, mut bytes) = (0usize, 0u64);
-    for m in &mut session.media {
+    for m in session.media.iter_mut().filter(|m| m.recipe.is_none()) {
         let direct = PathBuf::from(&m.path);
         // the stored relative path may only lead into the session's folder, never out of it
         let beside = m
@@ -2076,7 +2349,7 @@ pub fn write_archive(
         m.path = dest.display().to_string();
         m.relative = Some(format!("media/{name}"));
     }
-    let file = dir.join(format!("{}.vydsession", safe_name(&session.name)));
+    let file = dir.join(format!("{}.vyom", safe_name(&session.name)));
     session_model::save(&file, &session)?;
     Ok(ArchiveDto {
         session: file.display().to_string(),
@@ -2129,6 +2402,17 @@ pub async fn studio_set_loop(
     })
 }
 
+/// Hold a setting at a value while a hand moves it, over whatever its lane says; no value lets it go, and no setting lets all go.
+#[tauri::command]
+pub async fn studio_ride(
+    state: State<'_, AppState>,
+    track: Option<String>,
+    param: Option<String>,
+    value: Option<f64>,
+) -> CmdResult<()> {
+    with_studio(&state, |s| s.ride(track.zip(param), value))
+}
+
 #[tauri::command]
 pub async fn studio_state(state: State<'_, AppState>) -> CmdResult<StudioDto> {
     with_studio(&state, |s| Ok(s.dto()))
@@ -2139,42 +2423,73 @@ pub async fn studio_import(
     state: State<'_, AppState>,
     paths: Vec<String>,
     at: Option<u64>,
+    track: Option<String>,
 ) -> CmdResult<StudioDto> {
     let prepared = tauri::async_runtime::spawn_blocking(move || prepare_files(&paths))
         .await
         .map_err(|e| e.to_string())??;
     let dto = with_studio(&state, |s| {
-        s.import(prepared, at)?;
+        match track {
+            Some(t) => s.import_on(prepared, &t, at.unwrap_or(0))?,
+            None => s.import(prepared, at)?,
+        }
+        Ok(s.dto())
+    })?;
+    Ok(dto)
+}
+
+/// Load a file into an effect of a channel's rack.
+#[tauri::command]
+pub async fn studio_load_into(
+    state: State<'_, AppState>,
+    track: String,
+    insert: String,
+    path: String,
+) -> CmdResult<StudioDto> {
+    let f = tauri::async_runtime::spawn_blocking(move || prepare_file(&path))
+        .await
+        .map_err(|e| e.to_string())??;
+    let dto = with_studio(&state, |s| {
+        s.load_into(&track, &insert, f)?;
         Ok(s.dto())
     })?;
     Ok(dto)
 }
 
 #[tauri::command]
-pub async fn studio_do(state: State<'_, AppState>, op: Op) -> CmdResult<StudioDto> {
-    let dto = with_studio(&state, |s| {
-        s.do_op(op)?;
-        Ok(s.dto())
-    })?;
-    Ok(dto)
+pub async fn studio_do(app: tauri::AppHandle, op: Op) -> CmdResult<StudioDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_studio(&app.state::<AppState>(), |s| {
+            s.do_op(op)?;
+            Ok(s.dto())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn studio_undo(state: State<'_, AppState>) -> CmdResult<StudioDto> {
-    let dto = with_studio(&state, |s| {
-        s.undo()?;
-        Ok(s.dto())
-    })?;
-    Ok(dto)
+pub async fn studio_undo(app: tauri::AppHandle) -> CmdResult<StudioDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_studio(&app.state::<AppState>(), |s| {
+            s.undo()?;
+            Ok(s.dto())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn studio_redo(state: State<'_, AppState>) -> CmdResult<StudioDto> {
-    let dto = with_studio(&state, |s| {
-        s.redo()?;
-        Ok(s.dto())
-    })?;
-    Ok(dto)
+pub async fn studio_redo(app: tauri::AppHandle) -> CmdResult<StudioDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        with_studio(&app.state::<AppState>(), |s| {
+            s.redo()?;
+            Ok(s.dto())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// What a run that did not close cleanly left in the studio, for the interface to offer back.
@@ -2223,9 +2538,13 @@ pub async fn studio_waveform(
 ) -> CmdResult<Vec<f32>> {
     let live = with_studio(&state, |s| Ok(s.live()))?;
     let buckets = buckets.clamp(1, 65_536);
-    tauri::async_runtime::spawn_blocking(move || live.lock().media.peaks(&media, from, to, buckets))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        // a look at the whole of a long file takes a while: the player does not wait for it
+        let audio = live.lock().media.clone();
+        audio.peaks(&media, from, to, buckets)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The peak of every track since the last call, linear, for the mixer's meters.
@@ -2278,14 +2597,22 @@ pub async fn studio_save(state: State<'_, AppState>, path: String) -> CmdResult<
 }
 
 #[tauri::command]
-pub async fn studio_open(state: State<'_, AppState>, path: String) -> CmdResult<StudioDto> {
+pub async fn studio_open(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<StudioDto> {
     refuse_while_recording(&state)?;
     let p = PathBuf::from(&path);
     // reading and converting every file takes a while: do it without holding anything the interface waits on
     let mut fresh = Studio::new();
-    let opened = tauri::async_runtime::spawn_blocking(move || fresh.open(&p).map(|_| fresh))
-        .await
-        .map_err(|e| e.to_string())??;
+    let opened = tauri::async_runtime::spawn_blocking(move || {
+        fresh
+            .open_asking(&p, &|named| crate::guard::ask_first(&app, &p, named))
+            .map(|_| fresh)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let dto = with_studio(&state, |s| {
         s.take_over(opened);
         Ok(s.dto())
@@ -2295,7 +2622,7 @@ pub async fn studio_open(state: State<'_, AppState>, path: String) -> CmdResult<
 }
 
 /// The session must not be replaced while takes are being recorded into it.
-fn refuse_while_recording(state: &State<'_, AppState>) -> CmdResult<()> {
+pub(crate) fn refuse_while_recording(state: &State<'_, AppState>) -> CmdResult<()> {
     match state.recording.lock() {
         Ok(r) if r.is_none() => Ok(()),
         _ => Err("stop the recording first".into()),
@@ -2303,7 +2630,7 @@ fn refuse_while_recording(state: &State<'_, AppState>) -> CmdResult<()> {
 }
 
 /// The engine is playing a timeline whose rate or content was replaced wholesale: load it again from the start.
-fn reload_engine(state: &State<'_, AppState>) {
+pub(crate) fn reload_engine(state: &State<'_, AppState>) {
     let live = state.studio.lock().ok().map(|s| s.live());
     if let (Some(live), Ok(mut e)) = (live, state.engine.lock()) {
         if e.is_timeline() {
@@ -2382,6 +2709,33 @@ mod tests {
         );
         s.redo().unwrap();
         assert_eq!(s.dto().tracks.len(), 3);
+    }
+
+    #[test]
+    fn files_go_on_a_track_one_after_the_other_in_one_step() {
+        let mut s = Studio::new();
+        s.import(vec![prepared("a", 48_000)], None).unwrap();
+        let before = s.dto();
+        let track = before.tracks[0].id.clone();
+        let two = || vec![prepared("b", 1000), prepared("c", 500)];
+        s.import_on(two(), &track, 60_000).unwrap();
+        let d = s.dto();
+        let at: Vec<_> = (d.tracks[0].clips.iter())
+            .map(|c| (c.start, c.length))
+            .collect();
+        assert_eq!(at, [(0, 48_000), (60_000, 1000), (61_000, 500)]);
+        s.undo().unwrap();
+        assert_eq!(s.dto().tracks, before.tracks);
+        // a track that is gone or frozen is left alone: they get one of their own
+        s.do_op(Op::Freeze {
+            id: track.clone(),
+            on: true,
+        })
+        .unwrap();
+        s.import_on(two(), &track, 0).unwrap();
+        let d = s.dto();
+        assert_eq!(d.tracks[0].clips.len(), 1);
+        assert_eq!(d.tracks[1].clips.len() + d.tracks[2].clips.len(), 2);
     }
 
     #[test]
@@ -2695,6 +3049,125 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_takes_its_lanes_with_it_and_undo_brings_both_back() {
+        use session_model::rack::Insert;
+        let mut s = Studio::new();
+        s.import(vec![prepared("a", 48_000)], None).unwrap();
+        let id = s.dto().tracks[0].id.clone();
+        let rack = |s: &mut Studio, rack: Vec<Insert>| {
+            let strip = Box::new(session_model::Strip {
+                rack,
+                ..Default::default()
+            });
+            let id = s.dto().tracks[0].id.clone();
+            s.do_op(Op::SetStrip { id, strip })
+        };
+        s.do_op(Op::SceneSave {
+            name: None,
+            id: None,
+        })
+        .unwrap();
+        rack(
+            &mut s,
+            vec![
+                Insert::new("e-1", "filter"),
+                Insert::new("e-2", "convolution"),
+            ],
+        )
+        .unwrap();
+        for param in ["rack.e-1.freq", "rack.e-2.mix", "gain"] {
+            let points = vec![Point {
+                frame: 0,
+                value: 0.0,
+                curve: session_model::Curve::Linear,
+            }];
+            s.do_op(Op::Lane {
+                track: id.clone(),
+                param: param.into(),
+                points,
+            })
+            .unwrap();
+        }
+        assert_eq!(s.dto().automation.len(), 3);
+        // in another place the effect keeps its lane; gone, it takes it along
+        rack(
+            &mut s,
+            vec![
+                Insert::new("e-2", "convolution"),
+                Insert::new("e-1", "filter"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(s.dto().automation.len(), 3);
+        rack(&mut s, vec![Insert::new("e-2", "convolution")]).unwrap();
+        assert_eq!(s.dto().automation.len(), 2);
+        s.undo().unwrap();
+        assert_eq!(s.dto().automation.len(), 3);
+
+        // a scene from before the effects does the same
+        let scene = s.dto().scenes[0].id.clone();
+        s.do_op(Op::SceneRecall { id: scene }).unwrap();
+        assert_eq!(s.dto().automation.len(), 1);
+        s.undo().unwrap();
+
+        // the file of a convolution is media of the session, held once
+        s.load_into(&id, "e-2", prepared("hall", 4800)).unwrap();
+        assert_eq!(s.dto().media.len(), 2);
+        let media = |s: &Studio| s.dto().tracks[0].strip.rack[0].media.clone();
+        assert_eq!(media(&s), Some(s.dto().media[1].id.clone()));
+        s.load_into(&id, "e-2", prepared("hall", 4800)).unwrap();
+        assert_eq!(s.dto().media.len(), 2);
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!((media(&s), s.dto().media.len()), (None, 1));
+        assert!(s.load_into(&id, "e-9", prepared("hall", 4800)).is_err());
+        assert!(s.mix().is_ok());
+    }
+
+    #[test]
+    fn a_recorded_pass_is_one_step_and_a_ride_is_held_until_let_go() {
+        let mut s = Studio::new();
+        s.import(vec![prepared("a", 48_000)], None).unwrap();
+        let id = s.dto().tracks[0].id.clone();
+        let edit = |param: &str, value: f64| LaneEdit {
+            track: id.clone(),
+            param: param.into(),
+            points: vec![Point {
+                frame: 0,
+                value,
+                curve: session_model::Curve::Linear,
+            }],
+        };
+        s.do_op(Op::Lanes {
+            lanes: vec![edit("gain", -6.0), edit("pan", 0.0), edit("fx.input", 99.0)],
+        })
+        .unwrap();
+        assert_eq!(s.dto().automation.len(), 3);
+        assert_eq!(s.dto().automation[2].points[0].value, 24.0);
+        s.undo().unwrap();
+        assert!(s.dto().automation.is_empty());
+        s.redo().unwrap();
+
+        let level = |s: &Studio| {
+            let mut out = vec![[0.0f32; 2]; 480];
+            s.live().render(24_000, &mut out);
+            out[0][0]
+        };
+        let what = |p: &str| Some((id.clone(), p.to_string()));
+        let lane = level(&s);
+        s.ride(what("gain"), Some(0.0)).unwrap();
+        assert!((level(&s) / lane - 10f32.powf(0.3)).abs() < 1e-3);
+        s.ride(what("gain"), None).unwrap();
+        assert_eq!(level(&s), lane);
+        s.ride(what("fx.input"), Some(-60.0)).unwrap();
+        assert!(level(&s) < lane * 0.01);
+        s.ride(None, None).unwrap();
+        assert_eq!(level(&s), lane);
+        assert!(s.ride(what("nothing"), Some(1.0)).is_err());
+        assert!(s.ride(what("gain"), Some(f64::NAN)).is_err());
+    }
+
+    #[test]
     fn channels_are_grouped_through_a_bus_under_a_vca_and_by_a_link() {
         let mut s = Studio::new();
         for _ in 0..4 {
@@ -2787,6 +3260,71 @@ mod tests {
             assert!(op(&mut s, bad).is_err());
             assert_eq!(s.dto().groups, was);
         }
+    }
+
+    #[test]
+    fn strips_and_sends_are_automated_and_lanes_go_with_what_they_move() {
+        let point = |frame, value| session_model::Point {
+            frame,
+            value,
+            curve: session_model::Curve::Linear,
+        };
+        let lane = |track: &str, param: &str, v: f64| Op::Lane {
+            track: track.into(),
+            param: param.into(),
+            points: vec![point(0, 0.0), point(48_000, v)],
+        };
+        let mut s = Studio::new();
+        s.import(vec![prepared("Take", 96_000)], None).unwrap();
+        let track = s.dto().tracks[0].id.clone();
+        s.do_op(Op::AddBus {
+            name: None,
+            fx: None,
+        })
+        .unwrap();
+        let bus = s.dto().tracks[1].id.clone();
+        let send = format!("send.{bus}");
+
+        assert!(
+            s.do_op(lane(&track, &send, -6.0)).is_err(),
+            "there is no send to move yet"
+        );
+        s.do_op(Op::SetSend {
+            id: track.clone(),
+            target: bus.clone(),
+            gain_db: Some(0.0),
+            pre_fader: None,
+        })
+        .unwrap();
+        s.do_op(lane(&track, &send, -6.0)).unwrap();
+        s.do_op(lane(&track, "fx.eq.2.gain", 99.0)).unwrap();
+        s.do_op(lane("master", "fx.input", -6.0)).unwrap();
+        assert_eq!(
+            s.dto().automation[1].points[1].value,
+            24.0,
+            "held to its range"
+        );
+        assert!(s.do_op(lane(&track, "fx.eq.2.nothing", 1.0)).is_err());
+
+        // a send takes its lane with it, and undo brings both back
+        let all = s.dto().automation;
+        s.do_op(Op::RemoveSend {
+            id: track.clone(),
+            target: bus.clone(),
+        })
+        .unwrap();
+        assert_eq!(s.dto().automation.len(), 2);
+        s.undo().unwrap();
+        assert_eq!(s.dto().automation.len(), all.len());
+        // so does the bus it goes to, and a track that is automated can be deleted
+        s.do_op(Op::RemoveBus { id: bus }).unwrap();
+        assert_eq!(s.dto().automation.len(), 2);
+        s.undo().unwrap();
+        s.do_op(Op::RemoveTrack { id: track }).unwrap();
+        assert_eq!(s.dto().automation.len(), 1, "the master's stays");
+        s.undo().unwrap();
+        assert_eq!(s.dto().automation.len(), all.len());
+        assert_eq!(s.dto().tracks.len(), 3);
     }
 
     #[test]

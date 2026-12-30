@@ -1,4 +1,4 @@
-//! Session files (`.vydsession`): everything needed to reopen a piece of work, as versioned JSON.
+//! What the pages beside the Studio are set to, as versioned JSON: their half of a project (see [`crate::project`]).
 //!
 //! The document model, its validation and the migration of older formats live in the `session-model` crate. This module is
 //! the application's view of it: the playback workspace (queue, spatial mode, processing parameters, speaker array, HRTF
@@ -131,6 +131,7 @@ pub fn to_model(s: &SessionFile, id: String) -> Result<session_model::Session, S
         layout_bass_management: s.layout_bass_management,
         hrtf: s.hrtf.clone(),
         queue_relative: Vec::new(),
+        page: None,
     };
     Ok(m)
 }
@@ -146,11 +147,18 @@ pub fn missing_files(s: &SessionFile) -> Vec<String> {
 
 /// Like `save`, but when it replaces an existing session file the file as it was is first kept as a new backup version.
 /// A backup that cannot be made does not stop the save; the reason is returned beside the text.
+#[cfg(test)]
 pub fn save_with_backup(
     path: &Path,
     text: &str,
     backups: &session_model::backup::Backups,
 ) -> Result<(String, Option<String>), String> {
+    let warning = keep_last(path, backups);
+    save(path, text).map(|t| (t, warning))
+}
+
+/// Keep the version that a save is about to replace. What stood in the way of that is returned, and stops nothing.
+pub fn keep_last(path: &Path, backups: &session_model::backup::Backups) -> Option<String> {
     let mut warning = None;
     if path.is_file() {
         match session_model::load(path) {
@@ -166,11 +174,11 @@ pub fn save_with_backup(
             }
         }
     }
-    save(path, text).map(|t| (t, warning))
+    warning
 }
 
 /// A new project identity: the time and the process, which is unique enough for files on one person's machine.
-fn new_id() -> String {
+pub fn new_id() -> String {
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -180,6 +188,7 @@ fn new_id() -> String {
 
 /// Validate, then write atomically in the current format. The project id of an existing file at `path` is kept.
 /// Returns the text that was written.
+#[cfg(test)]
 pub fn save(path: &Path, text: &str) -> Result<String, String> {
     let s = parse(text)?;
     // the interface does not carry the id; a document parsed from it has none, or one derived from its text by migration
@@ -200,6 +209,10 @@ pub fn save(path: &Path, text: &str) -> Result<String, String> {
     session_model::save(path, &m)
 }
 
+/// Whether the files that a session names may be looked at.
+pub type Ask<'a> = &'a dyn Fn(&mut dyn Iterator<Item = &str>) -> Result<(), String>;
+
+#[cfg(test)]
 pub fn load(path: &Path) -> Result<SessionFile, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("cannot read the session file: {e}"))?;
     if !meta.is_file() {
@@ -227,6 +240,7 @@ mod tests {
 
     fn params() -> crate::dto::ParamsDto {
         crate::dto::ParamsDto {
+            eq_channels: vec![],
             gain_db: 0.0,
             limiter_enabled: true,
             limiter_ceiling_db: -1.0,
@@ -453,6 +467,7 @@ mod tests {
                 solo: false,
                 colour: None,
                 folder: None,
+                frozen: None,
                 output: None,
                 sends: vec![],
                 strip: Default::default(),

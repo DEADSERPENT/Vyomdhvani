@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useCanvas } from "../hooks/useCanvas";
 import { C } from "../lib/colors";
 import { clamp, fmtHz } from "../lib/format";
-import { actions, useStore } from "../lib/store";
+import { actions, eqOf, useStore } from "../lib/store";
 import { bridge } from "../services/audioBridge";
 import type { Spectrum } from "../services/types";
 
@@ -20,7 +20,10 @@ const specY = (db: number, h: number) => PAD.t + (1 - (clamp(db, -SPEC_RANGE, 0)
 const dbOf = (y: number, h: number) => (1 - (y - PAD.t) / (h - PAD.t - PAD.b)) * 2 * DB_RANGE - DB_RANGE;
 
 export function EqCurve({ selected, onSelect }: { selected: number; onSelect: (i: number) => void }) {
-  const bands = useStore((s) => s.params.eq);
+  const bands = useStore((s) => eqOf(s.params, s.eqChannel));
+  /** The other curves in use, drawn faintly behind the one being shaped. */
+  const params = useStore((s) => s.params), channel = useStore((s) => s.eqChannel);
+  const [others, setOthers] = useState<number[][]>([]);
   const rate = useStore((s) => s.track?.outputRate ?? 48000);
   const [curve, setCurve] = useState<number[]>([]);
   const solo = useStore((s) => s.params.eqSolo ?? null);
@@ -62,6 +65,15 @@ export function EqCurve({ selected, onSelect }: { selected: number; onSelect: (i
       window.clearTimeout(t);
     };
   }, [bands, rate]);
+
+  useEffect(() => {
+    const own = params.eqChannels ?? [];
+    const rest = [...(channel === null || !own[channel] ? [] : [params.eq]), ...own.filter((c, i): c is typeof bands => !!c && i !== channel)];
+    if (!rest.length) { setOthers((o) => (o.length ? [] : o)); return; }
+    let live = true;
+    const t = window.setTimeout(() => void Promise.all(rest.map((b) => bridge.eqResponse(b, POINTS, rate))).then((c) => live && setOthers(c)).catch(() => {}), 30);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [params.eq, params.eqChannels, channel, rate]);
 
   const ref = useCanvas(
     (ctx, w, h) => {
@@ -107,6 +119,12 @@ export function EqCurve({ selected, onSelect }: { selected: number; onSelect: (i
         ctx.strokeStyle = "rgba(233, 228, 216, 0.38)";
         ctx.stroke();
       }
+      for (const c of others) {
+        ctx.beginPath();
+        c.forEach((db, i) => { const x = xOf(20 * 1000 ** (i / (c.length - 1)), w), y = yOf(clamp(db, -DB_RANGE, DB_RANGE), h); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+        ctx.strokeStyle = "rgba(111, 205, 191, 0.32)";
+        ctx.stroke();
+      }
       // response
       if (curve.length > 1) {
         const pts = curve.map((db, i) => [xOf(20 * 1000 ** (i / (curve.length - 1)), w), yOf(clamp(db, -DB_RANGE, DB_RANGE), h)] as const);
@@ -144,7 +162,7 @@ export function EqCurve({ selected, onSelect }: { selected: number; onSelect: (i
         ctx.globalAlpha = 1;
       });
     },
-    [curve, bands, selected, spectrum, solo],
+    [curve, others, bands, selected, spectrum, solo],
   );
 
   const local = (e: React.MouseEvent) => {

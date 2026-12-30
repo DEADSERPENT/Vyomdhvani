@@ -26,7 +26,7 @@ mod legacy;
 pub use engine::{Graph, StageInfo};
 pub use legacy::{
     prepare_chain, prepare_chain_padded, Chain, EqSettings, GraphConfig, GraphParams, Mode,
-    Monitor, MonitorCheck, CROSSFADE_MS, HRTF_BLOCK_LATENCY,
+    Monitor, MonitorCheck, CROSSFADE_MS, HRTF_BLOCK_LATENCY, MAX_OWN_EQ,
 };
 
 /// The serial engine the graph engine replaced, kept as the reference it is compared against.

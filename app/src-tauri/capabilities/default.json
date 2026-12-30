@@ -3,8 +3,7 @@
   "identifier": "default",
   "description": "Main window permissions",
   "windows": [
-    "main",
-    "splash"
+    "main"
   ],
   "permissions": [
     "core:default",

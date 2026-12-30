@@ -1,7 +1,9 @@
 //! The channel strip of a track, bus or master (M3, MIX-01, MIX-04, MIX-05): what happens to its signal before the fader.
-//! The order is fixed: input gain, gate, low cut and EQ, compressor, delay, reverb, limiter, balance. A strip left at its defaults is
+//! The order is fixed: input gain, gate, low cut and EQ, compressor, the rack of effects, delay, reverb, limiter, balance. A strip left at its defaults is
 //! not written to the file and does not touch the audio.
 
+use crate::modulation::{self, Modulator};
+use crate::rack::{self, Insert};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -14,20 +16,35 @@ pub struct Strip {
     pub gate: Gate,
     pub eq: ChannelEq,
     pub comp: Comp,
+    /// Effects in the order the signal goes through them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rack: Vec<Insert>,
     pub delay: ChannelDelay,
     pub reverb: ChannelReverb,
     pub limiter: ChannelLimiter,
+    /// What moves settings of this strip by itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mods: Vec<Modulator>,
+    /// The preset the settings came from: a name to show, with no part in the sound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }
 
 impl Strip {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.preset.is_none() && *self == Self::default()
+            || self.preset.is_some()
+                && Self {
+                    preset: None,
+                    ..self.clone()
+                } == Self::default()
     }
 
-    /// The channels that control this strip's gate and compressor in place of its own signal, whether or not those are on.
+    /// The channels that control this strip's gate, compressor and effects in place of its own signal, whether or not those are on.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         [&self.gate.key, &self.comp.key]
             .into_iter()
+            .chain(self.rack.iter().map(|x| &x.key))
             .filter_map(|k| k.as_deref())
     }
 
@@ -35,10 +52,12 @@ impl Strip {
     /// the strip's own signal instead, which nobody asked for. True when there was something to let go of.
     pub fn release_key(&mut self, id: &str) -> bool {
         let mut any = false;
-        for (key, enabled) in [
+        let own = [
             (&mut self.gate.key, &mut self.gate.enabled),
             (&mut self.comp.key, &mut self.comp.enabled),
-        ] {
+        ];
+        let rack = self.rack.iter_mut().map(|x| (&mut x.key, &mut x.enabled));
+        for (key, enabled) in own.into_iter().chain(rack) {
             if key.as_deref() == Some(id) {
                 *key = None;
                 *enabled = false;
@@ -228,8 +247,8 @@ impl Default for ChannelLimiter {
     }
 }
 
-/// Every number in range, or the name of the first one that is not.
-pub fn check(s: &Strip) -> Result<(), &'static str> {
+/// Every number in range and every effect sound, or what is not.
+pub fn check(s: &Strip) -> Result<(), String> {
     let g = &s.gate;
     let c = &s.comp;
     let l = &s.limiter;
@@ -267,8 +286,9 @@ pub fn check(s: &Strip) -> Result<(), &'static str> {
     }
     for (name, v, lo, hi) in ranges {
         if !v.is_finite() || v < lo || v > hi {
-            return Err(name);
+            return Err(format!("{name} is out of range"));
         }
     }
-    Ok(())
+    modulation::check(s)?;
+    rack::check(&s.rack)
 }

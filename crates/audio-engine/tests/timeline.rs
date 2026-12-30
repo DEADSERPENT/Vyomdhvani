@@ -32,6 +32,7 @@ fn session_with(frames: u64) -> Session {
         channels: 2,
         frames,
         fingerprint: None,
+        recipe: None,
     }];
     let mut a = Track {
         id: "a".into(),
@@ -44,6 +45,7 @@ fn session_with(frames: u64) -> Session {
         solo: false,
         colour: None,
         folder: None,
+        frozen: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -59,6 +61,7 @@ fn session_with(frames: u64) -> Session {
         fade_in: 0,
         fade_out: 0,
         mute: false,
+        reversed: false,
     }];
     let m = Track {
         id: "master".into(),

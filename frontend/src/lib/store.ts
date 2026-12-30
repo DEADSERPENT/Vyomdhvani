@@ -8,10 +8,10 @@ import { friendlyError, isDeviceUnavailable } from "./errors";
 import { applyPreset, type EqPreset } from "./eqPresets";
 import { cloneFx } from "./fxDefaults";
 import { emptyHistory, recordEdit, redoStep, undoStep, type History, type Snapshot } from "./history";
-import { findClip, type ArmSetting, type RecordInput, type Recorded, type RecordStatus, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
+import { afterClip, findClip, type ArmSetting, type RecordInput, type Recorded, type RecordStatus, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
 import { mergeItems, sanitiseItems, type LibraryItem } from "./library";
 import { formatDiagnostics } from "./diagnostics";
-import { defaultSessionName, type AbMatch, type BackupItem, type RecoveryInfo, type TemplateItem, SESSION_FORMAT, SESSION_VERSION, sessionFileName, type SessionDoc, type StemImport, type StemSet } from "./session";
+import { defaultSessionName, type AbMatch, type BackupItem, type RecoveryInfo, type TemplateItem, SESSION_FORMAT, SESSION_VERSION, isProject, PROJECT_EXTENSION, projectFileName, type ProjectLoad, type SessionDoc, type StemImport, type StemSet } from "./session";
 import { DEFAULT_ORDER, effectiveOrder, moveStage, stageEnabled, type FxStageKey } from "./fxChain";
 import {
   addSpeaker, checkLayout, distanceDelays, domeLayout, layoutFromJson, layoutToJson, PRESETS, removeSpeaker, ringLayout, updateSpeaker,
@@ -25,7 +25,8 @@ import type {
   Analysis, Band, ChannelTestEvent, Device, ExportFormat, ExportProgress, ExportResult, Fx, HrtfStatus, Mode, ModeKind, MonitorState, Params, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Status, SystemVolume, Track, Venue,
 } from "../services/types";
 
-export type PageId = "bench" | "library" | "studio" | "spatial" | "eq" | "dsp" | "mastering" | "devices" | "export" | "guide" | "settings";
+const PAGE_IDS = ["bench", "library", "studio", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings"] as const;
+export type PageId = (typeof PAGE_IDS)[number];
 
 export type ReduceMotion = "system" | "on" | "off";
 
@@ -130,6 +131,10 @@ export interface State {
   /** While comparing with Original at matched loudness: what to return to. */
   modeAb: { mode: Mode; gainDb: number; matchDb: number } | null;
   params: Params;
+  /** The channel whose EQ curve is being edited, by its place in the source; null is the curve they all share. */
+  eqChannel: number | null;
+  /** What is being listened to by itself, and since when (ms) and for how long (seconds). */
+  auditioning: { key: string; since: number; secs: number } | null;
   /** Windows volume of the selected output (the app has none of its own); null = no control. */
   systemVolume: SystemVolume | null;
   waveform: Float32Array | null;
@@ -141,6 +146,8 @@ export interface State {
   /** Measured HRTF sets that ship with the app. */
   hrtfLibrary: HrtfLibraryEntry[];
   presets: PresetSummary[];
+  /** The presets last used, by what they set: shown as in use, or as changed since. */
+  used: { eq?: string; venue?: string; spatial?: { name: string; as: string } };
   venues: Venue[];
   devices: Device[];
   deviceId: string | null; // null = system default
@@ -194,6 +201,10 @@ export interface State {
   studioSel: string | null;
   /** Where the user put the playhead on the timeline (frames), used when the engine is not playing the timeline. */
   studioCursor: number;
+  /** What moving a control does to its automation while the timeline plays. */
+  autoMode: "read" | "touch" | "latch";
+  /** Settings a hand holds while it records automation, by `<track>|<setting>`. */
+  rides: Record<string, number>;
   /** The marker selected on the ruler or in the markers list. */
   studioMarker: string | null;
   /** The track the Track panel shows, when no clip is selected. */
@@ -248,11 +259,12 @@ const freshWork = () => ({
   channelTest: null, channelTestLayout: null, channelCheck: { layout: "stereo", playing: null, asking: null, results: {} },
   exportRenders: [{ id: "r1", ...RENDER_PRESETS.master, enabled: true }], exportRender: "r1", exportInputs: [],
   stems: { state: "idle", sets: [] },
-  studio: null, studioSel: null, studioCursor: 0, studioMarker: null, studioTrack: null, armed: {}, recording: null, foldedFolders: [],
+  eqChannel: null, auditioning: null,
+  studio: null, studioSel: null, studioCursor: 0, autoMode: "read", rides: {}, studioMarker: null, studioTrack: null, armed: {}, recording: null, foldedFolders: [],
 }) satisfies Partial<State>;
 
 /** The Studio's view, track size and dock: kept while the application runs, so that going to another page and back changes nothing. */
-const VIEW_KEYS = ["studio.view", "studio.density", "studio.dockMode", "studio.dockH"];
+const VIEW_KEYS = ["studio.edMode", "studio.view", "studio.density", "studio.dockMode", "studio.dockH"];
 export function remembered(key: string, fallback: string | number | boolean): string | number | boolean {
   try { const v = sessionStorage.getItem(`vyomdhvani.${key}`); return v === null ? fallback : (JSON.parse(v) as string | number | boolean); } catch { return fallback; }
 }
@@ -272,6 +284,7 @@ let state: State = {
   sofa: null,
   hrtfLibrary: [],
   presets: [],
+  used: {},
   venues: [],
   devices: [],
   deviceId: saved.deviceId ?? null,
@@ -318,6 +331,9 @@ export function useStore<T>(selector: (s: State) => T): T {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/** What a preset of the sound keeps, to tell whether anything has changed since. */
+export const soundOf = (s: State) => JSON.stringify([s.mode, s.params]);
 
 let noticeTimer: number | undefined;
 export function notify(text: string, tone: "info" | "error" = "info") {
@@ -391,6 +407,37 @@ function applyTrack(t: Track | null | undefined) {
 }
 
 // ------------------------------------------------------------------ autosave
+
+/** What the pages beside the Studio hold, apart from which track is playing and where. */
+function workKey(): string {
+  const s = store.get();
+  return JSON.stringify([s.mode, s.params, s.queue, s.sofa?.path ?? null, s.layoutActive, s.layoutBass, s.layoutActive ? activeCustomLayout(s) : null]);
+}
+/** The same as it is in the project's file; null while the work is in no file. */
+let projectKey: string | null = null;
+let toldChanged = false;
+const pagesChanged = () => projectKey !== null && projectKey !== workKey();
+function tellChanged() {
+  const now = pagesChanged();
+  if (now === toldChanged) return;
+  toldChanged = now;
+  void bridge.projectChanged(now).catch(() => {});
+}
+function inProject(key: string | null) {
+  projectKey = key;
+  tellChanged();
+}
+// closing the window is decided outside the interface, so it is told as soon as something differs
+let changeTimer: number | undefined;
+let seen: unknown[] = [];
+store.subscribe(() => {
+  if (projectKey === null) return;
+  const s = store.get(), now = [s.mode, s.params, s.queue, s.sofa, s.layout, s.layoutActive, s.layoutBass];
+  if (now.every((x, i) => x === seen[i])) return;
+  seen = now;
+  window.clearTimeout(changeTimer);
+  changeTimer = window.setTimeout(tellChanged, 200);
+});
 
 /** How often the work is autosaved when it has changed (milliseconds). */
 export const AUTOSAVE_INTERVAL_MS = 30_000;
@@ -535,12 +582,13 @@ async function mayLeave(why: LeaveWhy): Promise<boolean> {
   if (answerLeave) return false; // it is already being asked
   if (store.get().recording) await stopRecording();
   const doc = await bridge.studioState().catch(() => null);
-  if (!doc?.dirty || !doc.tracks.some((t) => t.kind === "audio")) return true;
+  const studioWork = !!doc?.dirty && doc.tracks.some((t) => t.kind === "audio");
+  if (!doc || !(studioWork || pagesChanged())) return true;
   store.set({ studio: doc });
   const answer = await new Promise<LeaveAnswer>((done) => { answerLeave = done; store.set({ leaving: { why, name: doc.name } }); });
   answerLeave = null;
   store.set({ leaving: null });
-  return answer === "discard" || (answer === "save" && (await actions.studioSave()));
+  return answer === "discard" || (answer === "save" && (await actions.saveProject()));
 }
 
 /** Every page as it is before anything was opened, in the interface and in the engine. `studio` is the session to show in the Studio. */
@@ -549,6 +597,7 @@ async function startFresh(studio: StudioDoc | null) {
   pushMode.cancel();
   history = emptyHistory();
   opening = true;
+  inProject(null);
   for (const k of VIEW_KEYS) try { sessionStorage.removeItem(`vyomdhvani.${k}`); } catch { /* nothing was kept */ }
   const work = freshWork();
   store.set({ ...work, studio, undoDepth: 0, redoDepth: 0, workspace: store.get().workspace + 1, ...(store.get().exportJob.state === "running" ? {} : { exportJob: IDLE_EXPORT }) });
@@ -564,6 +613,22 @@ async function startFresh(studio: StudioDoc | null) {
   await guarded(null, () => bridge.recoveryResolve());
   // a status sent before the engine let go would show the old position
   store.set({ status: null });
+}
+
+/** Number of the last sound asked for by itself, so that the end of an older one changes nothing. */
+let auditions = 0;
+
+/** The EQ curve a channel has: its own, or the shared one. */
+export const eqOf = (p: Params, channel: number | null): Band[] => (channel === null ? null : p.eqChannels?.[channel]) ?? p.eq;
+const eqNow = () => eqOf(store.get().params, store.get().eqChannel);
+const trimmed = (own: (Band[] | null | undefined)[]) => { const out = Array.from(own, (x) => x ?? null); while (out.length && !out[out.length - 1]) out.pop(); return out; };
+/** Set the curve being edited. The first change to a channel's gives it a curve of its own. */
+function putEq(eq: Band[]) {
+  const { params, eqChannel } = store.get();
+  if (eqChannel === null) return actions.patchParams({ eq });
+  const own = [...(params.eqChannels ?? [])];
+  own[eqChannel] = eq;
+  actions.patchParams({ eqChannels: trimmed(own) });
 }
 
 export const actions = {
@@ -786,24 +851,41 @@ export const actions = {
     };
   },
 
-  async saveSession() {
-    const doc = actions.sessionSnapshot();
-    const path = await bridge.pickSessionSave(sessionFileName(doc.name));
-    if (!path) return;
-    await guarded("Could not save the session", async () => {
-      await bridge.sessionSave(path, JSON.stringify(doc));
-      notify(`Session saved: ${path.split(/[\\/]/).pop()}`);
-    });
+  /** Save the whole work, whichever page it was made on. True when it is on disk. */
+  async saveProject(asNew = false): Promise<boolean> {
+    const cur = store.get().studio ?? (await bridge.studioState().catch(() => null));
+    if (!cur) return false;
+    const name = cur.name === "Untitled" ? defaultSessionName(store.get().queue.length ? store.get().track?.name : null) : cur.name;
+    // a file of an earlier version is left as it is: the project goes beside it
+    const path = !asNew && cur.path?.toLowerCase().endsWith(`.${PROJECT_EXTENSION}`) ? cur.path : await bridge.pickProjectSave(projectFileName(name));
+    if (!path) return false;
+    const key = workKey();
+    const studio = await guarded("Saving", () => bridge.projectSave(path, JSON.stringify(actions.sessionSnapshot(name)), store.get().page));
+    if (!studio) return false;
+    store.set({ studio });
+    inProject(key);
+    notify(`Saved ${studio.name}`);
+    return true;
   },
 
-  /** Open a session: settings, speaker array and queue are restored; playback is left stopped. */
-  async openSession() {
-    const path = await bridge.pickSessionOpen();
+  /** Open a project: every page is as it was saved, and playback is left stopped. */
+  async openProject(given?: string) {
+    if (!(await mayLeave("open"))) return;
+    const path = given ?? (await bridge.pickProjectOpen());
     if (!path) return;
-    await guarded("Could not open that session", async () => {
-      const { session, missing } = await bridge.sessionLoad(path);
-      await actions.applySession(session, missing, `Session opened: ${session.name || path.split(/[\\/]/).pop()}`);
-    });
+    const p = await guarded("Opening", () => bridge.projectOpen(path));
+    if (p) await actions.applyProject(p, `Opened ${p.studio.name}`);
+  },
+
+  async applyProject({ studio, session, missing, page }: ProjectLoad, message: string) {
+    await startFresh(studio);
+    if (session) await actions.applySession(session, missing, message);
+    else notify(message);
+    const to = PAGE_IDS.find((x) => x === page) ?? (studio.end > 0 ? "studio" : "spatial");
+    opening = false;
+    actions.setPage(to);
+    inProject(studio.path ? workKey() : null);
+    if (studio.missing.length) notify(`${studio.missing.length} audio file${studio.missing.length === 1 ? " is" : "s are"} missing. The clips that use them are silent until the files are found.`, "error");
   },
 
   /** Put a session's settings, speaker array, HRTF choice and queue into the engine and the interface. */
@@ -892,17 +974,83 @@ export const actions = {
   },
 
   /** Bring audio files onto new tracks. With no paths, ask for them. */
-  async studioImport(paths?: string[], at?: number) {
+  async studioImport(paths?: string[], at?: number, track?: string) {
     const files = paths ?? (await bridge.pickAudioFiles());
     if (!files.length) return;
     store.set({ busy: "Importing" });
     try {
       const before = new Set(store.get().studio?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []);
-      const studio = await guarded(null, () => bridge.studioImport(files, at));
+      const studio = await guarded(null, () => bridge.studioImport(files, at, track));
       if (!studio) return;
       const fresh = studio.tracks.flatMap((t) => t.clips).find((c) => !before.has(c.id));
       store.set({ studio, studioSel: fresh?.id ?? store.get().studioSel });
       if (store.get().track?.path === "Timeline") await bridge.studioPrepare().catch(() => {});
+    } finally {
+      store.set({ busy: null });
+    }
+  },
+
+  /** Where the playhead is, in session frames: the engine's place while it plays the timeline, else where it was put. */
+  studioFrame(): number {
+    const s = store.get();
+    return Math.max(0, Math.round(s.track?.path === "Timeline" && s.status && s.studio ? s.status.positionSecs * s.studio.sampleRate : s.studioCursor));
+  },
+  /** Put a copy of a clip after it, and select the copy. */
+  studioRepeat(clip: string) {
+    const d = store.get().studio, f = d && findClip(d, clip);
+    if (!f) return;
+    const at = afterClip(d, f.clip), had = new Set(f.track.clips.map((c) => c.id));
+    void actions.studioOp({ op: "duplicate", clip, at }, (n) => n.tracks.flatMap((t) => t.clips).find((c) => c.start === at && !had.has(c.id))?.id ?? clip);
+  },
+  /** Put a part on the timeline, or change the one a clip plays. Returns the clip. */
+  async studioPart(edit: Parameters<typeof bridge.studioPart>[0]): Promise<string | null> {
+    const done = await guarded(null, () => bridge.studioPart(edit));
+    if (!done) return null;
+    store.set({ studio: done.studio, ...(edit.clip ? {} : { studioSel: done.clip }) });
+    return done.clip;
+  },
+  /** Print a channel with its effects to a file, on a new track beside it. */
+  async studioBounce(id: string) {
+    store.set({ busy: "Bouncing" });
+    try {
+      const studio = await guarded(null, () => bridge.studioBounce(id));
+      if (studio) store.set({ studio });
+    } finally {
+      store.set({ busy: null });
+    }
+  },
+  /** Freeze a track, or free it. */
+  async studioFreeze(id: string, on: boolean) {
+    store.set({ busy: on ? "Freezing" : "Unfreezing" });
+    try {
+      await actions.studioOp({ op: "freeze", id, on });
+    } finally {
+      store.set({ busy: null });
+    }
+  },
+  /** Listen to a sound by itself; the same one again stops it. `again`: start it afresh instead. */
+  async audition(key: string, what: NonNullable<Parameters<typeof bridge.audition>[0]>, again = false) {
+    const mine = ++auditions;
+    if (!again && store.get().auditioning?.key === key) return actions.stopAudition();
+    const secs = await guarded(null, () => bridge.audition(what));
+    if (mine !== auditions) return;
+    if (!secs) return store.set({ auditioning: null });
+    store.set({ auditioning: { key, since: performance.now(), secs } });
+    window.setTimeout(() => { if (mine === auditions) store.set({ auditioning: null }); }, secs * 1000 + 250);
+  },
+  async stopAudition() {
+    auditions++;
+    if (!store.get().auditioning) return;
+    store.set({ auditioning: null });
+    await bridge.audition(null).catch(() => {});
+  },
+
+  /** Give an effect the file it plays through. */
+  async studioLoadInto(track: string, insert: string, path: string) {
+    store.set({ busy: "Reading the file" });
+    try {
+      const studio = await guarded(null, () => bridge.studioLoadInto(track, insert, path));
+      if (studio) store.set({ studio });
     } finally {
       store.set({ busy: null });
     }
@@ -966,28 +1114,6 @@ export const actions = {
     // saved or discarded: nothing of it comes back on the next launch
     await bridge.studioNew().catch(() => null);
     await bridge.leaveApp();
-  },
-  /** Save the session. True when it is on disk. */
-  async studioSave(asNew = false): Promise<boolean> {
-    const cur = store.get().studio;
-    if (!cur) return false;
-    const path = !asNew && cur.path ? cur.path : await bridge.pickSessionSave(`${cur.name === "Untitled" ? "Studio session" : cur.name}.vydsession`);
-    if (!path) return false;
-    const studio = await guarded("Saving", () => bridge.studioSave(path));
-    if (studio) {
-      store.set({ studio });
-      notify(`Saved ${studio.name}.`, "info");
-    }
-    return !!studio;
-  },
-  async studioOpen() {
-    if (!(await mayLeave("open"))) return;
-    const path = await bridge.pickSessionOpen();
-    if (!path) return;
-    const studio = await guarded("Opening", () => bridge.studioOpen(path));
-    if (!studio) return;
-    await startFresh(studio);
-    if (studio.missing.length) notify(`${studio.missing.length} audio file${studio.missing.length === 1 ? " is" : "s are"} missing. The clips that use them are silent until the files are found.`, "error");
   },
 
   // ---- media
@@ -1060,8 +1186,9 @@ export const actions = {
   /** Bring back a backed-up version as the work in the window. */
   async restoreBackup(path: string) {
     await guarded("Could not restore that backup", async () => {
-      const { session, missing } = await bridge.backupRestore(path);
-      await actions.applySession(session, missing, `Backup restored: ${session.name || "session"}`);
+      if (!(await mayLeave("open"))) return;
+      const p = await bridge.backupRestore(path);
+      await actions.applyProject(p, `Backup restored: ${p.studio.name}`);
     });
   },
 
@@ -1418,6 +1545,7 @@ export const actions = {
   async openTrack(path?: string, autoplay = true) {
     const chosen = path ?? (await bridge.pickAudioFile());
     if (!chosen) return;
+    if (isProject(chosen)) return actions.openProject(chosen);
     const track = await guarded("Loading", () => bridge.loadTrack(chosen));
     if (!track) return;
     actions.exitAb();
@@ -1688,8 +1816,7 @@ export const actions = {
   },
 
   patchBand(index: number, patch: Partial<Band>) {
-    const eq = store.get().params.eq.map((b, i) => (i === index ? { ...b, ...patch } : b));
-    actions.patchParams({ eq });
+    putEq(eqNow().map((b, i) => (i === index ? { ...b, ...patch } : b)));
   },
 
   /** Listen to only what one band acts on (a band-pass at its frequency and Q). Null ends the solo. */
@@ -1701,7 +1828,16 @@ export const actions = {
   setEqAutoGain: (on: boolean) => actions.patchParams({ eqAutoGain: on }),
 
   applyEqPreset(preset: EqPreset) {
-    actions.patchParams({ eq: applyPreset(store.get().params.eq, preset) });
+    store.set({ used: { ...store.get().used, eq: preset.name } });
+    putEq(applyPreset(eqNow(), preset));
+  },
+
+  setEqChannel: (eqChannel: number | null) => store.set({ eqChannel }),
+  /** Let a channel follow the shared curve again. */
+  joinEq(channel: number) {
+    const own = [...(store.get().params.eqChannels ?? [])];
+    own[channel] = null;
+    actions.patchParams({ eqChannels: trimmed(own) });
   },
 
   patchFx<K extends keyof Fx>(section: K, patch: Partial<Fx[K]>) {
@@ -1709,7 +1845,10 @@ export const actions = {
     actions.patchParams({ fx: { ...fx, [section]: { ...fx[section], ...patch } } });
   },
 
-  resetFx: () => actions.patchParams({ fx: cloneFx() }),
+  resetFx() {
+    store.set({ used: { ...store.get().used, venue: undefined } });
+    actions.patchParams({ fx: cloneFx() });
+  },
 
   /** Move an effect one place earlier or later in the chain. */
   moveFxStage(position: number, delta: -1 | 1) {
@@ -1731,10 +1870,14 @@ export const actions = {
 
   /** Apply a venue: its EQ gains, its effects rack and its output gain. The spatial mode is left alone. */
   applyVenue(v: Venue) {
-    actions.patchParams({ eq: applyPreset(store.get().params.eq, { gains: v.eq }), fx: cloneFx(v.fx), gainDb: v.gainDb });
+    store.set({ used: { ...store.get().used, venue: v.name, eq: undefined } });
+    actions.patchParams({ eq: applyPreset(store.get().params.eq, { gains: v.eq }), eqChannels: [], fx: cloneFx(v.fx), gainDb: v.gainDb });
   },
 
-  resetEq: () => actions.patchParams({ eq: DEFAULT_BANDS.map((b) => ({ ...b })) }),
+  resetEq() {
+    store.set({ used: { ...store.get().used, eq: undefined } });
+    putEq(DEFAULT_BANDS.map((b) => ({ ...b })));
+  },
 
   async setOutput(layout: string) {
     applyTrack(await guarded("Rebuilding output", () => bridge.setOutput(layout)).then((t) => t ?? null));
@@ -1886,6 +2029,7 @@ export const actions = {
       notify(m, "error");
       return true;
     }
+    store.set({ used: { ...store.get().used, spatial: { name: name.trim(), as: soundOf(store.get()) } } });
     notify(`Preset "${name.trim()}" saved`);
     await actions.refreshPresets();
     return true;
@@ -1905,6 +2049,7 @@ export const actions = {
       await bridge.setParams(file.params);
       applyTrack(await bridge.setMode(loaded));
     });
+    store.set({ used: { spatial: { name: file.name, as: soundOf(store.get()) } } });
     notify(`Preset "${file.name}" loaded`);
   },
 

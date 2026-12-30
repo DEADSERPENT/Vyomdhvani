@@ -8,10 +8,12 @@ import type {
   MonitorState,
 } from "./types";
 import type { LibraryItem, LibraryScan } from "../lib/library";
-import type { AbMatch, SessionLoad, StemImport, StemSet, RecoveryInfo, BackupItem, TemplateItem, RelinkMatch, Consolidated } from "../lib/session";
+import { isProject, PROJECT_EXTENSION, PROJECT_OPENS, type AbMatch, type ProjectLoad, type SessionLoad, type StemImport, type StemSet, type RecoveryInfo, type BackupItem, type TemplateItem, type RelinkMatch, type Consolidated } from "../lib/session";
 import type { EngineHealth, GraphStatus } from "./types";
 import type { ArmSetting, RecordInput, Recorded, RecordStatus, StudioDoc, StudioOp, StudioRecoveryInfo, StudioStrip } from "../lib/studio";
 import type { StripPreset } from "../lib/stripPresets";
+import type { Recipe } from "../lib/instruments";
+import type { Tone, TonePart, ToneSubject } from "../lib/tone";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -109,8 +111,10 @@ export const bridge = {
   eqAutoGain: (bands: Band[]) => call<number>("eq_auto_gain", { bands }),
   abMatch: (input: string, mode: Mode, params: Params) => call<AbMatch>("ab_match", { input, mode, params }),
   importStems: (paths: string[]) => call<StemImport>("import_stems", { paths }),
-  sessionSave: (path: string, text: string) => call<void>("session_save", { path, text }),
-  sessionLoad: (path: string) => call<SessionLoad>("session_load", { path }),
+  projectSave: (path: string, text: string, page: string) => call<StudioDoc>("project_save", { path, text, page }),
+  projectOpen: (path: string) => call<ProjectLoad>("project_open", { path }),
+  /** Whether the pages beside the Studio hold changes that are not in the project's file. */
+  projectChanged: (changed: boolean) => call<void>("project_changed", { changed }),
   studioState: () => call<StudioDoc>("studio_state"),
   recordInputs: () => call<RecordInput[]>("record_inputs"),
   recordStart: (arms: (ArmSetting & { track: string | null })[], at: number) => call<RecordStatus>("record_start", { arms, at }),
@@ -118,7 +122,17 @@ export const bridge = {
   recordStop: () => call<Recorded>("record_stop"),
   /** Bring back the takes of an unfinished recording; with `discard`, leave them where they are on disk and forget them. */
   recordRecover: (discard = false) => call<Recorded | null>("record_recover", { discard }),
-  studioImport: (paths: string[], at?: number) => call<StudioDoc>("studio_import", { paths, at: at ?? null }),
+  studioImport: (paths: string[], at?: number, track?: string) => call<StudioDoc>("studio_import", { paths, at: at ?? null, track: track ?? null }),
+  /** Put a part on the timeline, or change the one a clip plays (`alone`: only for that clip). */
+  studioPart: (edit: { clip?: string; alone?: boolean; track?: string; at?: number; recipe: Recipe }) => call<{ studio: StudioDoc; clip: string }>("studio_part", { edit }),
+  studioBounce: (id: string) => call<StudioDoc>("studio_bounce", { id }),
+  studioTone: (of: ToneSubject, other: ToneSubject | null, part: TonePart, span: [number, number] | null) => call<Tone>("studio_tone", { of, other, part, span }),
+  /** Play a sound by itself, in the place of the one before; nothing stops it. Returns its length in seconds. */
+  audition: (what: { kind: "file"; path: string } | { kind: "note"; recipe: Recipe; pitch: number; velocity: number } | { kind: "part"; recipe: Recipe } | null) => call<number>("audition", { what }),
+  /** Hold a setting at a value over its lane while a hand moves it; null lets it go. */
+  studioRide: (track: string, param: string, value: number | null) => call<void>("studio_ride", { track, param, value }),
+  /** Load a file into an effect of a channel: the impulse response of a convolution reverb. */
+  studioLoadInto: (track: string, insert: string, path: string) => call<StudioDoc>("studio_load_into", { track, insert, path }),
   studioDo: (op: StudioOp) => call<StudioDoc>("studio_do", { op }),
   studioUndo: () => call<StudioDoc>("studio_undo"),
   studioArchive: (dir: string) => call<{ session: string; files: number; bytes: number }>("studio_archive", { dir }),
@@ -131,14 +145,12 @@ export const bridge = {
   /** Make the engine hold the studio's timeline (paused at the start) unless it already does. */
   studioPrepare: () => call<Track>("studio_prepare"),
   studioNew: () => call<StudioDoc>("studio_new"),
-  studioSave: (path: string) => call<StudioDoc>("studio_save", { path }),
-  studioOpen: (path: string) => call<StudioDoc>("studio_open", { path }),
   queueMissing: (paths: string[]) => call<string[]>("queue_missing", { paths }),
   mediaRelinkSearch: (queue: string[], folders: string[]) => call<RelinkMatch[]>("media_relink_search", { queue, folders }),
   sessionConsolidate: (text: string, dest: string, name: string) => call<Consolidated>("session_consolidate", { text, dest, name }),
   backupList: () => call<BackupItem[]>("backup_list"),
   backupNow: (text: string) => call<BackupItem | null>("backup_now", { text }),
-  backupRestore: (path: string) => call<SessionLoad>("backup_restore", { path }),
+  backupRestore: (path: string) => call<ProjectLoad>("backup_restore", { path }),
   backupDelete: (path: string) => call<void>("backup_delete", { path }),
   templateList: () => call<TemplateItem[]>("template_list"),
   templateSave: (name: string, text: string, overwrite: boolean) => call<TemplateItem>("template_save", { name, text, overwrite }),
@@ -171,7 +183,7 @@ export const bridge = {
   async pickAudioFile(): Promise<string | null> {
     if (!isTauri) return "C:\\Demo\\Pink Study.wav";
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const r = await open({ multiple: false, directory: false, filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }, { name: "All files", extensions: ["*"] }] });
+    const r = await open({ multiple: false, directory: false, filters: [{ name: "Audio and projects", extensions: [...AUDIO_EXTENSIONS, ...PROJECT_OPENS] }, { name: "Vyomdhvani project", extensions: PROJECT_OPENS }, { name: "All files", extensions: ["*"] }] });
     return typeof r === "string" ? r : null;
   },
   async pickSofaFile(): Promise<string | null> {
@@ -210,16 +222,16 @@ export const bridge = {
     const r = await open({ multiple: true, directory: false, filters: [{ name: "Stems (manifest or WAV files)", extensions: ["json", "wav"] }] });
     return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
   },
-  async pickSessionOpen(): Promise<string | null> {
-    if (!isTauri) return "C:\\Demo\\Session.vydsession";
+  async pickProjectOpen(): Promise<string | null> {
+    if (!isTauri) return "C:\\Demo\\Project.vyom";
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const r = await open({ multiple: false, directory: false, filters: [{ name: "Vyomdhvani session", extensions: ["vydsession"] }] });
+    const r = await open({ multiple: false, directory: false, filters: [{ name: "Vyomdhvani project", extensions: PROJECT_OPENS }] });
     return typeof r === "string" ? r : null;
   },
-  async pickSessionSave(defaultName: string): Promise<string | null> {
+  async pickProjectSave(defaultName: string): Promise<string | null> {
     if (!isTauri) return `C:\\Demo\\${defaultName}`;
     const { save } = await import("@tauri-apps/plugin-dialog");
-    return save({ defaultPath: defaultName, filters: [{ name: "Vyomdhvani session", extensions: ["vydsession"] }] });
+    return save({ defaultPath: defaultName, filters: [{ name: "Vyomdhvani project", extensions: [PROJECT_EXTENSION] }] });
   },
   async pickSavePath(defaultName: string): Promise<string | null> {
     if (!isTauri) return `C:\\Exports\\${defaultName}`;
@@ -237,7 +249,7 @@ export const bridge = {
       else if (t === "leave") onHover?.(false);
       else if (t === "drop") {
         onHover?.(false);
-        cb(e.payload.paths.filter((p) => AUDIO_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? "")));
+        cb(e.payload.paths.filter((p) => isProject(p) || AUDIO_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? "")));
       }
     });
   },

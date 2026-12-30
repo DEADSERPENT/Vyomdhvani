@@ -1,3 +1,4 @@
+import { newInsert } from "./effects";
 import { defaultStrip, type StudioStrip } from "./studio";
 
 /** A channel strip kept under a name. */
@@ -28,8 +29,26 @@ export const FACTORY_STRIPS: (StripPreset & { group: string; hint: string })[] =
   make("Mix bus", "Bus", "Gentle glue and a true-peak ceiling", { comp: { thresholdDb: -14, ratio: 1.8, attackMs: 30, releaseMs: 180, kneeDb: 10, makeupDb: 1 }, limiter: { ceilingDb: -1 } }),
 ];
 
+/** Whether a strip is set as a preset sets it. Keys belong to the session, and the ids of effects to the channel: neither counts. */
+export function sameStrip(a: StudioStrip, b: StudioStrip): boolean {
+  const plain = (s: StudioStrip) => {
+    const ids = new Map((s.rack ?? []).map((x, i) => [x.id, `#${i}`]));
+    return JSON.stringify(sorted({
+      ...s, preset: null, gate: { ...s.gate, key: null }, comp: { ...s.comp, key: null },
+      rack: (s.rack ?? []).map((x) => ({ kind: x.kind, enabled: x.enabled, values: x.values ?? {} })),
+      mods: (s.mods ?? []).map((m) => ({ ...m, target: m.target.replace(/^rack\.([^.]+)/, (_, id: string) => `rack.${ids.get(id) ?? id}`) })),
+    }));
+  };
+  return plain(a) === plain(b);
+}
+const sorted = (v: unknown): unknown => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sorted(x)])) : typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v);
+
 /** Put a preset on a channel. The keys of its gate and compressor belong to this session, so the channel keeps its own. */
-export const applyStrip = (now: StudioStrip, preset: StudioStrip): StudioStrip => {
+export const applyStrip = (now: StudioStrip, preset: StudioStrip, name?: string): StudioStrip => {
   const s = JSON.parse(JSON.stringify(preset)) as StudioStrip;
-  return { ...s, gate: { ...s.gate, key: now.gate.key }, comp: { ...s.comp, key: now.comp.key } };
+  // effects of its own, and the modulators that move them go along
+  const ids = new Map((s.rack ?? []).map((x) => [x.id, newInsert(x.kind).id]));
+  const rack = (s.rack ?? []).map((x) => ({ ...x, id: ids.get(x.id)! }));
+  const mods = (s.mods ?? []).map((m) => ({ ...m, target: m.target.replace(/^rack\.([^.]+)/, (_, id: string) => `rack.${ids.get(id) ?? id}`) }));
+  return { ...s, gate: { ...s.gate, key: now.gate.key }, comp: { ...s.comp, key: now.comp.key }, rack, mods, preset: name };
 };

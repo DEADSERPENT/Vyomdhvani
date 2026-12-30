@@ -417,6 +417,9 @@ pub struct ParamsDto {
     pub limiter_ceiling_db: f32,
     pub bass_management: bool,
     pub eq: Vec<BandDto>,
+    /// Curves of single channels in place of the common one, by the channel's place in the source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eq_channels: Vec<Option<Vec<BandDto>>>,
     /// Effects rack. Older presets without it load with everything off.
     #[serde(default)]
     pub fx: FxDto,
@@ -500,17 +503,25 @@ impl ParamsDto {
         }
         self.fx.validate()?;
         self.downmix.validate()?;
-        if self.eq.len() > audio_dsp::MAX_EQ_BANDS {
+        if self.eq_channels.len() > audio_graph::MAX_OWN_EQ {
             return Err(format!(
-                "at most {} EQ bands are supported",
-                audio_dsp::MAX_EQ_BANDS
+                "at most {} channels have an EQ of their own",
+                audio_graph::MAX_OWN_EQ
             ));
         }
-        for (i, b) in self.eq.iter().enumerate() {
-            if !b.freq.is_finite() || !b.gain_db.is_finite() || !b.q.is_finite() {
-                return Err(format!("EQ band {} has a non-finite value", i + 1));
+        for eq in std::iter::once(&self.eq).chain(self.eq_channels.iter().flatten()) {
+            if eq.len() > audio_dsp::MAX_EQ_BANDS {
+                return Err(format!(
+                    "at most {} EQ bands are supported",
+                    audio_dsp::MAX_EQ_BANDS
+                ));
             }
-            b.to_band().map_err(|e| format!("EQ band {}: {e}", i + 1))?;
+            for (i, b) in eq.iter().enumerate() {
+                if !b.freq.is_finite() || !b.gain_db.is_finite() || !b.q.is_finite() {
+                    return Err(format!("EQ band {} has a non-finite value", i + 1));
+                }
+                b.to_band().map_err(|e| format!("EQ band {}: {e}", i + 1))?;
+            }
         }
         Ok(())
     }
@@ -528,6 +539,17 @@ impl ParamsDto {
             }]),
             None => EqSettings::from_bands(&bands),
         };
+        let mut eq_own = [None; audio_graph::MAX_OWN_EQ];
+        // a soloed band is heard on every channel
+        if self.eq_solo.is_none() {
+            for (slot, own) in eq_own.iter_mut().zip(&self.eq_channels) {
+                if let Some(own) = own {
+                    let own: Result<Vec<EqBand>, String> =
+                        own.iter().map(BandDto::to_band).collect();
+                    *slot = Some(EqSettings::from_bands(&own?));
+                }
+            }
+        }
         let auto = if self.eq_auto_gain && self.eq_solo.is_none() {
             -audio_dsp::eq_loudness_change_db(&bands, 48000.0)
         } else {
@@ -536,6 +558,7 @@ impl ParamsDto {
         Ok(GraphParams {
             gain_db: (self.gain_db as f64 + auto).clamp(-24.0, 24.0) as f32,
             eq,
+            eq_own,
             limiter_enabled: self.limiter_enabled,
             limiter_ceiling_db: self.limiter_ceiling_db.clamp(-12.0, 0.0),
             bass_management: self.bass_management,

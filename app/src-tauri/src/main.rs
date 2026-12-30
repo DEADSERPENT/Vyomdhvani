@@ -5,12 +5,15 @@ mod ab;
 mod commands;
 mod diagnostics;
 mod dto;
+mod guard;
 mod library;
 mod logging;
 mod output_policy;
 mod presets;
+mod project;
 mod record;
 mod session;
+mod sound;
 mod state;
 mod stems;
 mod strip_presets;
@@ -83,14 +86,14 @@ fn on_device_event(handle: &AppHandle, ev: DeviceEvent) {
 
 const AUDIO_EXTENSIONS: [&str; 7] = ["wav", "flac", "mp3", "ogg", "m4a", "mp4", "aac"];
 
-/// First command-line argument that names an existing audio file.
+/// First command-line argument that names an existing audio file or project.
 fn find_launch_file() -> Option<String> {
     std::env::args_os()
         .skip(1)
         .map(std::path::PathBuf::from)
         .find_map(|p| {
             let ext = p.extension()?.to_str()?.to_ascii_lowercase();
-            (AUDIO_EXTENSIONS.contains(&ext.as_str()) && p.is_file())
+            ((AUDIO_EXTENSIONS.contains(&ext.as_str()) || project::is_project(&p)) && p.is_file())
                 .then(|| p.display().to_string())
         })
 }
@@ -210,6 +213,7 @@ fn hold_close(app: &AppHandle) -> bool {
         // busy with an edit: the interface asks again
         Err(_) => true,
     };
+    let unsaved = unsaved || state.pages_unsaved.load(Ordering::Relaxed);
     if recording || unsaved {
         // closed from the taskbar while minimised: the question must be seen
         if let Some(w) = app.get_webview_window("main") {
@@ -230,6 +234,7 @@ fn leave_app(app: AppHandle) {
 }
 
 fn main() {
+    guard::harden();
     let _ = STARTED.set(std::time::Instant::now());
     set_boot(None, 10, "Starting the audio engine");
     let state = AppState::new();
@@ -241,6 +246,11 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("own-pages")
+                .on_navigation(|_, url| guard::own_page(url.scheme(), url.host_str(), url.port()))
+                .build(),
+        )
         .manage(state)
         .setup(|app| {
             // safety net: if the interface never reports ready, show the window anyway
@@ -356,13 +366,20 @@ fn main() {
             commands::open_log_folder,
             commands::spectrum,
             commands::eq_auto_gain,
-            commands::session_save,
-            commands::session_load,
+            project::project_save,
+            project::project_open,
+            project::project_changed,
             commands::queue_missing,
             studio::studio_state,
             studio::studio_import,
+            studio::studio_load_into,
+            studio::studio_ride,
             studio::studio_do,
             studio::studio_undo,
+            sound::studio_part,
+            sound::studio_bounce,
+            sound::studio_tone,
+            sound::audition,
             studio::studio_set_loop,
             studio::studio_archive,
             studio::studio_redo,
@@ -383,8 +400,8 @@ fn main() {
             commands::media_relink_search,
             commands::session_consolidate,
             commands::backup_list,
-            commands::backup_now,
-            commands::backup_restore,
+            project::backup_now,
+            project::backup_restore,
             commands::backup_delete,
             commands::template_list,
             commands::template_save,

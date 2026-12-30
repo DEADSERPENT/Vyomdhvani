@@ -378,6 +378,7 @@ mod tests {
                     })
                     .collect();
                 let params = ParamsDto {
+                    eq_channels: vec![],
                     gain_db: v.gain_db,
                     limiter_enabled: true,
                     limiter_ceiling_db: -1.0,

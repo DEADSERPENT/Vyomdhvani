@@ -66,6 +66,7 @@ fn from_v1(v: &Value, text: &str) -> Result<Session, String> {
             .unwrap_or(false),
         hrtf: v.get("hrtf").and_then(Value::as_str).map(str::to_string),
         queue_relative: Vec::new(),
+        page: None,
     };
     Ok(s)
 }

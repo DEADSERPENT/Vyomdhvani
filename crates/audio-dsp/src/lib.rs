@@ -2,6 +2,7 @@
 //! lookahead limiter and meters. Everything allocates in `new`, never in `process`.
 
 pub mod fx;
+pub mod rack;
 pub mod spectrum;
 
 use std::f64::consts::PI;
@@ -275,9 +276,44 @@ pub fn eq_loudness_change_db(bands: &[EqBand], rate: f64) -> f64 {
 pub struct ParametricEq {
     rate: f64,
     channels: usize,
+    curve: Curve,
+    /// Channels with a curve of their own in place of the common one.
+    own: Vec<Option<Curve>>,
+    state: Vec<Biquad>, // channels * MAX_EQ_BANDS
+}
+
+/// The filters of one set of bands.
+#[derive(Clone, Copy)]
+struct Curve {
     coeffs: [BiquadCoeffs; MAX_EQ_BANDS],
     active: [bool; MAX_EQ_BANDS],
-    state: Vec<Biquad>, // channels * MAX_EQ_BANDS
+}
+
+impl Curve {
+    const FLAT: Self = Self {
+        coeffs: [BiquadCoeffs::IDENTITY; MAX_EQ_BANDS],
+        active: [false; MAX_EQ_BANDS],
+    };
+
+    fn set(&mut self, rate: f64, bands: &[EqBand]) {
+        self.active = [false; MAX_EQ_BANDS];
+        for (i, b) in bands.iter().take(MAX_EQ_BANDS).enumerate() {
+            if b.gain_db.abs() < 1e-6 && b.kind != BandKind::BandPass {
+                continue;
+            }
+            self.coeffs[i] = match b.kind {
+                BandKind::Peaking => BiquadCoeffs::peaking(rate, b.freq, b.gain_db, b.q),
+                BandKind::LowShelf => BiquadCoeffs::low_shelf(rate, b.freq, b.gain_db, b.q),
+                BandKind::HighShelf => BiquadCoeffs::high_shelf(rate, b.freq, b.gain_db, b.q),
+                BandKind::BandPass => BiquadCoeffs::bandpass(rate, b.freq, b.q),
+            };
+            self.active[i] = true;
+        }
+    }
+
+    fn is_flat(&self) -> bool {
+        !self.active.iter().any(|a| *a)
+    }
 }
 
 impl ParametricEq {
@@ -285,31 +321,30 @@ impl ParametricEq {
         Self {
             rate: sample_rate as f64,
             channels,
-            coeffs: [BiquadCoeffs::IDENTITY; MAX_EQ_BANDS],
-            active: [false; MAX_EQ_BANDS],
+            curve: Curve::FLAT,
+            own: vec![None; channels],
             state: vec![Biquad::default(); channels * MAX_EQ_BANDS],
         }
     }
 
     /// Replace the band set (extra bands beyond `MAX_EQ_BANDS` are ignored). Filter state is kept.
     pub fn set_bands(&mut self, bands: &[EqBand]) {
-        self.active = [false; MAX_EQ_BANDS];
-        for (i, b) in bands.iter().take(MAX_EQ_BANDS).enumerate() {
-            if b.gain_db.abs() < 1e-6 && b.kind != BandKind::BandPass {
-                continue;
-            }
-            self.coeffs[i] = match b.kind {
-                BandKind::Peaking => BiquadCoeffs::peaking(self.rate, b.freq, b.gain_db, b.q),
-                BandKind::LowShelf => BiquadCoeffs::low_shelf(self.rate, b.freq, b.gain_db, b.q),
-                BandKind::HighShelf => BiquadCoeffs::high_shelf(self.rate, b.freq, b.gain_db, b.q),
-                BandKind::BandPass => BiquadCoeffs::bandpass(self.rate, b.freq, b.q),
-            };
-            self.active[i] = true;
+        self.curve.set(self.rate, bands);
+    }
+
+    /// Give a channel bands of its own, or let it go back to the common ones.
+    pub fn set_own(&mut self, channel: usize, bands: Option<&[EqBand]>) {
+        if let Some(own) = self.own.get_mut(channel) {
+            *own = bands.map(|b| {
+                let mut c = Curve::FLAT;
+                c.set(self.rate, b);
+                c
+            });
         }
     }
 
     pub fn is_flat(&self) -> bool {
-        !self.active.iter().any(|a| *a)
+        self.curve.is_flat() && self.own.iter().flatten().all(Curve::is_flat)
     }
 
     pub fn process(&mut self, interleaved: &mut [f32]) {
@@ -318,10 +353,11 @@ impl ParametricEq {
         }
         for frame in interleaved.chunks_exact_mut(self.channels) {
             for (ch, s) in frame.iter_mut().enumerate() {
+                let c = self.own[ch].as_ref().unwrap_or(&self.curve);
                 let mut x = *s as f64;
                 for b in 0..MAX_EQ_BANDS {
-                    if self.active[b] {
-                        x = self.state[ch * MAX_EQ_BANDS + b].tick(&self.coeffs[b], x);
+                    if c.active[b] {
+                        x = self.state[ch * MAX_EQ_BANDS + b].tick(&c.coeffs[b], x);
                     }
                 }
                 *s = x as f32;
@@ -495,6 +531,10 @@ impl Limiter {
 
     pub fn set_ceiling_db(&mut self, db: f64) {
         self.ceiling = db_to_lin(db);
+    }
+
+    pub fn set_release_ms(&mut self, sample_rate: u32, ms: f64) {
+        self.release = (-1.0 / (ms * 0.001 * sample_rate as f64)).exp();
     }
 
     /// A disabled limiter is a true bypass: no gain and no latency. Re-enabling clears its state.
@@ -939,6 +979,38 @@ mod tests {
 
     fn rms(x: &[f32]) -> f64 {
         (x.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn a_channel_with_its_own_curve_leaves_the_others_as_they_are() {
+        let band = |gain_db| {
+            [EqBand {
+                kind: BandKind::Peaking,
+                freq: 1000.0,
+                gain_db,
+                q: 1.0,
+            }]
+        };
+        let input: Vec<f32> = (0..6 * 4800)
+            .map(|i| ((i / 6) as f32 * 0.13).sin() * 0.4)
+            .collect();
+        let run = |common: f64, own: Option<f64>| {
+            let mut eq = ParametricEq::new(48_000, 6);
+            eq.set_bands(&band(common));
+            eq.set_own(4, own.map(band).as_ref().map(|b| &b[..]));
+            let mut x = input.clone();
+            eq.process(&mut x);
+            x
+        };
+        let (six, three) = (run(6.0, None), run(-3.0, None));
+        let mixed = run(6.0, Some(-3.0));
+        for (i, v) in mixed.iter().enumerate() {
+            let want = if i % 6 == 4 { three[i] } else { six[i] };
+            assert_eq!(*v, want, "sample {i}");
+        }
+        // one flat channel among the others is untouched, and a flat EQ with a flat channel is no EQ
+        assert!((run(6.0, Some(0.0)).iter().zip(&input).skip(4).step_by(6)).all(|(a, b)| a == b));
+        assert_eq!(run(0.0, Some(0.0)), input);
     }
 
     #[test]

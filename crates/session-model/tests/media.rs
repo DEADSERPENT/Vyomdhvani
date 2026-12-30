@@ -35,6 +35,7 @@ fn media(id: &str, path: &Path, base: Option<&Path>) -> Media {
         channels: 2,
         frames: 0,
         fingerprint: fingerprint(path).ok(),
+        recipe: None,
     }
 }
 
@@ -268,10 +269,7 @@ fn consolidating_copies_every_file_once_checks_the_copies_and_leaves_the_origina
     s.playback.queue_index = 0;
     let dest = d.join("Project");
     let (file, out, report) = consolidate(&s, &dest, "Song").unwrap();
-    assert_eq!(
-        file,
-        std::path::absolute(&dest).unwrap().join("Song.vydsession")
-    );
+    assert_eq!(file, std::path::absolute(&dest).unwrap().join("Song.vyom"));
     // vox.wav is used by two media entries and the queue but copied once; the other vox.wav gets its own name
     assert_eq!((report.copied, report.already_there), (4, 0), "{report:?}");
     assert_eq!(report.missing.len(), 1);

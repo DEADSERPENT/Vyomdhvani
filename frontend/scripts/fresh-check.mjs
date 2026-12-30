@@ -18,7 +18,7 @@ await page.evaluate(() => [...document.querySelectorAll("nav button")].find((b) 
 await page.evaluate(() => [...document.querySelectorAll("main button")].find((b) => /import/i.test(b.textContent)).click()); await wait(1200);
 const clips = () => page.evaluate(() => document.querySelectorAll(".mx-strip").length);
 const had = await clips();
-const ask = async () => { await page.click('button[aria-label="New session"]'); await page.waitForSelector("#leave-title", { timeout: 3000 }); await wait(200); };
+const ask = async () => { await page.click('button[aria-label="New project"]'); await page.waitForSelector("#leave-title", { timeout: 3000 }); await wait(200); };
 const focus = () => page.evaluate(() => document.activeElement.textContent.trim());
 await ask();
 if (process.env.OUT) await page.screenshot({ path: `${process.env.OUT}/leave.png` });

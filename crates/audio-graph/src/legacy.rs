@@ -55,6 +55,9 @@ pub enum Mode {
     Space3d(SpaceParams),
 }
 
+/// How many channels can have an EQ curve of their own.
+pub const MAX_OWN_EQ: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EqSettings {
     pub bands: [EqBand; MAX_EQ_BANDS],
@@ -212,6 +215,8 @@ impl MonitorStage {
 pub struct GraphParams {
     pub gain_db: f32,
     pub eq: EqSettings,
+    /// Channels of the source with a curve of their own, in the order they come in.
+    pub eq_own: [Option<EqSettings>; MAX_OWN_EQ],
     pub limiter_enabled: bool,
     pub limiter_ceiling_db: f32,
     pub bass_management: bool,
@@ -223,11 +228,22 @@ pub struct GraphParams {
     pub fold: FoldSettings,
 }
 
+impl GraphParams {
+    /// Set an equaliser to the common curve and to those of single channels.
+    pub fn set_eq(&self, eq: &mut ParametricEq) {
+        eq.set_bands(&self.eq.bands[..self.eq.count]);
+        for (ch, own) in self.eq_own.iter().enumerate() {
+            eq.set_own(ch, own.as_ref().map(|e| &e.bands[..e.count]));
+        }
+    }
+}
+
 impl Default for GraphParams {
     fn default() -> Self {
         Self {
             gain_db: 0.0,
             eq: EqSettings::FLAT,
+            eq_own: [None; MAX_OWN_EQ],
             limiter_enabled: true,
             limiter_ceiling_db: -1.0,
             bass_management: false,
@@ -629,7 +645,7 @@ impl Graph {
 
     pub fn set_params(&mut self, p: &GraphParams) {
         self.gain.target = db_to_lin(p.gain_db as f64);
-        self.eq.set_bands(&p.eq.bands[..p.eq.count]);
+        p.set_eq(&mut self.eq);
         self.fx.set(&p.fx);
         self.limiter.set_ceiling_db(p.limiter_ceiling_db as f64);
         self.limiter.set_enabled(p.limiter_enabled);

@@ -38,9 +38,6 @@ fn candidate_paths() -> Vec<PathBuf> {
         v.push(d.join("phonon.dll"));
         bases.push(d);
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        bases.push(cwd);
-    }
     // Development layout: walk up looking for vendor/steam-audio.
     for base in bases {
         for dir in base.ancestors().take(8) {
