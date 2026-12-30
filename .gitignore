@@ -19,3 +19,9 @@ tools/.venv/
 # roadmap
 Vyomdhini Workstation worksheet/
 Design book
+
+# Build outputs: tools/build-installer.ps1 makes them again
+/dist/Vyomdhvani.exe
+/dist/installer/
+/dist/store/*.msix
+/setup/src-tauri/payload.bin
