@@ -2,12 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ab;
+mod align;
 mod commands;
 mod diagnostics;
 mod dto;
 mod guard;
 mod library;
 mod logging;
+mod monitor;
 mod output_policy;
 mod presets;
 mod project;
@@ -393,6 +395,10 @@ fn main() {
             studio::studio_save,
             studio::studio_open,
             record::record_inputs,
+            monitor::monitor_set,
+            monitor::monitor_status,
+            record::record_delay,
+            record::record_measure,
             record::record_start,
             record::record_status,
             record::record_stop,

@@ -13,10 +13,11 @@ use std::thread::JoinHandle;
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    IAudioClient, IAudioClient3, IAudioClock, IAudioRenderClient,
-    AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE_EXCLUSIVE,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
+    AudioCategory_Other, AudioClientProperties, IAudioClient, IAudioClient2, IAudioClient3,
+    IAudioClock, IAudioRenderClient, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED,
+    AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDCLNT_STREAMOPTIONS_RAW, WAVEFORMATEX,
 };
 use windows::Win32::System::Com::{CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::System::Threading::{
@@ -41,6 +42,9 @@ pub struct StreamOptions {
     /// hardware accepts directly (float32, then 32/24/16-bit integer are tried at the requested
     /// rate and layout); no engine conversion. Fails rather than falling back to shared.
     pub exclusive: bool,
+    /// The shortest way out in shared mode, for hearing an input: without the effects the driver adds, which take time (where
+    /// the driver can leave them out), and with one period waiting in place of a full buffer.
+    pub raw: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -218,6 +222,20 @@ pub fn open_stream(opts: StreamOptions, callback: RenderCallback) -> Result<Stre
     }
 }
 
+/// Ask for a stream without the driver's effects. Has to come before the client is initialised.
+fn skip_effects(client: &IAudioClient) {
+    if let Ok(c) = client.cast::<IAudioClient2>() {
+        let p = AudioClientProperties {
+            cbSize: std::mem::size_of::<AudioClientProperties>() as u32,
+            eCategory: AudioCategory_Other,
+            Options: AUDCLNT_STREAMOPTIONS_RAW,
+            ..Default::default()
+        };
+        // refused where it is not supported, and the stream is an ordinary one
+        let _ = unsafe { c.SetClientProperties(&p) };
+    }
+}
+
 fn run(
     opts: StreamOptions,
     mut callback: RenderCallback,
@@ -228,6 +246,11 @@ fn run(
     let dev = open_device(opts.device.as_deref())?;
     let device_name = device_display_name(&dev);
     let mut client: IAudioClient = unsafe { dev.Activate(CLSCTX_ALL, None)? };
+
+    let raw = opts.raw && !opts.exclusive;
+    if raw {
+        skip_effects(&client);
+    }
 
     let mix_ptr = unsafe { client.GetMixFormat()? };
     let mix_format = unsafe { parse_format(mix_ptr) };
@@ -366,6 +389,9 @@ fn run(
                 } else {
                     // A failed Initialize leaves the client unusable: start over with a fresh one.
                     client = unsafe { dev.Activate(CLSCTX_ALL, None)? };
+                    if raw {
+                        skip_effects(&client);
+                    }
                 }
             }
         }
@@ -377,7 +403,13 @@ fn run(
     let event = EventHandle::new()?;
     unsafe { client.SetEventHandle(event.0)? };
     let render: IAudioRenderClient = unsafe { client.GetService()? };
-    let buffer_frames = unsafe { client.GetBufferSize()? };
+    let whole = unsafe { client.GetBufferSize()? };
+    // how much is kept waiting in the endpoint buffer
+    let buffer_frames = if raw {
+        whole.min((period_ms * opts.sample_rate as f64 / 1000.0).ceil() as u32)
+    } else {
+        whole
+    };
     let channels = opts.layout.channel_count();
 
     let _mmcss = Mmcss::pro_audio();
@@ -477,10 +509,11 @@ fn run(
             } else {
                 unsafe { client.GetCurrentPadding()? }
             };
-            if padding == 0 && !opts.exclusive {
+            // with one period waiting, an empty buffer is how it looks when all is well
+            if padding == 0 && !opts.exclusive && !raw {
                 shared.underruns.fetch_add(1, Ordering::Relaxed);
             }
-            let avail = buffer_frames - padding;
+            let avail = buffer_frames.saturating_sub(padding);
             write(&render, avail, &mut callback, &mut scratch)?;
             shared
                 .frames_rendered

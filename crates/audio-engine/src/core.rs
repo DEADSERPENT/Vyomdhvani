@@ -113,6 +113,7 @@ pub(crate) struct RenderCore {
     /// Fades after a pause act on the source instead, so effect tails survive them.
     fade_in_post: bool,
     volume: f32,
+    tap: crate::tap::TapFeed,
 }
 
 impl RenderCore {
@@ -128,6 +129,7 @@ impl RenderCore {
         max_block: usize,
         prefill_ms: u32,
         telem: Option<EventSender>,
+        tap: crate::tap::TapFeed,
     ) -> Self {
         let out_ch = graph.out_channels();
         Self {
@@ -155,6 +157,7 @@ impl RenderCore {
             idle: false,
             fade_in_post: true,
             volume: 1.0,
+            tap,
         }
     }
 
@@ -255,6 +258,7 @@ impl RenderCore {
         let target = self.shared.target_epoch.load(Ordering::Acquire);
         if self.epoch != target {
             self.adopt_epoch(target);
+            self.tap.gap();
             out.fill(0.0);
             return;
         }
@@ -269,6 +273,7 @@ impl RenderCore {
             self.idle = false;
             self.quiet_frames = 0;
         } else if self.play_gain <= 0.0 {
+            self.tap.gap();
             // Paused, or between tracks: the source is silent but the graph is not. It runs on silence so reverb and delay
             // tails decay as they would on a console, then parks itself once the output has been quiet for a while.
             if self.idle {
@@ -354,6 +359,12 @@ impl RenderCore {
             self.fade_in_post = false;
         }
 
+        if got_frames == frames {
+            self.tap
+                .push(self.start_frame + self.consumed_frames, out, oc);
+        } else {
+            self.tap.gap();
+        }
         self.consumed_frames += got_frames as u64;
         self.shared
             .position_frames

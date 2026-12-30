@@ -316,6 +316,7 @@ pub fn validate(s: &Session) -> Result<(), String> {
             || !marker_ids.insert(m.id.as_str())
             || !text_ok(&m.name, MAX_NAME)
             || m.frame > MAX_FRAME
+            || m.end.is_some_and(|e| e <= m.frame || e > MAX_FRAME)
         {
             return Err(format!("marker {:?} is not valid", m.id));
         }

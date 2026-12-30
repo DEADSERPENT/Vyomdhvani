@@ -181,6 +181,8 @@ export interface StudioMarker {
   id: string;
   name: string;
   frame: number;
+  /** Where a region ends; a marker has none. */
+  end?: number | null;
 }
 
 export interface StudioMedia {
@@ -249,8 +251,8 @@ export type StudioOp =
   | { op: "setSend"; id: string; target: string; gainDb?: number; preFader?: boolean }
   | { op: "removeSend"; id: string; target: string }
   | { op: "lane"; track: string; param: LaneParam; points: LanePoint[] }
-  | { op: "addMarker"; name?: string | null; frame: number }
-  | { op: "moveMarker"; id: string; frame: number }
+  | { op: "addMarker"; name?: string | null; frame: number; end?: number | null }
+  | { op: "moveMarker"; id: string; frame: number; end?: number | null }
   | { op: "renameMarker"; id: string; name: string }
   | { op: "removeMarker"; id: string }
   | { op: "colour"; id: string; colour: string | null }
@@ -265,7 +267,9 @@ export type StudioOp =
   | { op: "notes"; text: string }
   | { op: "playlistNew"; track: string; name?: string | null }
   | { op: "playlistSwitch"; track: string; id: string }
-  | { op: "playlistDelete"; track: string; id: string };
+  | { op: "playlistDelete"; track: string; id: string }
+  /** Use a range of another version in the one the track plays. */
+  | { op: "comp"; track: string; from: string; start: number; end: number };
 
 // ------------------------------------------------------------------------------------------------ lookup
 
@@ -282,6 +286,13 @@ export interface StudioRecoveryInfo {
 }
 
 /** A microphone or line input that can be recorded from. */
+/** What measuring the way from the output into an input found, in milliseconds. */
+export interface RecordDelay {
+  delayMs: number;
+  spreadMs: number;
+  heard: number;
+}
+
 export interface RecordInput {
   id: string;
   name: string;
@@ -290,10 +301,49 @@ export interface RecordInput {
 }
 
 /** What an armed track records: an input (null is the default one), its first channel and how many (0 is the first two). */
+/** An input that is heard through a track, as it is sent to the engine. */
+export interface Ear extends ArmSetting {
+  track: string;
+  gainDb: number;
+  pan: number;
+  mute: boolean;
+}
+
+export interface MonitorStatus {
+  latencyMs: number;
+  cut: boolean;
+  stale: boolean;
+  error: string | null;
+}
+
 export interface ArmSetting {
   input: string | null;
   first: number;
   channels: number;
+  /** The input is heard. */
+  monitor?: boolean;
+}
+
+/** How recording uses the range on the ruler: not at all, only inside it, or round and round it with a take each time. */
+export type RecordMode = "free" | "punch" | "takes";
+export const RECORD_MODES: { id: RecordMode; name: string; hint: string }[] = [
+  { id: "free", name: "Free", hint: "from the playhead until you stop" },
+  { id: "punch", name: "Punch", hint: "plays a bar, then replaces only the range on the ruler" },
+  { id: "takes", name: "Takes", hint: "goes round the range on the ruler and keeps every time round as a take" },
+];
+export interface RecordShape { kind: "punch" | "loop"; start: number; end: number }
+
+/** The parts of `track` that come from `take`: the same audio at the same place. */
+export function usedParts(track: StudioClip[], take: StudioClip[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const a of track) for (const b of take) {
+    if (a.media !== b.media || !!a.reversed !== !!b.reversed) continue;
+    const from = (c: StudioClip) => (c.reversed ? c.start + c.length + c.offset : c.start - c.offset);
+    if (from(a) !== from(b)) continue;
+    const s = Math.max(a.start, b.start), e = Math.min(a.start + a.length, b.start + b.length);
+    if (e > s) out.push([s, e]);
+  }
+  return out;
 }
 
 export interface RecordStatus {

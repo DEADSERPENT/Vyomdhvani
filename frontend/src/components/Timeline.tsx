@@ -232,6 +232,17 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
         rc.fillRect(a - 1, 14, 3, 19);
         rc.fillRect(b - 2, 14, 3, 19);
       }
+      // regions: a band along the top, under the names
+      for (const mk of doc.markers) {
+        if (mk.end == null) continue;
+        const from = live?.marker?.id === mk.id ? live.marker.frame : mk.frame;
+        const a = from * ppf - left, w = (mk.end - mk.frame) * ppf;
+        if (a + w < 0 || a > viewW) continue;
+        rc.fillStyle = selMarker === mk.id ? "rgb(111 205 191 / 0.42)" : "rgb(111 205 191 / 0.24)";
+        rc.fillRect(a, 1, w, 12);
+        rc.fillStyle = "#6fcdbf";
+        rc.fillRect(a + w - 1.5, 1, 1.5, 12);
+      }
       for (const mk of doc.markers) {
         const fr = live?.marker?.id === mk.id ? live.marker.frame : mk.frame;
         const x = Math.round(fr * ppf - left) + 0.5;
@@ -595,6 +606,13 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
         return;
       }
     }
+    // Shift and a drag along the bars marks the range
+    if (e.shiftKey && py >= 14) {
+      const f0 = snapOn ? snapFrame(doc, frameAt(e.clientX), grid) : Math.round(frameAt(e.clientX));
+      let cur: [number, number] = [f0, f0];
+      track((f) => { cur = [Math.max(0, Math.min(f0, f)), Math.max(f0, f)]; setLive({ loop: cur }); }, () => { setLive(null); if (cur[1] > cur[0]) void actions.studioSetLoop(cur); });
+      return;
+    }
     // an edge of the loop range in the bar band: drag it
     if (loopRange && py >= 14 && py < 33) {
       const edge = [0, 1].find((k) => Math.abs(loopRange[k] * ppf - left - px) <= 6);
@@ -624,7 +642,7 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
             <span className="label">Bars</span>
             <span className="label">Time</span>
           </div>
-          <canvas ref={rulerCv} className="tl-canvas" style={{ width: viewW, height: RULER_H, left: HEAD_W, cursor: "col-resize" }} onPointerDown={onRulerDown} aria-label="Ruler: click to place the playhead" />
+          <canvas ref={rulerCv} className="tl-canvas" style={{ width: viewW, height: RULER_H, left: HEAD_W, cursor: "col-resize" }} onPointerDown={onRulerDown} aria-label="Ruler: click to place the playhead, Shift and drag to mark a range" />
         </div>
         {tracks.map((t, i) => (
           <Fragment key={t.id}>
@@ -662,12 +680,16 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
 /** The audio being recorded on an armed lane, from where it started to now. */
 function Recording({ track, ppf, height }: { track: string; ppf: number; height: number }) {
   const rec = useStore((s) => s.recording);
+  const shape = useStore((s) => s.recordShape);
   const take = rec?.takes.find((t) => t.track === track);
   if (!rec || !take) return null;
+  const now = rec.at + rec.frames;
+  const [from, to] = !shape ? [rec.at, now] : shape.kind === "punch" ? [shape.start, Math.min(now, shape.end)] : [shape.start, shape.start + (rec.frames % (shape.end - shape.start))];
+  if (to < from) return null;
   return (
     <div
       className="tl-rec" data-testid="recording" aria-hidden
-      style={{ left: HEAD_W + rec.at * ppf, width: Math.max(2, rec.frames * ppf), height, ["--peak" as string]: `${Math.min(100, Math.sqrt(take.peak) * 100)}%` }}
+      style={{ left: HEAD_W + from * ppf, width: Math.max(2, (to - from) * ppf), height, ["--peak" as string]: `${Math.min(100, Math.sqrt(take.peak) * 100)}%` }}
     />
   );
 }

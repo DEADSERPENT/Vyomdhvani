@@ -4,6 +4,7 @@
 //! talks to the render core through lock-free queues and atomics only.
 
 mod core;
+mod tap;
 mod worker;
 
 use crate::core::{Cmd, RenderCore, Shared, PAUSED, PLAYING, STOPPED};
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::JoinHandle;
+pub use tap::{Tap, TapBlock};
 
 /// Where a loaded pipeline gets its audio: one file decoded as it plays, or a multitrack timeline rendered as it plays.
 #[derive(Clone)]
@@ -118,6 +120,7 @@ struct Pipeline {
     latency_frames: usize,
     pad_latency: usize,
     manual_core: Option<RenderCore>,
+    tap: tap::TapEnd,
     lost_reported: bool,
     #[cfg(windows)]
     stream: Option<audio_output_wasapi::StreamHandle>,
@@ -339,6 +342,7 @@ impl Engine {
         shared.request_seek(start_secs);
         // The initial request is "epoch 1": the render core starts at epoch 0 and adopts it once
         // the decoder acknowledges, exactly like a seek.
+        let (tap_feed, tap) = tap::tap(out_rate);
         let core = RenderCore::new(
             shared.clone(),
             cons,
@@ -350,6 +354,7 @@ impl Engine {
             MAX_BLOCK,
             PREFILL_MS,
             Some(self.telemetry.sender()),
+            tap_feed,
         );
 
         let worker_shared = shared.clone();
@@ -399,6 +404,7 @@ impl Engine {
             latency_frames,
             pad_latency: pad,
             manual_core: None,
+            tap,
             lost_reported: false,
             #[cfg(windows)]
             stream: None,
@@ -416,6 +422,7 @@ impl Engine {
                     allow_engine_convert: false,
                     low_latency: self.low_latency,
                     exclusive: false,
+                    raw: false,
                 };
                 let stream = audio_output_wasapi::open_stream(
                     opts,
@@ -842,6 +849,42 @@ impl Engine {
             stream: stream_desc,
             orbit_phase: p.meters.phase(),
         })
+    }
+
+    /// Which moment of the source is being heard, and when: the position in seconds and the performance-counter time (100 ns
+    /// units) at which the device played it. Reads the device's own clock, so everything still buffered on the way out is
+    /// left out. None until the device has reported a position.
+    #[cfg(windows)]
+    pub fn heard(&self) -> Option<(f64, u64)> {
+        let p = self.pipeline.as_ref()?;
+        let s = p.stream.as_ref()?;
+        // the position and the count of frames handed out move together once a block: read them from the same block
+        for _ in 0..8 {
+            let before = s.frames_rendered();
+            let position = p.shared.position_frames.load(Ordering::Acquire);
+            let clock = s.clock()?;
+            if s.frames_rendered() == before {
+                let rate = p.info.output_rate as f64;
+                let waiting = clock.latency_ms / 1000.0 + p.latency_frames as f64 / rate;
+                return Some((position as f64 / rate - waiting, clock.qpc_100ns));
+            }
+        }
+        None
+    }
+
+    /// A copy of what goes out from now on, for as long as it is held. None when nothing is loaded.
+    pub fn tap(&self) -> Option<Tap> {
+        let p = self.pipeline.as_ref()?;
+        let device = match &self.sink {
+            SinkKind::Device(d) => d.clone(),
+            SinkKind::Manual { .. } => None,
+        };
+        Some(Tap::new(
+            p.tap.clone(),
+            p.info.output_rate,
+            p.latency_frames,
+            device,
+        ))
     }
 
     /// Drive the render core by hand (Manual sink only). `out` must be `frames * out_channels`.

@@ -10,7 +10,7 @@ import type {
 import type { LibraryItem, LibraryScan } from "../lib/library";
 import { isProject, PROJECT_EXTENSION, PROJECT_OPENS, type AbMatch, type ProjectLoad, type SessionLoad, type StemImport, type StemSet, type RecoveryInfo, type BackupItem, type TemplateItem, type RelinkMatch, type Consolidated } from "../lib/session";
 import type { EngineHealth, GraphStatus } from "./types";
-import type { ArmSetting, RecordInput, Recorded, RecordStatus, StudioDoc, StudioOp, StudioRecoveryInfo, StudioStrip } from "../lib/studio";
+import type { ArmSetting, Ear, MonitorStatus, RecordDelay, RecordInput, Recorded, RecordShape, RecordStatus, StudioDoc, StudioOp, StudioRecoveryInfo, StudioStrip } from "../lib/studio";
 import type { StripPreset } from "../lib/stripPresets";
 import type { Recipe } from "../lib/instruments";
 import type { Tone, TonePart, ToneSubject } from "../lib/tone";
@@ -117,7 +117,14 @@ export const bridge = {
   projectChanged: (changed: boolean) => call<void>("project_changed", { changed }),
   studioState: () => call<StudioDoc>("studio_state"),
   recordInputs: () => call<RecordInput[]>("record_inputs"),
-  recordStart: (arms: (ArmSetting & { track: string | null })[], at: number) => call<RecordStatus>("record_start", { arms, at }),
+  /** Hear the inputs of these tracks, or of none. */
+  monitorSet: (ears: Ear[]) => call<void>("monitor_set", { ears }),
+  monitorStatus: () => call<MonitorStatus | null>("monitor_status"),
+  /** The delay remembered for the output in use and an input, or null. */
+  recordDelay: (input: string | null) => call<number | null>("record_delay", { input }),
+  /** Plays ten short chirps and hears them with the input. */
+  recordMeasure: (input: string | null) => call<RecordDelay>("record_measure", { input }),
+  recordStart: (arms: (ArmSetting & { track: string | null })[], at: number, shape: RecordShape | null = null) => call<RecordStatus>("record_start", { arms, at, shape }),
   recordStatus: () => call<RecordStatus | null>("record_status"),
   recordStop: () => call<Recorded>("record_stop"),
   /** Bring back the takes of an unfinished recording; with `discard`, leave them where they are on disk and forget them. */

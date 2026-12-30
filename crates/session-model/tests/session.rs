@@ -118,6 +118,7 @@ fn rich() -> Session {
         id: "k1".into(),
         name: "Chorus".into(),
         frame: 480_000,
+        end: Some(960_000),
     }];
     s.playback.queue = vec!["C:\\Music\\a.flac".into()];
     s.playback.queue_index = 0;

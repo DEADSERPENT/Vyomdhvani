@@ -12,6 +12,7 @@
 
 pub mod automation;
 pub mod backup;
+pub mod comp;
 pub mod edit;
 pub mod freeze;
 pub mod grid;
@@ -347,6 +348,9 @@ pub struct Marker {
     pub id: String,
     pub name: String,
     pub frame: u64,
+    /// Where a region ends; a marker that names one place has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
 }
 
 /// Read, migrate to the current format, and validate. Anything that fails here never reaches the application.

@@ -38,6 +38,7 @@ session-model.workspace = true
 audio-timeline.workspace = true
 audio-record.workspace = true
 audio-encode.workspace = true
+rtrb.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [

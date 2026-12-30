@@ -160,9 +160,9 @@ pub(crate) fn run_timeline(
         // a loop inside the work: the block stops exactly at the end of the range and the next one starts at its beginning
         let lp = live
             .loop_range()
-            .filter(|&(s, e)| s < end && e > s)
-            .map(|(s, e)| (s, e.min(end)));
-        if at >= sound_end {
+            .filter(|&(s, e)| e > s && (s < end || (s..e).contains(&at)));
+        // a range may reach past the work, as when recording there: it goes round at its own length
+        if at >= sound_end && !lp.is_some_and(|(s, e)| (s..e).contains(&at)) {
             if let Err(e) = rs.finish(&mut pending) {
                 shared.set_error(e);
             }

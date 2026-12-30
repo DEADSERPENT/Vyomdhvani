@@ -29,6 +29,7 @@ fn record(secs: u64, stall: Duration) -> (audio_record::TakeReport, FormatInfo, 
             allow_engine_convert: true,
             low_latency: false,
             exclusive: false,
+            raw: false,
         },
         Box::new(move |out: &mut [f32]| {
             for frame in out.chunks_mut(2) {

@@ -191,7 +191,7 @@ const MOCK_DEVICE_IDS = [
 
 export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
   await sleep(30);
-  if (cmd.startsWith("studio_") || cmd.startsWith("record_") || cmd === "audition") {
+  if (cmd.startsWith("studio_") || cmd.startsWith("record_") || cmd.startsWith("monitor_") || cmd === "audition") {
     const r = studioMock(cmd, a);
     // the studio's timeline is what the engine plays once it is prepared
     if (cmd === "studio_prepare") { sim.track = r as Track; sim.pos = 0; sim.state = "paused"; }

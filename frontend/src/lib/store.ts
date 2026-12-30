@@ -8,7 +8,7 @@ import { friendlyError, isDeviceUnavailable } from "./errors";
 import { applyPreset, type EqPreset } from "./eqPresets";
 import { cloneFx } from "./fxDefaults";
 import { emptyHistory, recordEdit, redoStep, undoStep, type History, type Snapshot } from "./history";
-import { afterClip, findClip, type ArmSetting, type RecordInput, type Recorded, type RecordStatus, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
+import { afterClip, barFrames, findClip, snapFrame, type ArmSetting, type Ear, type MonitorStatus, type RecordInput, type Recorded, type RecordMode, type RecordShape, type RecordStatus, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
 import { mergeItems, sanitiseItems, type LibraryItem } from "./library";
 import { formatDiagnostics } from "./diagnostics";
 import { defaultSessionName, type AbMatch, type BackupItem, type RecoveryInfo, type TemplateItem, SESSION_FORMAT, SESSION_VERSION, isProject, PROJECT_EXTENSION, projectFileName, type ProjectLoad, type SessionDoc, type StemImport, type StemSet } from "./session";
@@ -212,8 +212,13 @@ export interface State {
   /** Tracks armed for recording, and the input each records from. */
   armed: Record<string, ArmSetting>;
   recordInputs: RecordInput[];
+  /** How the inputs that are heard are doing; null while none is. */
+  ears: MonitorStatus | null;
   /** The recording in progress, or null. */
   recording: RecordStatus | null;
+  /** What the recording in progress does with the range on the ruler. */
+  recordShape: RecordShape | null;
+  recordMode: RecordMode;
   /** Folders (bus ids) whose member tracks are folded away in the arrangement. */
   foldedFolders: string[];
   /** The question about unsaved Studio work: what the user is about to do, and the session's name. */
@@ -260,7 +265,7 @@ const freshWork = () => ({
   exportRenders: [{ id: "r1", ...RENDER_PRESETS.master, enabled: true }], exportRender: "r1", exportInputs: [],
   stems: { state: "idle", sets: [] },
   eqChannel: null, auditioning: null,
-  studio: null, studioSel: null, studioCursor: 0, autoMode: "read", rides: {}, studioMarker: null, studioTrack: null, armed: {}, recording: null, foldedFolders: [],
+  studio: null, studioSel: null, studioCursor: 0, autoMode: "read", rides: {}, studioMarker: null, studioTrack: null, armed: {}, recording: null, recordShape: null, foldedFolders: [],
 }) satisfies Partial<State>;
 
 /** The Studio's view, track size and dock: kept while the application runs, so that going to another page and back changes nothing. */
@@ -308,6 +313,8 @@ let state: State = {
   backups: [],
   templates: [],
   recordInputs: [],
+  ears: null,
+  recordMode: "free",
   leaving: null,
   workspace: 0,
 };
@@ -526,13 +533,65 @@ function wrapLoopPosition(status: Status): Status {
   loopPrev = raw;
   const s = store.get();
   const r = s.studio?.loopRange;
-  if (!r || !s.studio || s.track?.path !== "Timeline") return status;
+  if (!r || !s.studio || s.track?.path !== "Timeline" || (s.recording && s.recordShape?.kind !== "loop")) return status;
   const rate = s.studio.sampleRate;
   const a = r[0] / rate;
-  const b = Math.min(r[1], s.studio.end) / rate;
+  const b = r[1] / rate;
   if (b <= a || loopOrigin >= b || raw < b) return status;
   return { ...status, positionSecs: a + ((raw - a) % (b - a)) };
 }
+
+// ---- hearing the inputs
+
+/** The inputs that should be heard now, with the levels of their tracks. */
+export function wantedEars(s: Pick<State, "armed" | "studio">): Ear[] {
+  return (s.studio?.tracks ?? []).filter((t) => t.kind === "audio" && s.armed[t.id]?.monitor)
+    .map((t) => { const { input, first, channels } = s.armed[t.id]; return { track: t.id, input, first, channels, gainDb: t.gainDb, pan: t.pan, mute: t.mute }; });
+}
+
+let earsTold = "[]", earsBusy = false;
+let earsTimer: ReturnType<typeof setInterval> | undefined;
+
+function silenceEars(why: string) {
+  const armed = Object.fromEntries(Object.entries(store.get().armed).map(([k, a]) => [k, { ...a, monitor: false }]));
+  store.set({ armed });
+  notify(why, "error");
+}
+
+/** Tell the engine when what should be heard has changed, one change at a time. */
+async function tellEars() {
+  if (earsBusy) return;
+  earsBusy = true;
+  try {
+    for (;;) {
+      const ears = wantedEars(store.get()), key = JSON.stringify(ears);
+      if (key === earsTold) break;
+      earsTold = key;
+      try { await bridge.monitorSet(ears); }
+      catch (e) { silenceEars(`The input cannot be heard: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+  } finally { earsBusy = false; }
+  const on = earsTold !== "[]";
+  if (on && !earsTimer) earsTimer = setInterval(() => void watchEars(), 500);
+  if (!on && earsTimer) { clearInterval(earsTimer); earsTimer = undefined; store.set({ ears: null }); }
+}
+
+async function watchEars() {
+  const ears = await bridge.monitorStatus().catch(() => null);
+  if (!earsTimer) return;
+  store.set({ ears });
+  if (ears?.cut) silenceEars("The microphone was hearing the speakers, so its sound was turned off. Use headphones to hear an input.");
+  // the output changed, or a device went: open them again
+  else if (ears?.stale && !store.get().recording) { earsTold = ""; void tellEars(); }
+}
+
+let earsSeen: unknown[] = [];
+store.subscribe(() => {
+  const s = store.get();
+  if (s.armed === earsSeen[0] && s.studio === earsSeen[1]) return;
+  earsSeen = [s.armed, s.studio];
+  void tellEars();
+});
 
 // ---- recording
 
@@ -550,24 +609,38 @@ async function startRecording() {
   if (!doc) return;
   const arms = doc.tracks.filter((t) => t.kind === "audio" && s.armed[t.id]).map((t) => ({ track: t.id, ...s.armed[t.id] }));
   if (!arms.length) return notify("Arm a track (R) before recording.", "error");
-  const at = Math.round(s.track?.path === "Timeline" && s.status ? s.status.positionSecs * doc.sampleRate : s.studioCursor);
+  const r = doc.loopRange;
+  if (s.recordMode !== "free" && !r) return notify("Mark the range to record in first: hold Shift and drag along the bars.", "error");
+  const shape: RecordShape | null = s.recordMode === "free" || !r ? null : { kind: s.recordMode === "punch" ? "punch" : "loop", start: r[0], end: r[1] };
+  // a punch is led in by a bar; takes begin with their range
+  const at = shape ? Math.max(0, Math.round(shape.kind === "punch" ? shape.start - barFrames(doc) : shape.start))
+    : Math.round(s.track?.path === "Timeline" && s.status ? s.status.positionSecs * doc.sampleRate : s.studioCursor);
   // the engine holds the timeline, so the other tracks are heard while recording
   if (doc.end > 0 && !(await actions.studioPrepare())) return;
-  const recording = await guarded("Recording", () => bridge.recordStart(arms, at));
+  const recording = await guarded("Recording", () => bridge.recordStart(arms, at, shape));
   if (!recording) return;
-  store.set({ recording, studioCursor: recording.at });
+  store.set({ recording, recordShape: shape, studioCursor: recording.at });
+  noteLoopOrigin(at / doc.sampleRate);
   recordTimer = setInterval(async () => {
     const next = await bridge.recordStatus().catch(() => null);
-    if (next && store.get().recording) store.set({ recording: next, studioCursor: next.at + next.frames });
+    if (!next || !store.get().recording) return;
+    const round = shape?.kind === "loop" ? shape.end - shape.start : 0;
+    store.set({ recording: next, studioCursor: next.at + (round ? next.frames % round : next.frames) });
+    // the range is cut out exactly afterwards, so a little more than it is recorded
+    if (shape?.kind === "punch" && next.at + next.frames > shape.end + doc.sampleRate * 0.4 && !recordBusy) void actions.toggleRecord();
   }, 100);
 }
 
 async function stopRecording() {
   clearInterval(recordTimer);
   const done = await guarded("Could not finish the recording", () => bridge.recordStop());
-  store.set({ recording: null });
+  const shape = store.get().recordShape;
+  store.set({ recording: null, recordShape: null });
   if (!done) return;
-  showRecorded(done, "Recording added to the timeline.");
+  // the takes of the first track recorded on are there to choose from
+  const took = shape?.kind === "loop" && done.studio.playlists.find((p) => store.get().armed[p.track])?.track;
+  if (took) store.set({ studioTrack: took, studioSel: null });
+  showRecorded(done, took ? "The takes are on the track. Open Takes to choose the best parts." : "Recording added to the timeline.");
   if (store.get().track?.path === "Timeline") await bridge.studioPrepare().catch(() => {});
 }
 
@@ -936,12 +1009,32 @@ export const actions = {
   },
 
   setArm(id: string, setting: ArmSetting) {
-    store.set({ armed: { ...store.get().armed, [id]: setting } });
+    // hearing the input stays as it was chosen when another input is picked
+    const monitor = setting.monitor ?? store.get().armed[id]?.monitor;
+    store.set({ armed: { ...store.get().armed, [id]: { ...setting, monitor } } });
+  },
+
+  /** Choose how recording uses the range; the first time, four bars from the playhead are marked. */
+  setRecordMode(recordMode: RecordMode) {
+    if (store.get().recording) return;
+    store.set({ recordMode });
+    const doc = store.get().studio;
+    if (recordMode === "free" || !doc || doc.loopRange) return;
+    const from = snapFrame(doc, actions.studioFrame(), "bar");
+    void actions.studioSetLoop([from, Math.round(from + barFrames(doc) * 4)]);
   },
 
   async loadRecordInputs() {
     const recordInputs = await guarded(null, () => bridge.recordInputs());
     if (recordInputs) store.set({ recordInputs });
+  },
+
+  /** Find how long sound takes from the output into an input, so takes line up with the music. */
+  async measureRecordDelay(input: string | null): Promise<number | null> {
+    if (store.get().recording || store.get().busy) return null;
+    const m = await guarded("Could not measure the delay", () => bridge.recordMeasure(input));
+    if (m) notify(`Recording delay measured: ${m.delayMs.toFixed(1)} ms. New takes are lined up with it.`);
+    return m?.delayMs ?? null;
   },
 
   /** Record on the armed tracks from the playhead, or stop and put the takes on the timeline. */
@@ -1087,8 +1180,8 @@ export const actions = {
   },
   /** Loop playback over a range of the work (session frames), or none. */
   async studioSetLoop(range: [number, number] | null) {
-    const end = store.get().studio?.end ?? 0;
-    const r = range && range[1] > range[0] && range[0] < end ? ([range[0], Math.min(range[1], end)] as [number, number]) : null;
+    if (store.get().recording) return;
+    const r = range && range[1] > range[0] ? range : null;
     const studio = await guarded(null, () => bridge.studioSetLoop(r));
     if (!studio) return;
     store.set({ studio });

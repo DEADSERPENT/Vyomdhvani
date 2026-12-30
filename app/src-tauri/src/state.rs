@@ -43,6 +43,8 @@ pub struct AppState {
     pub audition: Mutex<Option<Engine>>,
     /// The recording in progress, if there is one.
     pub recording: Mutex<Option<crate::record::Recording>>,
+    /// The inputs that are heard, if any are. Taken after `recording` when both are needed.
+    pub monitor: Mutex<Option<crate::monitor::Monitor>>,
     /// Pages beside the Studio hold changes that are not in the project's file.
     pub pages_unsaved: AtomicBool,
 }
@@ -77,6 +79,7 @@ impl AppState {
             studio: Mutex::new(crate::studio::Studio::new()),
             audition: Mutex::new(None),
             recording: Mutex::new(None),
+            monitor: Mutex::new(None),
             pages_unsaved: AtomicBool::new(false),
             autosave_id: format!(
                 "w-{:x}-{:x}",

@@ -237,6 +237,29 @@ fn a_loop_range_wraps_at_its_end_without_a_gap_and_the_work_does_not_finish() {
     assert!(rest.iter().any(|v| *v > 0.6) || e.status().unwrap().finished);
 }
 
+#[test]
+fn a_loop_that_reaches_past_the_work_goes_round_at_its_own_length() {
+    // half a second of sound, going round over a whole second
+    let frames = RATE as u64 / 2;
+    let mut m = MemoryMedia::new();
+    m.insert("m", 2, &vec![0.5f32; frames as usize * 2]);
+    let live = Live::new(session_with(frames), m);
+    live.set_loop(Some((0, RATE as u64)));
+    let mut e = engine();
+    e.load_timeline(live).unwrap();
+    e.play().unwrap();
+    let out = pump(&mut e, 4.0);
+    assert!(!e.status().unwrap().finished);
+    let loud: Vec<bool> = out.chunks_exact(2).map(|f| f[0] > 0.25).collect();
+    let starts: Vec<usize> = (1..loud.len())
+        .filter(|&i| loud[i] && !loud[i - 1])
+        .collect();
+    assert!(starts.len() >= 3, "{starts:?}");
+    for w in starts[1..].windows(2) {
+        assert_eq!(w[1] - w[0], RATE as usize, "{starts:?}");
+    }
+}
+
 fn ramp_sine(frames: usize) -> MemoryMedia {
     let mut m = MemoryMedia::new();
     m.insert(

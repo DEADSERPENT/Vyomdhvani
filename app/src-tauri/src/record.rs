@@ -5,6 +5,8 @@
 //! one undo step. While a recording runs, a small manifest says what it was for, so a run that was killed gets its takes back
 //! on the next start.
 
+use crate::align::{self, Delays, Follow, Stamps};
+use crate::monitor::{output_now, Monitor, Mouth};
 use crate::state::AppState;
 use crate::studio::{prepare_file, StudioDto, Take, RATE};
 use audio_output_wasapi::{
@@ -62,6 +64,53 @@ struct ManifestTake {
 struct Manifest {
     at: u64,
     takes: Vec<ManifestTake>,
+    #[serde(default)]
+    shape: Option<Shape>,
+    /// For each take, how many frames of it come before `at`, as far as it is known.
+    #[serde(default)]
+    skips: Vec<u64>,
+}
+
+impl Manifest {
+    /// Written beside the old one and moved over it: a kill leaves the one or the other.
+    fn write(&self, to: &Path) -> CmdResult<()> {
+        let fail = |e: std::io::Error| format!("cannot write {}: {e}", to.display());
+        let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        let part = to.with_extension("json.part");
+        std::fs::write(&part, text).map_err(fail)?;
+        std::fs::rename(&part, to).map_err(fail)
+    }
+}
+
+/// How a recording goes onto its tracks when it is not simply put where it was made.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Shape {
+    /// Only what was recorded in the range is used, in place of what the track holds there.
+    Punch { start: u64, end: u64 },
+    /// The range goes round while recording: each time round is a take, and the takes are versions of the track.
+    Loop { start: u64, end: u64 },
+}
+
+impl Shape {
+    pub fn range(self) -> (u64, u64) {
+        match self {
+            Shape::Punch { start, end } | Shape::Loop { start, end } => (start, end),
+        }
+    }
+
+    /// The range has to be long enough to play in, and recording has to begin where the shape needs it to.
+    fn check(self, at: u64) -> CmdResult<()> {
+        let (a, b) = self.range();
+        if b <= a || b - a < RATE as u64 / 2 {
+            return Err("the range to record in is shorter than half a second".into());
+        }
+        match self {
+            Shape::Punch { .. } if at > a => Err("recording has to start before the range".into()),
+            Shape::Loop { .. } if at != a => Err("recording has to start with the range".into()),
+            _ => Ok(()),
+        }
+    }
 }
 
 struct Running {
@@ -82,9 +131,17 @@ pub struct Recording {
     captures: Vec<CaptureHandle>,
     /// Capture time of the first frame of each stream (0 until it arrives).
     first_frame: Vec<Arc<AtomicU64>>,
+    /// Where each packet of each stream is and its time stamp, gathered while recording.
+    stamps: Vec<(rtrb::Consumer<(u64, u64)>, Stamps)>,
+    /// Listens to what the output plays, to line the takes up with it.
+    follow: Option<Follow>,
+    delays: Delays,
     takes: Vec<Running>,
     worker: DiskWorker,
     manifest: Option<PathBuf>,
+    shape: Option<Shape>,
+    /// What the manifest says of where the takes begin, and when that was last looked at.
+    noted: (Vec<u64>, std::time::Instant),
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -153,6 +210,8 @@ struct Lane {
     count: usize,
     peak: Arc<AtomicU32>,
     late_at_loss: Arc<AtomicU64>,
+    /// The track is heard while it records.
+    mouth: Option<Mouth>,
 }
 
 /// Hand a packet to every track that records from this stream. Runs on the capture thread: no locking, no allocation.
@@ -165,6 +224,9 @@ fn distribute(lanes: &mut [Lane], scratch: &mut [f32], channels: usize, p: Captu
         }
         let Some(samples) = p.samples else {
             lane.feed.push_silence(p.frames);
+            if let Some(m) = &mut lane.mouth {
+                m.push_silence(p.frames);
+            }
             continue;
         };
         let per_go = scratch.len() / lane.count;
@@ -179,6 +241,9 @@ fn distribute(lanes: &mut [Lane], scratch: &mut [f32], channels: usize, p: Captu
                 }
             }
             lane.feed.push(&scratch[..n]);
+            if let Some(m) = &mut lane.mouth {
+                m.push(&scratch[..n], lane.count);
+            }
         }
         lane.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
     }
@@ -187,6 +252,12 @@ fn distribute(lanes: &mut [Lane], scratch: &mut [f32], channels: usize, p: Captu
 /// How much less audio arrived than the time that passed (100 ns units), in seconds.
 fn seconds_short(elapsed_100ns: u64, frames: u64, rate: u32) -> f64 {
     (elapsed_100ns as f64 / 1e7 - frames as f64 / rate.max(1) as f64).max(0.0)
+}
+
+/// Seconds at the end of a recording with nothing in them at all. A working input always has some noise.
+fn dead_end(samples: &[f32], channels: usize) -> f64 {
+    let dead = samples.iter().rev().take_while(|s| **s == 0.0).count();
+    (dead / channels.max(1)) as f64 / RATE as f64
 }
 
 fn unused_path(dir: &Path, name: &str) -> PathBuf {
@@ -211,13 +282,19 @@ fn unused_path(dir: &Path, name: &str) -> PathBuf {
 }
 
 impl Recording {
-    /// Open the inputs and start writing. `arms` carry the name each take is filed under.
+    /// Open the inputs and start writing. `arms` carry the name each take is filed under. `mouths` are for the tracks that are
+    /// heard while they record.
     pub fn start(
         arms: Vec<(Arm, String)>,
         at: u64,
         dir: &Path,
         manifest: Option<PathBuf>,
+        shape: Option<Shape>,
+        mut mouths: Vec<(String, Mouth)>,
     ) -> CmdResult<Self> {
+        if let Some(s) = shape {
+            s.check(at)?;
+        }
         if arms.is_empty() {
             return Err("arm a track to record on".into());
         }
@@ -240,19 +317,32 @@ impl Recording {
         }
         let mut captures = Vec::new();
         let mut first_frame = Vec::new();
+        let mut stamps = Vec::new();
         let mut takes = Vec::new();
         let mut writers: Vec<TakeWriter> = Vec::new();
         for (input, group) in by_input {
             let first = Arc::new(AtomicU64::new(0));
             let seen = first.clone();
+            // a packet is a few milliseconds and the queue is emptied with every status, so it holds minutes
+            let (mut stamp_tx, stamp_rx) = rtrb::RingBuffer::<(u64, u64)>::new(1 << 16);
             let (tx, rx) = mpsc::channel::<(Running, TakeWriter)>();
+            let mut own = Vec::new();
+            for (arm, ..) in &group {
+                let k = mouths
+                    .iter()
+                    .position(|(t, _)| Some(t) == arm.track.as_ref());
+                own.push(k.map(|k| mouths.swap_remove(k).1));
+            }
             let index = captures.len();
             let capture = open_capture_stream(
                 source_of(&input),
                 Box::new(move |format| {
                     let channels = format.channels as usize;
                     let mut lanes = Vec::new();
-                    for (arm, name, path) in group {
+                    for ((arm, name, path), mouth) in group.into_iter().zip(own) {
+                        if let Some(m) = &mouth {
+                            m.set_rate(format.sample_rate);
+                        }
                         let count = if arm.channels == 0 {
                             channels.min(2)
                         } else {
@@ -288,10 +378,15 @@ impl Recording {
                             count,
                             peak,
                             late_at_loss,
+                            mouth,
                         });
                     }
                     let mut scratch = vec![0.0f32; format.sample_rate as usize * channels];
+                    let mut frame = 0u64;
                     Ok(Box::new(move |p: CapturePacket<'_>| {
+                        frame += p.lost_frames;
+                        let _ = stamp_tx.push((frame, p.qpc_100ns));
+                        frame += p.frames as u64;
                         if seen.load(Ordering::Relaxed) == 0 {
                             seen.store(p.qpc_100ns, Ordering::Release);
                         }
@@ -304,6 +399,7 @@ impl Recording {
                 takes.push(running);
                 writers.push(writer);
             }
+            stamps.push((stamp_rx, Stamps::new(capture.format.sample_rate)));
             captures.push(capture);
             first_frame.push(first);
         }
@@ -311,9 +407,10 @@ impl Recording {
             let doc = Manifest {
                 at,
                 takes: takes.iter().map(|t| t.plan.clone()).collect(),
+                shape,
+                skips: Vec::new(),
             };
-            let text = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
-            std::fs::write(m, text).map_err(|e| format!("cannot write {}: {e}", m.display()))?;
+            doc.write(m)?;
         }
         let worker =
             DiskWorker::start(writers).map_err(|e| format!("cannot start the disk worker: {e}"))?;
@@ -322,18 +419,90 @@ impl Recording {
             began: qpc_now_100ns(),
             captures,
             first_frame,
+            stamps,
+            follow: None,
+            delays: Delays::default(),
             takes,
             worker,
             manifest,
+            shape,
+            noted: (Vec::new(), std::time::Instant::now()),
         })
     }
 
     /// The transport starts now: audio captured before this moment is left out of the clips.
     pub fn mark_start(&mut self) {
-        self.began = qpc_now_100ns();
+        self.mark_start_at(qpc_now_100ns());
     }
 
-    pub fn status(&self) -> RecordStatus {
+    /// The transport was heard to start at this moment of the capture clock.
+    pub fn mark_start_at(&mut self, qpc_100ns: u64) {
+        self.began = qpc_100ns;
+    }
+
+    /// Line the takes up with what the output is heard to play, with what is known about the way into the inputs.
+    pub fn follow(&mut self, follow: Option<Follow>, delays: Delays) {
+        self.follow = follow;
+        self.delays = delays;
+    }
+
+    /// How many frames of each take come before the start of the recording.
+    fn skips(&self, readings: &[align::Reading], output: Option<&str>) -> Vec<u64> {
+        let at = self.at as f64 / RATE as f64;
+        let usual = output.and_then(|o| self.delays.output.get(o).copied());
+        self.takes
+            .iter()
+            .map(|t| {
+                let stamps = &self.stamps[t.capture].1;
+                let input = &self.captures[t.capture].device_name;
+                let air = output.and_then(|o| self.delays.air.get(&Delays::key(o, input)));
+                let air = air.copied().unwrap_or(0.0);
+                align::into_take(readings, stamps, at, air)
+                    .or_else(|| {
+                        let began = stamps.secs_into(self.began as f64 / 1e7)?;
+                        Some(began + usual.unwrap_or(0.0) + air)
+                    })
+                    .map_or(0, |s| (s.max(0.0) * RATE as f64).round() as u64)
+            })
+            .collect()
+    }
+
+    /// Keep where the takes begin beside them, so that a run that is killed puts them back in the same place.
+    pub fn note_place(&mut self) {
+        self.noted.1 = std::time::Instant::now();
+        let Some(m) = &self.manifest else { return };
+        let readings = self.follow.as_ref().map(Follow::readings);
+        let output = self.follow.as_ref().map(|f| f.output());
+        let skips = self.skips(&readings.unwrap_or_default(), output);
+        let moved = |(a, b): (&u64, &u64)| a.abs_diff(*b) > RATE as u64 / 5_000;
+        if skips.len() == self.noted.0.len() && !skips.iter().zip(&self.noted.0).any(moved) {
+            return;
+        }
+        let doc = Manifest {
+            at: self.at,
+            takes: self.takes.iter().map(|t| t.plan.clone()).collect(),
+            shape: self.shape,
+            skips: skips.clone(),
+        };
+        // the last one written still stands when this fails
+        if doc.write(m).is_ok() {
+            self.noted.0 = skips;
+        }
+    }
+
+    fn gather_stamps(&mut self) {
+        for (rx, stamps) in &mut self.stamps {
+            while let Ok((frame, qpc)) = rx.pop() {
+                stamps.add(frame, qpc);
+            }
+        }
+    }
+
+    pub fn status(&mut self) -> RecordStatus {
+        self.gather_stamps();
+        if self.noted.1.elapsed().as_secs() >= 2 {
+            self.note_place();
+        }
         RecordStatus {
             at: self.at,
             frames: (qpc_now_100ns().saturating_sub(self.began) as u128 * RATE as u128 / 10_000_000)
@@ -363,9 +532,24 @@ impl Recording {
             }
             c.stop();
         }
+        self.gather_stamps();
+        let output = self.follow.as_ref().map(|f| f.output().to_string());
+        let readings = self.follow.take().map(Follow::finish).unwrap_or_default();
+        let at_secs = self.at as f64 / RATE as f64;
+        // how much later it was heard than the device clock said: used when a recording is made to silence
+        let heard = align::heard_at(&readings, at_secs);
+        let late = heard.map(|h| h - self.began as f64 / 1e7);
+        let learned = output.clone().zip(late);
+        if let Some(s) = align::slipped(&readings) {
+            warnings.push(format!(
+                "Playback slipped by {:.0} ms while recording. Check the timing of the take around there",
+                s * 1e3
+            ));
+        }
+        let skips = self.skips(&readings, output.as_deref());
         let reports = self.worker.stop()?;
         let mut takes = Vec::new();
-        for (running, report) in self.takes.iter().zip(reports) {
+        for ((running, report), skip) in self.takes.iter().zip(reports).zip(skips) {
             if let Some(e) = &report.error {
                 warnings.push(format!("{}: {e}", running.plan.name));
             }
@@ -389,11 +573,7 @@ impl Recording {
                     running.plan.name
                 ));
             }
-            let skip = if first == 0 {
-                0
-            } else {
-                (self.began.saturating_sub(first) as u128 * RATE as u128 / 10_000_000) as u64
-            };
+            let had = takes.len();
             read_files(
                 &running.plan,
                 &report.files,
@@ -402,20 +582,37 @@ impl Recording {
                 &mut takes,
                 &mut warnings,
             );
+            if let Some(t) = takes[had..].last() {
+                let dead = dead_end(&t.audio.samples, t.audio.channels);
+                if dead > 2.0 {
+                    warnings.push(format!(
+                        "{}: the last {dead:.0} s are completely silent. Check the input and record again",
+                        running.plan.name
+                    ));
+                }
+            }
         }
         Ok(Finished {
+            at: self.at,
+            shape: self.shape,
             takes,
             warnings,
             manifest: self.manifest,
+            learned,
         })
     }
 }
 
 /// Recorded audio read back from disk. The manifest is removed only once it is on the timeline.
 pub struct Finished {
+    /// The timeline frame at which the recording began.
+    pub at: u64,
+    pub shape: Option<Shape>,
     pub takes: Vec<Take>,
     pub warnings: Vec<String>,
     pub manifest: Option<PathBuf>,
+    /// An output, and how much later it is heard than its clock says.
+    pub learned: Option<(String, f64)>,
 }
 
 /// Read a take's files and place them one after another, leaving out the first `skip` frames.
@@ -466,7 +663,7 @@ pub fn recover_takes(manifest: &Path) -> CmdResult<Option<Finished>> {
         .map_err(|e| format!("the record of an unfinished recording is damaged: {e}"))?;
     let mut warnings = Vec::new();
     let mut takes = Vec::new();
-    for plan in &doc.takes {
+    for (k, plan) in doc.takes.iter().enumerate() {
         let Some(dir) = plan.file.parent() else {
             continue;
         };
@@ -483,12 +680,16 @@ pub fn recover_takes(manifest: &Path) -> CmdResult<Option<Finished>> {
             .map(|k| audio_record::segment_path(&plan.file, k))
             .take_while(|p| p.is_file())
             .collect();
-        read_files(plan, &files, doc.at, 0, &mut takes, &mut warnings);
+        let skip = doc.skips.get(k).copied().unwrap_or(0);
+        read_files(plan, &files, doc.at, skip, &mut takes, &mut warnings);
     }
     Ok(Some(Finished {
+        at: doc.at,
+        shape: doc.shape,
         takes,
         warnings,
         manifest: Some(manifest.to_path_buf()),
+        learned: None,
     }))
 }
 
@@ -513,6 +714,107 @@ pub async fn record_inputs() -> CmdResult<Vec<InputDto>> {
     inputs()
 }
 
+fn delays_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    Some(dir.join("recording-delay.json"))
+}
+
+/// The output the engine plays to, as it was chosen (none is the default).
+pub fn chosen_output(state: &AppState) -> Option<String> {
+    let known = state.current_output.lock().ok().and_then(|c| c.clone());
+    known.or_else(|| std::env::var("VYOM_DEVICE").ok().filter(|d| !d.is_empty()))
+}
+
+/// Hear the inputs as before. Without it, recording and measuring still did what they were asked to.
+fn hear_again(state: &AppState, ears: Option<Vec<crate::monitor::Ear>>) {
+    if let (Some(ears), Ok(mut slot)) = (ears.filter(|e| !e.is_empty()), state.monitor.lock()) {
+        *slot = Monitor::start(ears, output_now(state)).ok();
+    }
+}
+
+/// The measured delay from the output in use into an input, in milliseconds. None when it has not been measured.
+#[tauri::command]
+pub async fn record_delay(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: Option<String>,
+) -> CmdResult<Option<f64>> {
+    let Some(path) = delays_path(&app) else {
+        return Ok(None);
+    };
+    let sel = chosen_output(&state);
+    let outputs = audio_output_wasapi::list_devices().map_err(|e| e.to_string())?;
+    let output = outputs.into_iter().find(|d| match &sel {
+        Some(s) => d.id == *s || d.name.to_lowercase().contains(&s.to_lowercase()),
+        None => d.is_default,
+    });
+    let input = inputs()?.into_iter().find(|i| match &input {
+        Some(id) => i.id == *id,
+        None => i.is_default,
+    });
+    let (Some(o), Some(i)) = (output, input) else {
+        return Ok(None);
+    };
+    let all = Delays::load(&path).air;
+    Ok(all.get(&Delays::key(&o.name, &i.name)).map(|s| s * 1e3))
+}
+
+/// Play ten short chirps, hear them with an input, and remember how long the sound took.
+#[tauri::command]
+pub async fn record_measure(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    input: Option<String>,
+) -> CmdResult<align::Measured> {
+    let path = delays_path(&app).ok_or("there is no folder for the application's data")?;
+    if input.as_deref() == Some(LOOPBACK) {
+        return Err("Choose a microphone or another input to measure.".into());
+    }
+    if state.recording.lock().is_ok_and(|r| r.is_some()) {
+        return Err("Stop recording first.".into());
+    }
+    if state.measuring.swap(true, Ordering::AcqRel) {
+        return Err("A measurement is already running.".into());
+    }
+    if let Ok(mut e) = state.engine.lock() {
+        let _ = e.pause();
+    }
+    // the input is wanted here, and the chirps are not to be heard twice
+    let heard = state.monitor.lock().ok().and_then(|mut m| m.take());
+    let ears = heard.map(|m| m.ears().to_vec());
+    let output = chosen_output(&state);
+    let done = tauri::async_runtime::spawn_blocking(move || align::measure(output, input)).await;
+    state.measuring.store(false, Ordering::Release);
+    hear_again(&state, ears);
+    let m = done.map_err(|e| e.to_string())??;
+    let mut all = Delays::load(&path);
+    all.air.insert(m.key.clone(), m.delay_ms / 1e3);
+    all.save(&path)?;
+    Ok(m)
+}
+
+/// When frame `at` of the timeline was heard, on the capture clock. What is played waits in buffers on its way out, and the
+/// musician plays to what they hear, so this and not the moment of pressing play is where a take belongs. Waits for the sound to
+/// start, at most `patience`; none when it does not.
+fn heard_start(state: &AppState, at: u64, patience: std::time::Duration) -> Option<u64> {
+    let from = at as f64 / RATE as f64;
+    let until = std::time::Instant::now() + patience;
+    let mut starts: Vec<u64> = Vec::new();
+    while starts.len() < 5 {
+        if std::time::Instant::now() > until {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(11));
+        let heard = state.engine.lock().ok()?.heard();
+        // from a little way in, so the position is that of this run and not of the one before the jump
+        if let Some((secs, qpc)) = heard.filter(|(s, _)| *s > from + 0.02 && *s < from + 5.0) {
+            starts.push(qpc.saturating_sub(((secs - from) * 1e7) as u64));
+        }
+    }
+    starts.sort_unstable();
+    Some(starts[starts.len() / 2])
+}
+
 /// Start recording at frame `at`, and play the rest of the work from there so it can be heard while recording.
 #[tauri::command]
 pub async fn record_start(
@@ -520,6 +822,7 @@ pub async fn record_start(
     state: State<'_, AppState>,
     arms: Vec<Arm>,
     at: u64,
+    shape: Option<Shape>,
 ) -> CmdResult<RecordStatus> {
     let mut slot = state
         .recording
@@ -547,21 +850,55 @@ pub async fn record_start(
     if let Some(parent) = data.as_deref().and_then(Path::parent) {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let mut rec = Recording::start(named, at, &dir, data)?;
+    // the recording takes the inputs over and passes on what the monitor needs
+    let before = state.monitor.lock().ok().and_then(|mut m| m.take());
+    let ears = before.map(|m| m.ears().to_vec());
+    let mut mouths = Vec::new();
+    if let Some(ears) = ears.clone().filter(|e| !e.is_empty()) {
+        let tracks: Vec<String> = ears.iter().map(|e| e.track.clone()).collect();
+        if let Ok((m, ends)) = Monitor::output(ears, output_now(&state)) {
+            mouths = tracks.into_iter().zip(ends).collect();
+            if let Ok(mut slot) = state.monitor.lock() {
+                *slot = Some(m);
+            }
+        }
+    }
+    let mut rec = match Recording::start(named, at, &dir, data, shape, mouths) {
+        Ok(r) => r,
+        Err(e) => {
+            if let Ok(mut slot) = state.monitor.lock() {
+                *slot = None;
+            }
+            hear_again(&state, ears);
+            return Err(e);
+        }
+    };
     // hearing the other tracks is wanted but not required: a recording goes ahead without it
+    // the range goes round only while takes are recorded in it
+    live.set_loop(match shape {
+        Some(Shape::Loop { start, end }) => Some((start, end)),
+        _ => None,
+    });
+    let mut playing = false;
     if let Ok(mut e) = state.engine.lock() {
-        let has_audio = live
-            .lock()
-            .session
-            .tracks
-            .iter()
-            .any(|t| !t.clips.is_empty());
-        if has_audio && (e.is_timeline() || e.load_timeline(live.clone()).is_ok()) {
+        if at < live.end() && (e.is_timeline() || e.load_timeline(live.clone()).is_ok()) {
+            let _ = e.pause();
             let _ = e.seek(at as f64 / RATE as f64);
-            let _ = e.play();
+            // without it the takes go by the device clock
+            let follow = e.tap().and_then(|t| Follow::start(t).ok());
+            let known = delays_path(&app).map(|p| Delays::load(&p));
+            rec.follow(follow, known.unwrap_or_default());
+            playing = e.play().is_ok();
         }
     }
     rec.mark_start();
+    if playing {
+        if let Some(t) = heard_start(&state, at, std::time::Duration::from_secs(2)) {
+            rec.mark_start_at(t);
+        }
+    }
+    rec.gather_stamps();
+    rec.note_place();
     let status = rec.status();
     *slot = Some(rec);
     Ok(status)
@@ -573,7 +910,7 @@ pub async fn record_status(state: State<'_, AppState>) -> CmdResult<Option<Recor
         .recording
         .lock()
         .map_err(|_| "recording lock poisoned".to_string())?
-        .as_ref()
+        .as_mut()
         .map(Recording::status))
 }
 
@@ -582,9 +919,9 @@ fn place(state: &AppState, done: Finished) -> CmdResult<RecordedDto> {
         .studio
         .lock()
         .map_err(|_| "studio lock poisoned".to_string())?;
-    let warnings = done.warnings;
+    let mut warnings = done.warnings;
     if !done.takes.is_empty() {
-        s.add_takes(done.takes)?;
+        warnings.extend(s.add_recording(done.takes, done.at, done.shape)?);
     }
     if let Some(m) = done.manifest {
         let _ = std::fs::remove_file(m);
@@ -596,7 +933,10 @@ fn place(state: &AppState, done: Finished) -> CmdResult<RecordedDto> {
 }
 
 #[tauri::command]
-pub async fn record_stop(state: State<'_, AppState>) -> CmdResult<RecordedDto> {
+pub async fn record_stop(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<RecordedDto> {
     let rec = state
         .recording
         .lock()
@@ -608,9 +948,22 @@ pub async fn record_stop(state: State<'_, AppState>) -> CmdResult<RecordedDto> {
             let _ = e.pause();
         }
     }
-    let done = tauri::async_runtime::spawn_blocking(move || rec.stop())
-        .await
-        .map_err(|e| e.to_string())??;
+    if let Ok(s) = state.studio.lock() {
+        let live = s.live();
+        let range = live.lock().session.loop_range;
+        live.set_loop(range);
+    }
+    let done = tauri::async_runtime::spawn_blocking(move || rec.stop()).await;
+    let heard = state.monitor.lock().ok().and_then(|mut m| m.take());
+    let ears = heard.map(|m| m.ears().to_vec());
+    hear_again(&state, ears);
+    let done = done.map_err(|e| e.to_string())??;
+    if let (Some((output, late)), Some(path)) = (&done.learned, delays_path(&app)) {
+        let mut all = Delays::load(&path);
+        all.output.insert(output.clone(), *late);
+        // only a help for later recordings: this one is placed already
+        let _ = all.save(&path);
+    }
     place(&state, done)
 }
 
@@ -680,6 +1033,15 @@ mod tests {
     }
 
     #[test]
+    fn a_dead_input_is_told_from_a_quiet_one() {
+        let mut x = vec![1e-6f32; 48_000 * 2];
+        assert_eq!(dead_end(&x, 2), 0.0);
+        x.extend(vec![0.0; 144_000 * 2]);
+        assert_eq!(dead_end(&x, 2), 3.0);
+        assert_eq!(dead_end(&[], 0), 0.0);
+    }
+
+    #[test]
     fn an_input_that_goes_quiet_is_measured_against_the_clock() {
         assert_eq!(seconds_short(100_000_000, 480_000, 48000), 0.0);
         assert_eq!(seconds_short(100_000_000, 96_000, 48000), 8.0);
@@ -723,6 +1085,8 @@ mod tests {
                 name: "Vocal".into(),
                 file,
             }],
+            shape: None,
+            skips: vec![],
         };
         std::fs::write(&manifest, serde_json::to_string(&doc).unwrap()).unwrap();
 
@@ -747,6 +1111,14 @@ mod tests {
         );
         studio.redo().unwrap();
         assert_eq!(clips(&studio).len(), 3);
+
+        // what came before the start is left out, also when that is more than the first file
+        let mut placed = doc;
+        placed.skips = vec![1_300];
+        placed.write(&manifest).unwrap();
+        let done = recover_takes(&manifest).unwrap().unwrap();
+        let at: Vec<_> = done.takes.iter().map(|t| (t.start, t.offset)).collect();
+        assert_eq!(at, [(480, 300), (1_180, 0)]);
         assert!(recover_takes(&dir.join("none.json")).unwrap().is_none());
 
         // discarded: forgotten, with the audio still where it was recorded
@@ -757,6 +1129,217 @@ mod tests {
         assert!(dir.join("Vocal take 1.wav").is_file());
         leave_takes(&manifest).unwrap();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A recording of `frames` whose every sample says which frame it is, and the frames before the transport started.
+    fn numbered(track: &str, start: u64, offset: u64, first: usize, frames: usize) -> Take {
+        let samples = (first..first + frames).flat_map(|i| [i as f32, i as f32]);
+        Take {
+            track: Some(track.into()),
+            name: "Vocal".into(),
+            audio: crate::studio::Prepared {
+                name: "Vocal".into(),
+                path: format!("vocal-{first}.wav"),
+                rate: RATE,
+                channels: 2,
+                frames: frames as u64,
+                fingerprint: None,
+                samples: samples.collect(),
+            },
+            start,
+            offset,
+        }
+    }
+
+    /// A track that holds two seconds of its own audio, numbered from a million.
+    fn with_a_song() -> (Studio, String) {
+        let mut s = Studio::new();
+        s.do_op(Op::AddTrack {
+            name: Some("Vocal".into()),
+        })
+        .unwrap();
+        let track = s
+            .dto()
+            .tracks
+            .iter()
+            .find(|t| t.name == "Vocal")
+            .unwrap()
+            .id
+            .clone();
+        s.add_takes(vec![numbered(&track, 0, 0, 1_000_000, 192_000)])
+            .unwrap();
+        (s, track)
+    }
+
+    /// The sample heard at a frame of the timeline.
+    fn heard(s: &Studio, frame: u64) -> f32 {
+        let mut out = [[0.0f32; 2]; 1];
+        s.live().render(frame, &mut out);
+        out[0][0]
+    }
+
+    #[test]
+    fn a_punch_replaces_exactly_its_range_and_undoes_in_one_step() {
+        let (mut s, track) = with_a_song();
+        let before = s.dto().tracks;
+        let shape = Shape::Punch {
+            start: 60_000,
+            end: 100_000,
+        };
+        // recording began at 20,000 with 500 frames caught before the transport, and in two files
+        let takes = vec![
+            numbered(&track, 20_000, 500, 0, 60_500),
+            numbered(&track, 80_000, 0, 60_500, 50_000),
+        ];
+        let notes = s.add_recording(takes, 20_000, Some(shape)).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        for f in [0, 30_000, 59_000, 100_300, 191_999] {
+            assert_eq!(heard(&s, f), (1_000_000 + f) as f32, "outside, at {f}");
+        }
+        for f in [60_000, 60_001, 79_999, 80_000, 99_999] {
+            assert_eq!(heard(&s, f), (f - 20_000 + 500) as f32, "inside, at {f}");
+        }
+        assert!(s.dto().playlists.is_empty());
+        s.undo().unwrap();
+        assert_eq!(s.dto().tracks, before);
+
+        // stopped before the range: the track is left as it was
+        let notes = s
+            .add_recording(
+                vec![numbered(&track, 20_000, 0, 0, 30_000)],
+                20_000,
+                Some(shape),
+            )
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(s.dto().tracks, before);
+    }
+
+    #[test]
+    fn each_time_round_is_a_version_and_the_best_parts_make_one() {
+        let (mut s, track) = with_a_song();
+        let before = s.dto();
+        let (a, b) = (48_000u64, 96_000u64);
+        let shape = Some(Shape::Loop { start: a, end: b });
+        // two and a bit times round, the last long enough to keep
+        let takes = |n| vec![numbered(&track, a, 100, n, 124_900)];
+        assert!(s.add_recording(takes(0), a, shape).unwrap().is_empty());
+        let names = |s: &Studio| -> Vec<(String, bool)> {
+            s.dto()
+                .playlists
+                .iter()
+                .map(|p| (p.name.clone(), p.active))
+                .collect()
+        };
+        let v = |n: &str, on| (n.to_string(), on);
+        assert_eq!(
+            names(&s),
+            vec![
+                v("Original", false),
+                v("Take 1", false),
+                v("Take 2", true),
+                v("Take 3", false)
+            ]
+        );
+        let round = b - a;
+        assert_eq!(
+            heard(&s, 70_000),
+            (100 + round + 22_000) as f32,
+            "the last whole take plays"
+        );
+        assert_eq!(
+            heard(&s, 20_000),
+            1_020_000.0,
+            "the rest of the track is there"
+        );
+        let id = |s: &Studio, n: &str| {
+            s.dto()
+                .playlists
+                .iter()
+                .find(|p| p.name == n)
+                .unwrap()
+                .id
+                .clone()
+        };
+        // the first half of take 1, the end of what was there before
+        let use_part = |s: &mut Studio, n: &str, start, end| {
+            let from = id(s, n);
+            s.do_op(Op::Comp {
+                track: track.clone(),
+                from,
+                start,
+                end,
+            })
+        };
+        use_part(&mut s, "Take 1", 50_000, 60_000).unwrap();
+        use_part(&mut s, "Original", 80_000, 90_000).unwrap();
+        assert_eq!(heard(&s, 55_000), (100 + 7_000) as f32);
+        assert_eq!(heard(&s, 70_000), (100 + round + 22_000) as f32);
+        assert_eq!(heard(&s, 85_000), 1_085_000.0);
+        assert!(
+            use_part(&mut s, "Comp 1", 50_000, 60_000).is_err(),
+            "it is the one playing"
+        );
+
+        // the takes are still whole: the parts went into a version of their own, one for both
+        assert_eq!(names(&s).len(), 5);
+        assert_eq!(names(&s)[4], v("Comp 1", true));
+        let d = s.dto();
+        let take2 = d.playlists.iter().find(|p| p.name == "Take 2").unwrap();
+        assert_eq!(take2.clips.len(), 3, "before, the take, after");
+        // it all comes back from a file
+        let dir = scratch("comp");
+        let file = dir.join("comp.vydsession");
+        s.save(&file).unwrap();
+        let mut t = Studio::new();
+        t.open(&file).unwrap();
+        assert_eq!(t.dto().tracks, s.dto().tracks);
+        assert_eq!(t.dto().playlists, s.dto().playlists);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // recording again goes on counting
+        s.add_recording(takes(500_000), a, shape).unwrap();
+        assert_eq!(names(&s).len(), 8);
+        assert!(names(&s).contains(&v("Take 5", true)));
+        for _ in 0..4 {
+            s.undo().unwrap();
+        }
+        assert_eq!(s.dto().tracks, before.tracks);
+        assert!(s.dto().playlists.is_empty());
+    }
+
+    #[test]
+    fn one_time_round_is_a_plain_recording_and_too_many_are_said() {
+        let (mut s, track) = with_a_song();
+        let shape = Some(Shape::Loop {
+            start: 0,
+            end: 24_000,
+        });
+        s.add_recording(vec![numbered(&track, 0, 0, 0, 30_000)], 0, shape)
+            .unwrap();
+        assert!(
+            s.dto().playlists.is_empty(),
+            "the second time round had only just begun"
+        );
+        assert_eq!(heard(&s, 10_000), 10_000.0);
+        assert_eq!(heard(&s, 30_000), 1_030_000.0);
+        let notes = s
+            .add_recording(vec![numbered(&track, 0, 0, 0, 24_000 * 70)], 0, shape)
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(s.dto().playlists.len(), crate::studio::MAX_VERSIONS);
+        assert_eq!(
+            heard(&s, 10_000),
+            (24_000 * 69 + 10_000) as f32,
+            "the last one plays"
+        );
+        assert!(Shape::Loop { start: 0, end: 100 }.check(0).is_err());
+        assert!(Shape::Punch {
+            start: 0,
+            end: 48_000
+        }
+        .check(10)
+        .is_err());
     }
 
     /// The whole job, with the files written and read back by the code that records in the application.
@@ -803,7 +1386,13 @@ mod tests {
         let manifest = dir.join("recording.json");
         std::fs::write(
             &manifest,
-            serde_json::to_string(&Manifest { at: 4_800, takes }).unwrap(),
+            serde_json::to_string(&Manifest {
+                at: 4_800,
+                takes,
+                shape: None,
+                skips: vec![],
+            })
+            .unwrap(),
         )
         .unwrap();
         let done = recover_takes(&manifest).unwrap().expect("the takes");
@@ -915,6 +1504,7 @@ mod tests {
                 allow_engine_convert: true,
                 low_latency: false,
                 exclusive: false,
+                raw: false,
             },
             Box::new(|out: &mut [f32]| out.fill(0.0)),
         )
@@ -950,8 +1540,15 @@ mod tests {
             (arm(1, 1), "C".into()),
             (arm(0, 0), "D".into()),
         ];
-        let mut rec = Recording::start(arms, 0, &dir, Some(dir.join("recording.json")))
-            .expect("start recording");
+        let mut rec = Recording::start(
+            arms,
+            0,
+            &dir,
+            Some(dir.join("recording.json")),
+            None,
+            Vec::new(),
+        )
+        .expect("start recording");
         println!(
             "{}: {}, exclusive buffer {:?} ms",
             rec.captures[0].device_name,

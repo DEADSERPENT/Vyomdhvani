@@ -83,6 +83,7 @@ fn base() -> Session {
         id: "k1".into(),
         name: "A".into(),
         frame: 10,
+        end: Some(20),
     }];
     s
 }
@@ -694,6 +695,7 @@ fn random_command(r: &mut Rng, s: &Session, n: &mut u64) -> Command {
                     id: format!("k{i}"),
                     name: format!("m{}", r.below(9)),
                     frame: r.below(9999) as u64,
+                    end: (i % 2 == 0).then_some(10_000 + i as u64),
                 })
                 .collect(),
         },

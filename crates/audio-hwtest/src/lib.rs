@@ -213,6 +213,7 @@ fn play_and_capture(
             allow_engine_convert: false,
             low_latency: false,
             exclusive: o.exclusive,
+            raw: false,
         },
         Box::new(move |out: &mut [f32]| {
             let n = out.len() / channels;
@@ -574,6 +575,7 @@ pub fn exclusive(
             allow_engine_convert: false,
             low_latency,
             exclusive: true,
+            raw: false,
         },
         Box::new(|out: &mut [f32]| out.fill(0.0)),
     )
@@ -635,6 +637,7 @@ impl ResumeWatch {
                     allow_engine_convert: true,
                     low_latency: false,
                     exclusive: false,
+                    raw: false,
                 },
                 Box::new(|out: &mut [f32]| out.fill(0.0)),
             )

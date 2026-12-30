@@ -4300,6 +4300,7 @@ dependencies = [
  "audio-timeline",
  "audio-types",
  "audio-upmix",
+ "rtrb",
  "serde",
  "serde_json",
  "session-model",

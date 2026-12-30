@@ -283,9 +283,21 @@ pub enum Op {
     #[serde(rename_all = "camelCase")]
     Lanes { lanes: Vec<LaneEdit> },
     #[serde(rename_all = "camelCase")]
-    AddMarker { name: Option<String>, frame: u64 },
+    AddMarker {
+        name: Option<String>,
+        frame: u64,
+        /// Given, it is a region from `frame` to here.
+        #[serde(default)]
+        end: Option<u64>,
+    },
     #[serde(rename_all = "camelCase")]
-    MoveMarker { id: String, frame: u64 },
+    MoveMarker {
+        id: String,
+        frame: u64,
+        /// A new end for a region; without one it keeps its length.
+        #[serde(default)]
+        end: Option<u64>,
+    },
     #[serde(rename_all = "camelCase")]
     RenameMarker { id: String, name: String },
     #[serde(rename_all = "camelCase")]
@@ -341,7 +353,19 @@ pub enum Op {
     PlaylistSwitch { track: String, id: String },
     #[serde(rename_all = "camelCase")]
     PlaylistDelete { track: String, id: String },
+    /// Use a range of another version in the one the track plays. A take is never changed: the first part used starts a
+    /// version made up of parts, the comp, and the ones after go into it.
+    #[serde(rename_all = "camelCase")]
+    Comp {
+        track: String,
+        from: String,
+        start: u64,
+        end: u64,
+    },
 }
+
+/// How many versions a track keeps.
+pub const MAX_VERSIONS: usize = 64;
 
 /// The name of work that has none.
 pub const UNTITLED: &str = "Untitled";
@@ -521,6 +545,239 @@ impl Studio {
     /// Put recorded takes on their tracks. One undo step.
     pub fn add_takes(&mut self, takes: Vec<Take>) -> CmdResult<()> {
         self.place("Record", takes)
+    }
+
+    /// Put a recording that began at `at` on its tracks, the way its shape asks. One undo step. Returns what the user should know.
+    pub fn add_recording(
+        &mut self,
+        takes: Vec<Take>,
+        at: u64,
+        shape: Option<crate::record::Shape>,
+    ) -> CmdResult<Vec<String>> {
+        use crate::record::Shape;
+        use session_model::comp;
+        let Some(shape) = shape else {
+            return self.add_takes(takes).map(|_| vec![]);
+        };
+        let s = self.live.lock().session.clone();
+        let usable = |id: &Option<String>| {
+            s.tracks.iter().any(|t| {
+                Some(&t.id) == id.as_ref() && t.kind == TrackKind::Audio && t.frozen.is_none()
+            })
+        };
+        if !takes.iter().all(|t| usable(&t.track)) {
+            self.add_takes(takes)?;
+            return Ok(vec![
+                "a track that was recorded on is gone or frozen, so everything recorded was put on the timeline as it was made".into(),
+            ]);
+        }
+        self.rev += 1;
+        /// One file of a take: its place in what was recorded, and where in the file that is.
+        struct Piece {
+            media: String,
+            from: u64,
+            offset: u64,
+            length: u64,
+        }
+        let mut by_track: Vec<(String, Vec<Piece>)> = Vec::new();
+        let mut media = Vec::new();
+        for t in takes {
+            let f = t.audio;
+            let frames = (f.samples.len() / f.channels.max(1)) as u64;
+            let avail = (f.frames as u128 * RATE as u128 / f.rate.max(1) as u128) as u64;
+            let length = frames.min(avail).saturating_sub(t.offset);
+            if length == 0 {
+                continue;
+            }
+            let mid = self.fresh_id("m");
+            self.live
+                .lock()
+                .media
+                .insert_frames(&mid, audio_timeline::stereo(f.channels, &f.samples));
+            media.push(Command::InsertMedia {
+                index: s.media.len() + media.len(),
+                media: f.media(mid.clone()),
+            });
+            let piece = Piece {
+                media: mid,
+                from: t.start.saturating_sub(at),
+                offset: t.offset,
+                length,
+            };
+            let track = t.track.unwrap_or_default();
+            match by_track.iter_mut().find(|(id, _)| *id == track) {
+                Some((_, v)) => v.push(piece),
+                None => by_track.push((track, vec![piece])),
+            }
+        }
+        // new clip ids, never one the session or this recording has used
+        let mut last = self.counter;
+        let mut new_id = || {
+            let id = id_after(&s, "c", last);
+            last = id[2..].parse().unwrap_or(last + 1);
+            id
+        };
+        // the clips that play what was recorded in `a..b` (counted from the start of the recording) from `start` on
+        let cut =
+            |pieces: &[Piece], a: u64, b: u64, start: u64, new_id: &mut dyn FnMut() -> String| {
+                pieces
+                    .iter()
+                    .filter_map(|p| {
+                        let (x, y) = (a.max(p.from), b.min(p.from + p.length));
+                        (x < y).then(|| Clip {
+                            id: new_id(),
+                            media: p.media.clone(),
+                            start: start + (x - a),
+                            offset: p.offset + (x - p.from),
+                            length: y - x,
+                            gain_db: 0.0,
+                            fade_in: 0,
+                            fade_out: 0,
+                            mute: false,
+                            reversed: false,
+                        })
+                    })
+                    .collect::<Vec<Clip>>()
+            };
+        let mut commands = Vec::new();
+        let mut playlists = s.playlists.clone();
+        let mut notes = Vec::new();
+        let mut most = 0;
+        let (start, end) = shape.range();
+        for (track, pieces) in &by_track {
+            let t = s
+                .tracks
+                .iter()
+                .find(|t| t.id == *track)
+                .ok_or("there is no such track")?;
+            let total = pieces.iter().map(|p| p.from + p.length).max().unwrap_or(0);
+            let base = start - at; // where the range begins in the recording
+                                   // everything recorded in one time round, laid over the clips the track had
+                                   // with `own`, under ids of its own, as another version
+            let mut pass = |k: u64, clips: &[Clip], own: bool| {
+                let from = base + k * (end - start);
+                let to = (from + end - start).min(total);
+                let whole = cut(pieces, 0, total, 0, &mut new_id);
+                // read past the range on both sides so the seams cross over
+                let mut new = comp::section(&whole, from, to, &mut new_id);
+                for c in &mut new {
+                    let early = from.saturating_sub(c.start);
+                    let late = c.start.saturating_sub(from);
+                    let want = start + late;
+                    if want >= early {
+                        c.start = want - early;
+                    } else {
+                        // the range begins at the start of the timeline: nothing can come before it
+                        let lose = early - want;
+                        c.start = 0;
+                        c.offset += lose;
+                        c.length -= lose;
+                        c.fade_in = c.fade_in.saturating_sub(lose);
+                    }
+                }
+                let mut out = comp::replace(clips, new, start, start + (to - from), &mut new_id);
+                for c in out
+                    .iter_mut()
+                    .filter(|c| own && clips.iter().any(|o| o.id == c.id))
+                {
+                    c.id = new_id();
+                }
+                out
+            };
+            if total <= base {
+                notes.push(format!(
+                    "{}: the recording stopped before its range began, so nothing was put on the track",
+                    t.name
+                ));
+                continue;
+            }
+            let round = end - start;
+            // a last time round that was only just begun is not a take
+            let rounds = match shape {
+                Shape::Punch { .. } => 1,
+                Shape::Loop { .. } => {
+                    let left = total % round;
+                    (total / round + u64::from(left >= RATE as u64 / 2)).max(1)
+                }
+            };
+            if rounds == 1 {
+                commands.extend(comp::set_clips(&s, track, pass(0, &t.clips, false))?);
+                continue;
+            }
+            // what the track held is kept as a version, and each time round becomes one
+            let had = playlists.iter().filter(|p| p.track == *track).count();
+            if had == 0 && !t.clips.is_empty() {
+                playlists.push(Playlist {
+                    id: String::new(),
+                    track: track.clone(),
+                    name: "Original".into(),
+                    clips: t.clips.clone(),
+                    active: false,
+                });
+            }
+            for p in playlists
+                .iter_mut()
+                .filter(|p| p.track == *track && p.active)
+            {
+                p.clips = t.clips.clone();
+                p.active = false;
+            }
+            let have = playlists.iter().filter(|p| p.track == *track).count() as u64;
+            let first = rounds.saturating_sub((MAX_VERSIONS as u64).saturating_sub(have).max(1));
+            if first > 0 {
+                notes.push(format!(
+                    "{}: a track keeps up to {MAX_VERSIONS} versions, so the first {first} takes are only in the recorded file",
+                    t.name
+                ));
+            }
+            // the last one that is whole is the one that plays
+            let active = (total / round).clamp(1, rounds) - 1;
+            let active = active.max(first);
+            let number = playlists
+                .iter()
+                .filter(|p| p.track == *track)
+                .filter_map(|p| p.name.strip_prefix("Take ")?.parse::<u64>().ok())
+                .max()
+                .unwrap_or(0);
+            let old: Vec<Clip> = t.clips.clone();
+            for k in first..rounds {
+                let clips = pass(k, &old, true);
+                let on = k == active;
+                playlists.push(Playlist {
+                    id: String::new(),
+                    track: track.clone(),
+                    name: format!("Take {}", number + 1 + k),
+                    clips: if on { vec![] } else { clips.clone() },
+                    active: on,
+                });
+                if on {
+                    commands.extend(comp::set_clips(&s, track, clips)?);
+                }
+            }
+            most = most.max(rounds - first);
+        }
+        let blank = playlists.iter().filter(|p| p.id.is_empty()).count();
+        if blank > 0 {
+            let mut ids = fresh_ids(&s, "pl", self.counter, blank).into_iter();
+            for p in playlists.iter_mut().filter(|p| p.id.is_empty()) {
+                p.id = ids.next().unwrap_or_default();
+            }
+            commands.push(Command::SetPlaylists { playlists });
+        }
+        self.counter = last.max(self.counter) + 1;
+        if commands.is_empty() {
+            return Ok(notes);
+        }
+        media.extend(commands);
+        let label = match shape {
+            Shape::Punch { .. } => "Punch in".to_string(),
+            Shape::Loop { .. } if most > 1 => format!("Record {most} takes"),
+            Shape::Loop { .. } => "Record".to_string(),
+        };
+        let mut g = self.live.lock();
+        self.history
+            .exec(&mut g.session, &label, Command::Batch { commands: media })?;
+        Ok(notes)
     }
 
     /// Put files on a track one after the other from `at`, or on tracks of their own when that one is gone or frozen.
@@ -992,7 +1249,7 @@ impl Studio {
                     }
                     ("Record automation".into(), Command::Batch { commands })
                 }
-                Op::AddMarker { name, frame } => {
+                Op::AddMarker { name, frame, end } => {
                     let mut n = 1;
                     let id = loop {
                         let id = format!("k-{n}");
@@ -1002,18 +1259,33 @@ impl Studio {
                         n += 1;
                     };
                     let mut markers = s.markers.clone();
-                    let name = name.unwrap_or_else(|| format!("Marker {}", markers.len() + 1));
-                    markers.push(Marker { id, name, frame });
+                    let name = name.unwrap_or_else(|| {
+                        let alike = markers.iter().filter(|m| m.end.is_some() == end.is_some());
+                        let kind = if end.is_some() { "Region" } else { "Marker" };
+                        format!("{kind} {}", alike.count() + 1)
+                    });
+                    let label = if end.is_some() {
+                        "Add region"
+                    } else {
+                        "Add marker"
+                    };
+                    markers.push(Marker {
+                        id,
+                        name,
+                        frame,
+                        end,
+                    });
                     markers.sort_by_key(|m| m.frame);
-                    ("Add marker".into(), Command::SetMarkers { markers })
+                    (label.into(), Command::SetMarkers { markers })
                 }
-                Op::MoveMarker { id, frame } => {
+                Op::MoveMarker { id, frame, end } => {
                     let mut markers = s.markers.clone();
-                    markers
+                    let m = markers
                         .iter_mut()
                         .find(|m| m.id == id)
-                        .ok_or_else(|| "there is no such marker".to_string())?
-                        .frame = frame;
+                        .ok_or_else(|| "there is no such marker".to_string())?;
+                    m.end = m.end.map(|e| end.unwrap_or(frame + (e - m.frame)));
+                    m.frame = frame;
                     markers.sort_by_key(|m| m.frame);
                     ("Move marker".into(), Command::SetMarkers { markers })
                 }
@@ -1205,8 +1477,8 @@ impl Studio {
                         .ok_or("playlists belong to audio tracks")?;
                     let mut pls = s.playlists.clone();
                     let mine = pls.iter().filter(|p| p.track == track).count();
-                    if mine >= 16 {
-                        return Err("a track keeps up to sixteen versions".into());
+                    if mine >= MAX_VERSIONS {
+                        return Err(format!("a track keeps up to {MAX_VERSIONS} versions"));
                     }
                     let ids = fresh_ids(s, "pl", self.counter, 2);
                     if mine == 0 {
@@ -1309,6 +1581,58 @@ impl Studio {
                         "Delete playlist".into(),
                         Command::SetPlaylists { playlists: pls },
                     )
+                }
+                Op::Comp {
+                    track,
+                    from,
+                    start,
+                    end,
+                } => {
+                    let mut last = self.counter;
+                    let mut new_id = || {
+                        let id = id_after(s, "c", last);
+                        last = id[2..].parse().unwrap_or(last + 1);
+                        id
+                    };
+                    let name = s.playlists.iter().find(|p| p.id == from);
+                    let label = format!("Use {}", name.map_or("version", |p| p.name.as_str()));
+                    let cmd = session_model::comp::comp(s, &track, &from, start, end, &mut new_id)?;
+                    let mine = || s.playlists.iter().filter(|p| p.track == track);
+                    let taking = mine().any(|p| p.active && !p.name.starts_with("Comp"));
+                    let cmd = match cmd {
+                        Command::Batch { mut commands }
+                            if taking && mine().count() < MAX_VERSIONS =>
+                        {
+                            // the take that was playing keeps its clips, so the comp has all its own
+                            for c in &mut commands {
+                                if let Command::InsertClip { clip, .. } = c {
+                                    clip.id = new_id();
+                                }
+                            }
+                            let number = mine().filter(|p| p.name.starts_with("Comp")).count() + 1;
+                            let held = s.tracks.iter().find(|t| t.id == track);
+                            let held = held.map(|t| t.clips.clone()).unwrap_or_default();
+                            let mut playlists = s.playlists.clone();
+                            for p in playlists
+                                .iter_mut()
+                                .filter(|p| p.track == track && p.active)
+                            {
+                                p.clips = held.clone();
+                                p.active = false;
+                            }
+                            playlists.push(Playlist {
+                                id: id_after(s, "pl", self.counter),
+                                track: track.clone(),
+                                name: format!("Comp {number}"),
+                                clips: vec![],
+                                active: true,
+                            });
+                            commands.push(Command::SetPlaylists { playlists });
+                            Command::Batch { commands }
+                        }
+                        cmd => cmd,
+                    };
+                    (label, cmd)
                 }
                 Op::Tempo {
                     bpm,
@@ -1434,10 +1758,7 @@ impl Studio {
     /// Start an empty session.
     /// Set or clear the loop range. It is saved with the work and marks it changed, but it is not an edit: no undo step.
     pub fn set_loop(&mut self, range: Option<(u64, u64)>) {
-        let end = self.live.end();
-        let range = range
-            .filter(|&(a, b)| b > a && a < end)
-            .map(|(a, b)| (a, b.min(end)));
+        let range = range.filter(|&(a, b)| b > a);
         self.live.lock().session.loop_range = range;
         self.live.set_loop(range);
         self.unsaved = true;
@@ -3446,11 +3767,13 @@ mod tests {
         s.do_op(Op::AddMarker {
             name: None,
             frame: 48_000,
+            end: None,
         })
         .unwrap();
         s.do_op(Op::AddMarker {
             name: Some("Start".into()),
             frame: 0,
+            end: None,
         })
         .unwrap();
         let names: Vec<_> = s.dto().markers.iter().map(|m| m.name.clone()).collect();
@@ -3459,6 +3782,7 @@ mod tests {
         s.do_op(Op::MoveMarker {
             id: id.clone(),
             frame: 10,
+            end: None,
         })
         .unwrap();
         assert_eq!(s.dto().markers[1].frame, 10);
@@ -3494,10 +3818,10 @@ mod tests {
         assert_eq!(s.dto().loop_range, Some((12_000, 48_000)));
         assert_eq!(s.live().loop_range(), Some((12_000, 48_000)));
         assert_eq!(s.dto().history.len(), 1, "the loop is not an edit");
-        // a range past the end is cut to the work, and one with nothing inside is refused
+        // a range may reach past the work, to record there
         s.set_loop(Some((48_000, 900_000)));
-        assert_eq!(s.dto().loop_range, Some((48_000, 96_000)));
-        s.set_loop(Some((200_000, 300_000)));
+        assert_eq!(s.dto().loop_range, Some((48_000, 900_000)));
+        s.set_loop(Some((300_000, 300_000)));
         assert_eq!(s.dto().loop_range, None);
         s.set_loop(Some((12_000, 48_000)));
         let file = dir.join("loop.vydsession");
@@ -3804,6 +4128,7 @@ mod tests {
         s.do_op(Op::AddMarker {
             name: Some("A".into()),
             frame: 1_000,
+            end: None,
         })
         .unwrap();
         s.set_loop(Some((10_000, 60_000)));

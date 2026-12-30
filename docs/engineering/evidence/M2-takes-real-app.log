@@ -1,0 +1,12 @@
+Punch, loop takes, comping, recovered takes. Real application, Realtek output, loopback input, a real song. 30 Dec 2026.
+Script: frontend/scripts/takes-real.mjs. Offsets are against the audio that was played.
+
+Clean runs: recording, punch and every loop take 0.00 ms.
+Recovered take (application killed while recording, started again): 0.00 ms, alike 0.975.
+Comp: joins the parts, saves and opens again the same; the loop is unchanged by recording.
+
+Not passed: with a busy computer Windows dropped audio in 9 of 12 loop runs (0.1 to 0.6 s lost, engine underruns 0).
+Takes in those runs landed up to 200 ms off. The build from before input monitoring did the same in 2 of 3 runs.
+Two runs of the 12 recorded digital silence (one whole, one from halfway); cause not found. The application now warns when
+a recording ends in more than 2 s of digital silence.
+Shipped build (dist), 30 Dec 2026: one full run, all 12 checks passed, every take 0.00 ms.

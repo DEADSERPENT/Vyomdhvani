@@ -1,4 +1,4 @@
-import { ArrowLeftRight, AudioLines, Copy, Circle, Crosshair, FileOutput, FilePlus2, Flag, FolderOpen, Minus, MousePointer2, Plus, Rows3, Save, Scissors, Snowflake, VolumeX, Waypoints, X } from "lucide-react";
+import { ArrowLeftRight, AudioLines, Copy, Circle, Crosshair, FileOutput, FilePlus2, Flag, FolderOpen, Minus, Repeat, MousePointer2, Plus, Rows3, Save, Scissors, Snowflake, VolumeX, Waypoints, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { InspectorPage, InspectorToggle, useInspector } from "../components/Inspector";
 import { Analyse } from "../components/Analyse";
@@ -10,12 +10,14 @@ import { AddBusKey, Mixer } from "../components/Mixer";
 import { MixStudio } from "../components/MixStudio";
 import { Routing } from "../components/Routing";
 import { ScenesKey } from "../components/Scenes";
+import { Takes } from "../components/Takes";
 import { HEAD_W, MAX_PPS, MIN_PPS, OTHERS_H, RULER_H, Timeline, type Tool } from "../components/Timeline";
 import { Panel, Segmented, Spec } from "../components/ui";
 import { AUTO_MODES } from "../lib/ride";
 import { actions, notify, store, useStore, remember, remembered } from "../lib/store";
+import { bridge } from "../services/audioBridge";
 import {
-  channelChoices, findClip, fmtBars, fmtClock, fmtSpan, GRIDS, mediaName, nextClip, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
+  channelChoices, findClip, fmtBars, fmtClock, fmtSpan, barFrames, GRIDS, mediaName, nextClip, RECORD_MODES, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
 } from "../lib/studio";
 
 /** Where the playhead is, in bars and as a clock: the engine's position while it plays the timeline, else the placed cursor. */
@@ -174,10 +176,11 @@ function Markers({ doc }: { doc: StudioDoc }) {
   const sel = useStore((s) => s.studioMarker);
   const frame = useFrame(doc);
   const add = () => void actions.studioOp({ op: "addMarker", frame });
+  const addRegion = () => { const [a, b] = doc.loopRange ?? [frame, Math.round(frame + barFrames(doc) * 4)]; void actions.studioOp({ op: "addMarker", frame: a, end: b }); };
   return (
     <Panel
       title="Markers" bodyClass="p-0"
-      aside={<button type="button" className="btn btn-sm" onClick={add} aria-label="Add a marker at the playhead"><Flag size={11} /> Add</button>}
+      aside={<><button type="button" className="btn btn-sm" onClick={add} aria-label="Add a marker at the playhead"><Flag size={11} /> Marker</button><button type="button" className="btn btn-sm" onClick={addRegion} title="A named stretch: the range on the ruler, or four bars from the playhead" aria-label="Add a region"><Repeat size={11} /> Region</button></>}
     >
       {doc.markers.length === 0 ? (
         <p className="label m-0 px-3.5 py-3">No markers</p>
@@ -192,6 +195,7 @@ function Markers({ doc }: { doc: StudioDoc }) {
                 onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
               />
               <span className="num w-[58px] shrink-0 text-right text-[11px] text-bone-dim">{fmtClock(m.frame, doc.sampleRate).replace(/^0:/, "").slice(0, 8)}</span>
+              {m.end != null && <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" aria-label={`Loop ${m.name}`} title="Make it the range on the ruler" onClick={() => { actions.selectMarker(m.id); void actions.studioSetLoop([m.frame, m.end!]); }}><Repeat size={12} /></button>}
               <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" aria-label={`Go to ${m.name}`} title="Move the playhead here" onClick={() => { actions.selectMarker(m.id); actions.studioSeek(m.frame, doc.sampleRate); }}><Crosshair size={12} /></button>
               <button type="button" className="btn btn-ghost !h-[22px] !w-[22px] p-0" aria-label={`Delete ${m.name}`} title="Delete the marker" onClick={() => void actions.studioOp({ op: "removeMarker", id: m.id })}><X size={12} /></button>
             </li>
@@ -204,10 +208,39 @@ function Markers({ doc }: { doc: StudioDoc }) {
 
 const SWATCHES = ["#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8"];
 
+/** The delay from the output into an input: what is remembered, and the key that measures it. */
+function DelayRow({ input }: { input: string | null }) {
+  const recording = useStore((s) => !!s.recording);
+  const [ms, setMs] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let on = true;
+    setMs(null);
+    bridge.recordDelay(input).then((v) => { if (on) setMs(v); }, () => {});
+    return () => { on = false; };
+  }, [input]);
+  const measure = async () => {
+    setBusy(true);
+    const v = await actions.measureRecordDelay(input);
+    if (v != null) setMs(v);
+    setBusy(false);
+  };
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="label">Delay</span>
+      <span className="flex items-center gap-2">
+        <span className="num text-[12px] text-bone-dim" data-delay>{ms == null ? "Not measured" : `${ms.toFixed(1)} ms`}</span>
+        <button type="button" className="btn btn-sm" disabled={recording || busy} onClick={() => void measure()} title="Plays ten short chirps through the speakers and hears them with this input, so takes line up with the music">{busy ? "Listening" : "Measure"}</button>
+      </span>
+    </div>
+  );
+}
+
 /** Where an armed track records from. */
 function RecordFrom({ track }: { track: StudioTrack }) {
   const arm = useStore((s) => s.armed[track.id]);
   const inputs = useStore((s) => s.recordInputs);
+  const heard = useStore((s) => s.ears);
   const recording = useStore((s) => !!s.recording);
   useEffect(() => { if (arm) void actions.loadRecordInputs(); }, [!arm]); // eslint-disable-line react-hooks/exhaustive-deps
   const input = inputs.find((i) => (arm?.input ? i.id === arm.input : i.isDefault));
@@ -233,6 +266,14 @@ function RecordFrom({ track }: { track: StudioTrack }) {
               {choices.map((c) => <option key={c.label} value={`${c.first}:${c.channels}`}>{c.label}</option>)}
             </select>
           </label>
+          <div className="flex items-center justify-between gap-3">
+            <span className="label">Hear input</span>
+            <span className="flex items-center gap-2">
+              {arm.monitor && heard && <span className="num text-[12px] text-bone-dim" data-monitor>{heard.latencyMs.toFixed(0)} ms</span>}
+              <button type="button" className="btn btn-sm" aria-pressed={!!arm.monitor} aria-label={`Hear the input of ${track.name}`} disabled={recording} onClick={() => actions.setArm(track.id, { ...arm, monitor: !arm.monitor })} title="Hear this input as you play or sing. Use headphones, so the microphone does not hear the speakers">{arm.monitor ? "On" : "Off"}</button>
+            </span>
+          </div>
+          <DelayRow input={arm.input ?? null} />
         </>
       )}
     </div>
@@ -245,16 +286,21 @@ function RecordKey() {
   const armed = useStore((s) => Object.keys(s.armed).length);
   const rate = useStore((s) => s.studio?.sampleRate ?? 48000);
   const lost = rec?.takes.some((t) => t.dropped > 0 || t.error) ?? false;
-  return (
+  const mode = useStore((s) => s.recordMode), shape = useStore((s) => s.recordShape);
+  const round = rec && shape?.kind === "loop" ? Math.floor(rec.frames / (shape.end - shape.start)) + 1 : 0;
+  return (<>
+    <select className="field auto-mode" data-mode={mode === "free" ? "read" : mode} disabled={!!rec} aria-label="Record mode" title={`Record: ${RECORD_MODES.find((m) => m.id === mode)?.hint}`} value={mode} onChange={(e) => actions.setRecordMode(e.target.value as typeof mode)}>
+      {RECORD_MODES.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+    </select>
     <button
       type="button" className={`btn btn-sm ${rec ? "btn-signal" : "btn-danger"}`} aria-pressed={!!rec} disabled={!rec && armed === 0}
       onClick={() => void actions.toggleRecord()} aria-label={rec ? "Stop recording" : "Record"}
-      title={rec ? (lost ? "Stop recording. Some audio has been lost; see the message after stopping." : "Stop recording") : armed ? "Record on the armed tracks from the playhead" : "Arm a track (R) to record"}
+      title={rec ? (lost ? "Stop recording. Some audio has been lost; see the message after stopping." : "Stop recording") : armed ? `Record on the armed tracks: ${RECORD_MODES.find((m) => m.id === mode)?.hint}` : "Arm a track (R) to record"}
     >
       <Circle size={10} fill="currentColor" aria-hidden />
-      {rec ? <><span className="num max-[1799px]:hidden">{fmtClock(rec.frames, rate).slice(0, -4)}</span>{lost ? " !" : ""}</> : <span className="max-[1799px]:hidden">Record</span>}
+      {rec ? <><span className="num max-[1799px]:hidden">{fmtClock(rec.frames, rate).slice(0, -4)}</span>{round ? <span className="num">Take {round}</span> : null}{lost ? " !" : ""}</> : <span className="max-[1799px]:hidden">Record</span>}
     </button>
-  );
+  </>);
 }
 
 /** One track: its colour (its clips are drawn in it), its folder, and its versions (playlists). */
@@ -358,8 +404,8 @@ export default function Studio() {
   const [tool, setTool] = useState<Tool>("select");
   // the workspace: how tall a lane is, whether the mixer is docked under the timeline, and how tall that dock is. Kept while the application runs.
   const [density, setDensity] = useState<Density>(() => remembered("studio.density", "compact") as Density);
-  type Dock = "editor" | "mixer" | "sounds" | "none";
-  const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "sounds" || v === "none" ? v : "mixer"; });
+  type Dock = "editor" | "mixer" | "takes" | "sounds" | "none";
+  const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "takes" || v === "sounds" || v === "none" ? v : "mixer"; });
   // the workspaces of the Studio: the timeline, the full-size mixer, and the routing matrix
   type View = "arrange" | "mix" | "routing" | "analyse";
   const [view, setView] = useState<View>(() => { const v = remembered("studio.view", "arrange"); return v === "mix" || v === "routing" || v === "analyse" ? v : "arrange"; });
@@ -375,7 +421,7 @@ export default function Studio() {
   useEffect(() => { remember("studio.edMode", partView); }, [partView]);
   // a part just made or picked is there to be edited
   const isPart = useStore((s) => { const f = s.studio && findClip(s.studio, s.studioSel); return f && s.studio?.media.find((m) => m.id === f.clip.media)?.recipe ? f.clip.id : null; });
-  useEffect(() => { if (isPart) setDock((d) => (d === "sounds" ? d : "editor")); }, [isPart]);
+  useEffect(() => { if (isPart) setDock((d) => (d === "sounds" || d === "takes" ? d : "editor")); }, [isPart]);
   const [dockH, setDockH] = useState<number>(() => Number(remembered("studio.dockH", 300)));
   useEffect(() => { remember("studio.density", density); }, [density]);
   useEffect(() => { remember("studio.dockMode", dock); }, [dock]);
@@ -491,7 +537,7 @@ export default function Studio() {
             <AutoMode />
             <RecordKey />
             <button type="button" className="btn btn-sm" disabled={doc.end === 0} onClick={markAtPlayhead} title="Put a marker at the playhead"><Flag size={11} /> <span className="max-[1799px]:hidden">Marker</span></button>
-            {view === "arrange" && <Segmented id="dock" value={dock} onChange={setDock} options={[{ value: "editor", label: "Editor", hint: "The selected clip, zoomed, under the timeline" }, { value: "mixer", label: "Mixer", hint: "The mixer under the timeline" }, { value: "sounds", label: "Sounds", hint: "Find sounds, listen to them and drag them onto a track" }, { value: "none", label: "Hide" }]} />}
+            {view === "arrange" && <Segmented id="dock" value={dock} onChange={setDock} options={[{ value: "editor", label: "Editor", hint: "The selected clip, zoomed, under the timeline" }, { value: "mixer", label: "Mixer", hint: "The mixer under the timeline" }, { value: "takes", label: "Takes", hint: "The takes of a track: drag across the parts to use" }, { value: "sounds", label: "Sounds", hint: "Find sounds, listen to them and drag them onto a track" }, { value: "none", label: "Hide" }]} />}
             {view === "arrange" && <InspectorToggle ctl={ctl} />}
             <button type="button" className="btn btn-sm" onClick={() => void actions.studioOp({ op: "addTrack" })} aria-label="Add a track" title="Add an empty track"><Plus size={12} /></button>
             <AddPart doc={doc} track={found?.track ?? pickedTrack} />
@@ -526,7 +572,7 @@ export default function Studio() {
               />
               <Panel
                 className="shrink-0" style={{ height: areaH ? Math.max(120, Math.min(dockH, areaH - (audio.length * LANE[density] + RULER_H + OTHERS_H + 24))) : dockH }} bodyClass="relative min-h-0 flex-1 overflow-hidden p-0"
-                title={dock === "editor" ? (part ? "Part" : "Clip editor") : undefined}
+                title={dock === "editor" ? (part ? "Part" : "Clip editor") : dock === "takes" ? "Takes" : undefined}
                 aside={dock === "editor" ? (
                   <>
                     {(!part || partView === "clip") && <ClipEditorHeader doc={doc} clip={found?.clip ?? null} mode={edMode} onMode={setEdMode} />}
@@ -536,6 +582,7 @@ export default function Studio() {
               >
                 {dock === "mixer"
                   ? <Mixer doc={doc} selectedTrack={found?.track.id ?? null} compact />
+                  : dock === "takes" ? <Takes doc={doc} track={found?.track ?? pickedTrack} grid={grid} snapOn={snapOn} />
                   : dock === "sounds" ? <SoundBrowser doc={doc} track={found?.track ?? pickedTrack} />
                   : part && found && partView !== "clip" ? <PartEditor key={found.clip.id} doc={doc} clip={found.clip} track={found.track} recipe={part} view={partView} />
                   : <ClipEditor clip={found?.clip ?? null} colour={found?.track.colour ?? "#f0b84a"} mode={edMode} />}

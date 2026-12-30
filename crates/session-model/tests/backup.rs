@@ -72,6 +72,7 @@ fn session(id: &str, name: &str, gain: f64) -> Session {
         id: "k".into(),
         name: "Verse".into(),
         frame: 10,
+        end: None,
     }];
     s.tempo = vec![TempoPoint {
         frame: 0,

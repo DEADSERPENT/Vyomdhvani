@@ -6,7 +6,7 @@ import { laneRange } from "../lib/automation";
 import { effectOf } from "../lib/effects";
 import { patternSecs, type Recipe } from "../lib/instruments";
 import type { Tone, ToneSubject } from "../lib/tone";
-import type { StudioClip, StudioDoc, StudioOp, StudioTrack } from "../lib/studio";
+import type { RecordShape, StudioClip, StudioDoc, StudioOp, StudioTrack } from "../lib/studio";
 
 const RATE = 48_000;
 const COLOURS = ["#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a", "#e6c9a0", "#7fd1e8"];
@@ -262,13 +262,14 @@ function applyOp(o: StudioOp) {
     case "lanes": for (const l of o.lanes) applyOp({ op: "lane", ...l }); return "Record automation";
     case "addMarker": {
       let k = 1; while (doc.markers.some((m) => m.id === `k-${k}`)) k++;
-      doc.markers.push({ id: `k-${k}`, name: o.name ?? `Marker ${doc.markers.length + 1}`, frame: o.frame });
+      doc.markers.push({ id: `k-${k}`, name: o.name ?? `${o.end ? "Region" : "Marker"} ${doc.markers.filter((m) => !m.end === !o.end).length + 1}`, frame: o.frame, end: o.end ?? undefined });
       doc.markers.sort((a, b) => a.frame - b.frame);
-      return "Add marker";
+      return o.end ? "Add region" : "Add marker";
     }
     case "moveMarker": {
       const m = doc.markers.find((x) => x.id === o.id);
       if (!m) throw new Error("there is no such marker");
+      if (m.end != null) m.end = o.end ?? o.frame + (m.end - m.frame);
       m.frame = o.frame; doc.markers.sort((a, b) => a.frame - b.frame);
       return "Move marker";
     }
@@ -359,6 +360,20 @@ function applyOp(o: StudioOp) {
       doc.playlists.push({ id: id("pl"), track: o.track, name: o.name ?? `Playlist ${doc.playlists.filter((p) => p.track === o.track).length + 1}`, clips: [], active: true });
       return "New playlist";
     }
+    case "comp": {
+      const t = doc.tracks.find((x) => x.id === o.track && x.kind === "audio");
+      const from = doc.playlists.find((p) => p.id === o.from && p.track === o.track);
+      if (!t || !from) throw new Error("there is no such version");
+      if (from.active) throw new Error("the track is already playing that version");
+      const playing = doc.playlists.find((p) => p.track === t.id && p.active);
+      const next = laid(t.clips, from.clips, o.start, o.end);
+      if (playing && !playing.name.startsWith("Comp")) {
+        playing.clips = t.clips; playing.active = false;
+        doc.playlists.push({ id: id("pl"), track: t.id, name: `Comp ${doc.playlists.filter((p) => p.track === t.id && p.name.startsWith("Comp")).length + 1}`, clips: [], active: true });
+      }
+      t.clips = next;
+      return `Use ${from.name}`;
+    }
     case "playlistSwitch": {
       const t = doc.tracks.find((x) => x.id === o.track && x.kind === "audio");
       const target = doc.playlists.find((p) => p.id === o.id && p.track === o.track);
@@ -430,8 +445,19 @@ function peaks(media: string, from: number, to: number, buckets: number): number
   return out;
 }
 
+/** The part of a clip between two frames, under a new id. */
+function partOf(c: StudioClip, a: number, b: number): StudioClip[] {
+  const s = Math.max(a, c.start), e = Math.min(b, c.start + c.length);
+  return e > s ? [{ ...c, id: id("c"), start: s, length: e - s, offset: c.offset + (c.reversed ? c.start + c.length - e : s - c.start), fadeIn: s === c.start ? c.fadeIn : 0, fadeOut: e === c.start + c.length ? c.fadeOut : 0 }] : [];
+}
+/** `onto` with what `from` holds in a range in place of its own there. */
+const laid = (onto: StudioClip[], from: StudioClip[], a: number, b: number) =>
+  [...onto.flatMap((c) => [...partOf(c, 0, a), ...partOf(c, b, Infinity)]), ...from.flatMap((c) => partOf(c, a, b))].sort((x, y) => x.start - y.start);
+
 /** The simulated recording in progress. */
-let take0: { at: number; started: number; arms: { track: string | null }[] } | null = null;
+let delay0: number | null = null;
+let ears0 = 0;
+let take0: { at: number; started: number; arms: { track: string | null }[]; shape: RecordShape | null } | null = null;
 
 function recordStatus() {
   const t = performance.now() / 1000;
@@ -450,15 +476,19 @@ export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
       { id: "demo-mic", name: "Microphone (demo)", channels: 2, isDefault: true },
       { id: "demo-interface", name: "Audio interface (demo)", channels: 8, isDefault: false },
     ];
+    case "monitor_set": ears0 = (a.ears as unknown[]).length; return undefined;
+    case "monitor_status": return ears0 ? { latencyMs: 31.4, cut: false, stale: false, error: null } : null;
+    case "record_delay": return delay0;
+    case "record_measure": delay0 = 25.8; return { delayMs: 25.8, spreadMs: 1.2, heard: 10 };
     case "record_start": {
-      take0 = { at: Number(a.at), started: performance.now(), arms: a.arms as { track: string | null }[] };
+      take0 = { at: Number(a.at), started: performance.now(), arms: a.arms as { track: string | null }[], shape: (a.shape as RecordShape | null) ?? null };
       return recordStatus();
     }
     case "record_status": return take0 ? recordStatus() : null;
     case "record_recover": return null;
     case "record_stop": {
       if (!take0) throw new Error("nothing is recording");
-      const { at, arms } = take0;
+      const { at, arms, shape } = take0;
       const length = recordStatus().frames;
       take0 = null;
       commit("Record", () => {
@@ -468,7 +498,19 @@ export function studioMock(cmd: string, a: Record<string, unknown>): unknown {
           const mid = id("m");
           seeds.set(mid, hash(mid) % 1000);
           doc.media.push({ id: mid, path: `C:\\Demo\\${track.name} take.wav`, sampleRate: RATE, channels: 2, frames: length });
-          track.clips.push({ id: id("c"), media: mid, start: at, offset: 0, length, gainDb: 0, fadeIn: 0, fadeOut: 0, mute: false });
+          const all: StudioClip = { id: id("c"), media: mid, start: at, offset: 0, length, gainDb: 0, fadeIn: 0, fadeOut: 0, mute: false };
+          if (!shape) { track.clips.push(all); continue; }
+          const { start, end } = shape, round = end - start;
+          const rounds = shape.kind === "punch" ? 1 : Math.max(1, Math.floor(length / round) + (length % round >= RATE / 2 ? 1 : 0));
+          const pass = (k: number) => laid(track.clips, [{ ...all, start: at - k * round }], start, Math.min(end, at + length - k * round));
+          if (rounds === 1) { track.clips = pass(0); continue; }
+          const mine = () => doc.playlists.filter((p) => p.track === track.id);
+          if (!mine().length && track.clips.length) doc.playlists.push({ id: id("pl"), track: track.id, name: "Original", clips: track.clips, active: false });
+          for (const p of mine()) if (p.active) { p.clips = track.clips; p.active = false; }
+          const had = mine().filter((p) => p.name.startsWith("Take ")).length, on = Math.max(1, Math.floor(length / round)) - 1;
+          const made = Array.from({ length: rounds }, (_, k) => pass(k));
+          made.forEach((clips, k) => doc.playlists.push({ id: id("pl"), track: track.id, name: `Take ${had + k + 1}`, clips: k === on ? [] : clips, active: k === on }));
+          track.clips = made[on];
         }
       });
       return { studio: view(), warnings: [] };
