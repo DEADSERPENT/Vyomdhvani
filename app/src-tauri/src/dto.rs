@@ -564,6 +564,7 @@ impl ParamsDto {
             bass_management: self.bass_management,
             fx: self.fx.to_settings(),
             monitor: Default::default(),
+            speakers: Default::default(),
             fold: self.downmix.to_fold(),
         })
     }
@@ -987,6 +988,45 @@ pub struct ProbeDto {
     pub device_period_min_ms: f64,
     pub engine_period: Option<EnginePeriodDto>,
     pub formats: Vec<FormatProbeDto>,
+    pub rates: Vec<RateProbeDto>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RateProbeDto {
+    pub rate: u32,
+    pub shared: bool,
+    pub exclusive_bits: Option<u16>,
+}
+
+/// The speakers as the interface describes them, in the order of the output's channels.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerDto {
+    pub trim_db: f32,
+    pub delay_ms: f32,
+    pub invert: bool,
+}
+
+pub fn to_speakers(level_db: f32, each: &[SpeakerDto]) -> Result<audio_engine::Speakers, String> {
+    let mut s = audio_engine::Speakers::FLAT;
+    if each.len() > s.trim_db.len() {
+        return Err(format!(
+            "{} speakers are more than an output has",
+            each.len()
+        ));
+    }
+    let fine = |v: f32| v.is_finite();
+    if !fine(level_db) || each.iter().any(|e| !fine(e.trim_db) || !fine(e.delay_ms)) {
+        return Err("a speaker setting is not a number".into());
+    }
+    s.level_db = level_db;
+    for (c, e) in each.iter().enumerate() {
+        s.trim_db[c] = e.trim_db;
+        s.delay_ms[c] = e.delay_ms;
+        s.invert |= u16::from(e.invert) << c;
+    }
+    Ok(s)
 }
 
 impl From<ProbeReport> for ProbeDto {
@@ -1022,6 +1062,15 @@ impl From<ProbeReport> for ProbeDto {
                         _ => None,
                     },
                     exclusive: f.exclusive,
+                })
+                .collect(),
+            rates: r
+                .rates
+                .into_iter()
+                .map(|x| RateProbeDto {
+                    rate: x.rate,
+                    shared: x.shared,
+                    exclusive_bits: x.exclusive_bits,
                 })
                 .collect(),
         }

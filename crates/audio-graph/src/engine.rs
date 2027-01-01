@@ -130,6 +130,7 @@ impl Graph {
                 oc: out_channels,
                 meters: meters.clone(),
                 monitor: crate::legacy::MonitorStage::new(sample_rate),
+                speakers: crate::speakers::SpeakerStage::new(sample_rate, out_channels),
             },
         };
 

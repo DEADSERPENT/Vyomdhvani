@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useWin } from "../hooks/useWin";
 
 interface Tick {
   v: number;
@@ -34,7 +35,8 @@ export function TransferPlot({
     return () => ro.disconnect();
   }, []);
   // a short window gets a shorter plot, so the controls under it stay on screen
-  const cap = typeof window !== "undefined" && window.innerHeight < 820 ? 150 : 220;
+  const win = useWin();
+  const cap = win.innerHeight < 820 ? 150 : 220;
   const H = Math.round(Math.min(cap, Math.max(110, W * 0.54))), L = 34, R = 8, T = 6, B = 18;
   const px = (x: number) => L + (logX ? Math.log(x / x0) / Math.log(x1 / x0) : (x - x0) / (x1 - x0)) * (W - L - R);
   const py = (y: number) => T + (1 - (Math.min(y1, Math.max(y0, y)) - y0) / (y1 - y0)) * (H - T - B);

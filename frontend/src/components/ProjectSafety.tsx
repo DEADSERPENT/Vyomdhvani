@@ -48,7 +48,7 @@ export function TemplatesPanel() {
     void actions.refreshTemplates();
   }, []);
   return (
-    <Panel title="Templates" className="shrink-0" bodyClass="flex flex-col gap-3 p-4">
+    <Panel title="Templates" className="min-h-fit flex-1 shrink-0" bodyClass="flex flex-col gap-3 p-4">
       <div className="flex items-center gap-2">
         <label className="sr-only" htmlFor="template-name">Template name</label>
         <input id="template-name" className="field" placeholder="Template name" maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />

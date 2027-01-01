@@ -251,11 +251,16 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("own-pages")
-                .on_navigation(|_, url| guard::own_page(url.scheme(), url.host_str(), url.port()))
+                .on_navigation(|w, url| {
+                    // the second screen is an empty page that the main window draws into
+                    (w.label() == screens::SECOND && url.as_str() == "about:blank")
+                        || guard::own_page(url.scheme(), url.host_str(), url.port())
+                })
                 .build(),
         )
         .manage(state)
         .setup(|app| {
+            screens::create_main(app)?;
             screens::open_on_current(app.handle());
             // safety net: if the interface never reports ready, show the window anyway
             let h = app.handle().clone();
@@ -329,10 +334,14 @@ fn main() {
         })
         .on_window_event(|w, event| {
             use tauri::WindowEvent::{Moved, Resized, ScaleFactorChanged};
-            if w.label() == "main"
-                && matches!(event, Moved(_) | Resized(_) | ScaleFactorChanged { .. })
-            {
-                screens::fit(w.app_handle());
+            if matches!(event, Moved(_) | Resized(_) | ScaleFactorChanged { .. }) {
+                screens::fit(w.app_handle(), w.label());
+            }
+            // the second screen belongs to the main window and goes with it
+            if w.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(s) = w.app_handle().get_webview_window(screens::SECOND) {
+                    let _ = s.close();
+                }
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if w.label() == "main" && hold_close(w.app_handle()) {
@@ -343,6 +352,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             show_main,
             leave_app,
+            screens::close_second,
             boot_state,
             commands::list_devices,
             commands::probe_device,
@@ -448,6 +458,8 @@ fn main() {
             commands::set_output,
             commands::set_params,
             commands::set_monitor,
+            commands::set_speakers,
+            commands::set_test_speakers,
             commands::eq_response,
             commands::waveform,
             commands::analyze_file,

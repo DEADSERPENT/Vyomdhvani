@@ -22,12 +22,14 @@ pub use audio_hrtf::{
 
 mod engine;
 mod legacy;
+mod speakers;
 
 pub use engine::{Graph, StageInfo};
 pub use legacy::{
     prepare_chain, prepare_chain_padded, Chain, EqSettings, GraphConfig, GraphParams, Mode,
     Monitor, MonitorCheck, CROSSFADE_MS, HRTF_BLOCK_LATENCY, MAX_OWN_EQ,
 };
+pub use speakers::{Speakers, MAX_DELAY_MS, SPEAKERS};
 
 /// The serial engine the graph engine replaced, kept as the reference it is compared against.
 pub mod reference {

@@ -48,23 +48,24 @@ function Venues() {
   );
 }
 
-function Chain({ sel, onSelect }: { sel: FxStageKey; onSelect: (k: FxStageKey) => void }) {
+function Chain({ sel, onSelect }: { sel: FxStageKey | null; onSelect: (k: FxStageKey | null) => void }) {
   const fx = useStore((s) => s.params.fx);
   const order = effectiveOrder(fx);
   const isDefault = order.every((v, i) => v === DEFAULT_ORDER[i]);
   return (
     <Panel
-      fig="" title="Signal chain" className="shrink-0" bodyClass="p-3"
-      aside={<><SlotBar /></>}
+      fig="" title="Signal chain" className="min-h-fit flex-1 shrink-0" bodyClass="flex min-h-0 flex-1 flex-col p-3"
     >
-      <ol className="m-0 grid list-none grid-cols-1 gap-y-1 p-0" aria-label="Effect order">
+      {/* a row of its own: beside the title it is wider than this column, more so once A and B differ */}
+      <div className="mb-2"><SlotBar /></div>
+      <ol className="m-0 grid max-h-[560px] flex-1 auto-rows-fr list-none grid-cols-1 gap-y-1 p-0" aria-label="Effect order">
         {order.map((stage, position) => {
           const meta = FX_STAGES[stage];
           const on = stageEnabled(fx, meta.key);
           return (
-            <li key={meta.key} data-sel={sel === meta.key} className="flex cursor-pointer items-center gap-2 border border-rule py-1 pl-2 pr-1 data-[sel=true]:border-signal data-[sel=true]:bg-signal/5" onClick={() => onSelect(meta.key)}>
+            <li key={meta.key} data-sel={sel === meta.key} className="flex cursor-pointer items-center gap-2 border border-rule py-1 pl-2 pr-1 data-[sel=true]:border-signal data-[sel=true]:bg-signal/5" onClick={() => onSelect(sel === meta.key ? null : meta.key)}>
               <span className="num w-4 text-mute">{position + 1}</span>
-              <div className={`min-w-0 flex-1 ${on ? "" : "opacity-60"}`}><BypassSwitch stage={meta.label} label={meta.label} size="sm" active={on} onChange={(v) => actions.setFxStageEnabled(meta.key, v)} hint={on ? `${meta.label} is processing. Click to bypass.` : `${meta.label} is bypassed. Click to engage.`} /></div>
+              <div className={`min-w-0 flex-1 ${on ? "" : "opacity-60"}`}><BypassSwitch stage={meta.label} label={meta.label} size="sm" active={on} onChange={(v) => { actions.setFxStageEnabled(meta.key, v); onSelect(meta.key); }} hint={on ? `${meta.label} is processing. Click to bypass.` : `${meta.label} is bypassed. Click to engage.`} /></div>
               <button type="button" className="btn btn-ghost h-[24px] w-[24px] p-0" aria-label={`Move ${meta.label} earlier`} disabled={position === 0} onClick={() => actions.moveFxStage(position, -1)}><ArrowUp size={12} /></button>
               <button type="button" className="btn btn-ghost h-[24px] w-[24px] p-0" aria-label={`Move ${meta.label} later`} disabled={position === order.length - 1} onClick={() => actions.moveFxStage(position, 1)}><ArrowDown size={12} /></button>
             </li>
@@ -78,13 +79,80 @@ function Chain({ sel, onSelect }: { sel: FxStageKey; onSelect: (k: FxStageKey) =
   );
 }
 
+const hz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)} kHz` : `${v.toFixed(0)} Hz`);
+const pc = (v: number) => `${Math.round(v * 100)} %`;
+const dbs = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} dB`;
+
+/** What an effect does and the settings that matter most, for the overview. */
+const ABOUT: Record<FxStageKey, { does: string; set: (fx: Fx) => [string, string][] }> = {
+  filters: { does: "Takes away the lows, the highs or both", set: ({ filters: f }) => [["High-pass", f.hpEnabled ? hz(f.hpHz) : "off"], ["Low-pass", f.lpEnabled ? hz(f.lpHz) : "off"]] },
+  comp: { does: "Evens out loud and quiet", set: ({ comp: c }) => [["Threshold", dbs(c.thresholdDb)], ["Ratio", `${c.ratio.toFixed(1)}:1`]] },
+  sat: { does: "Adds warmth with odd harmonics", set: ({ sat: s }) => [["Drive", dbs(s.driveDb)], ["Mix", pc(s.mix)]] },
+  width: { does: "Narrows or widens the stereo image", set: ({ width: w }) => [["Width", pc(w.width)], ["Side", dbs(w.sideDb)]] },
+  crossfeed: { does: "Brings the two sides together on headphones", set: ({ crossfeed: c }) => [["Level", dbs(c.levelDb)], ["Cut-off", hz(c.cutoffHz)]] },
+  modulation: { does: "Chorus, flanger or phaser", set: ({ modulation: m }) => [["Kind", m.kind], ["Rate", `${m.rateHz.toFixed(2)} Hz`]] },
+  delay: { does: "Repeats that fade behind the sound", set: ({ delay: d }) => [["Time", `${d.timeMs.toFixed(0)} ms`], ["Mix", pc(d.mix)]] },
+  reverb: { does: "Puts the sound in a room", set: ({ reverb: r }) => [["Decay", `${r.decaySecs.toFixed(1)} s`], ["Mix", pc(r.mix)]] },
+};
+
+/** The shape of an effect with its present settings: x and y run from 0 to 1. */
+const SHAPE: Record<FxStageKey, (x: number, fx: Fx, rate: number) => number> = {
+  filters: (x, fx, rate) => (filterResponseDb(20 * 1000 ** x, rate, fx.filters) + 36) / 42,
+  comp: (x, fx) => (compressorOutDb(x * 60 - 60, fx.comp) + 60) / 72,
+  sat: (x, fx) => (saturationOut(x * 2 - 1, fx.sat) + 1) / 2,
+  // the level of the sides at each width of the image
+  width: (x, fx) => 0.1 + 0.8 * Math.exp(-(((x - 0.5) / (0.08 + 0.16 * fx.width.width)) ** 2)),
+  // how much of one side reaches the other, over frequency
+  crossfeed: (x, fx) => 0.9 * 10 ** (fx.crossfeed.levelDb / 20) / Math.sqrt(1 + ((20 * 1000 ** x) / fx.crossfeed.cutoffHz) ** 2),
+  modulation: (x, fx) => 0.5 + 0.42 * fx.modulation.depth * Math.sin(x * 2 * Math.PI * Math.max(1, fx.modulation.rateHz * 4)),
+  // two seconds of repeats
+  delay: (x, fx) => { const t = (x * 2000) / fx.delay.timeMs, n = Math.floor(t); return 0.04 + 0.9 * (t - n < 0.12 ? (n === 0 ? 1 : fx.delay.mix * fx.delay.feedback ** (n - 1)) : 0); },
+  // three seconds of the tail, falling 60 dB over the decay time
+  reverb: (x, fx) => Math.max(0.04, 0.94 * (1 - (x * 3) / fx.reverb.decaySecs)),
+};
+
+function Shape({ k, fx, rate, lit }: { k: FxStageKey; fx: Fx; rate: number; lit: boolean }) {
+  const N = 240;
+  const d = Array.from({ length: N + 1 }, (_, i) => `${i ? "L" : "M"}${((i / N) * 100).toFixed(2)} ${(100 - Math.min(1, Math.max(0, SHAPE[k](i / N, fx, rate))) * 100).toFixed(2)}`).join("");
+  return (
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="block min-h-[34px] w-full flex-1 basis-0 border border-rule bg-[#0d0c0a]" aria-hidden>
+      <path d="M0 50H100M25 0V100M50 0V100M75 0V100" className="stroke-rule" fill="none" vectorEffect="non-scaling-stroke" />
+      <path d={d} className={lit ? "stroke-signal" : "stroke-bone-dim"} fill="none" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+/** Every effect at a glance, before one is chosen. */
+function Overview({ onSelect }: { onSelect: (k: FxStageKey) => void }) {
+  const fx = useStore((s) => s.params.fx);
+  const rate = useStore((s) => s.track?.outputRate ?? 48000);
+  const on = FX_STAGES.filter((m) => stageEnabled(fx, m.key)).length;
+  return (
+    <Panel fig="Fig. 11" title="Effects" className="min-h-fit flex-1 shrink-0" bodyClass="flex min-h-0 flex-1 flex-col p-3" aside={<span className={`chip ${on ? "chip-on" : ""}`}>{on ? `${on} on` : "all bypassed"}</span>}>
+      <div className="grid flex-1 auto-rows-fr grid-cols-4 gap-2 max-[1100px]:grid-cols-2">
+        {effectiveOrder(fx).map((stage, i) => {
+          const m = FX_STAGES[stage], a = ABOUT[m.key], lit = stageEnabled(fx, m.key);
+          return (
+            <button key={m.key} type="button" onClick={() => onSelect(m.key)} className="flex cursor-pointer flex-col gap-2 border border-rule-strong bg-transparent px-3 py-3 text-left font-[inherit] transition-colors hover:border-bone-dim">
+              <span className="flex items-center gap-2"><span className="num text-[12px] text-mute">{i + 1}</span><span className="label-b min-w-0 flex-1 truncate">{m.label}</span><span aria-hidden className={`led ${lit ? "led-r" : ""}`} /><span className="sr-only">{lit ? "on" : "bypassed"}</span></span>
+              <span className="text-[12.5px] leading-[1.45] text-bone-dim">{a.does}</span>
+              <Shape k={m.key} fx={fx} rate={rate} lit={lit} />
+              <span className={`flex flex-col gap-1 ${lit ? "" : "opacity-60"}`}>{a.set(fx).map(([k, v]) => <span key={k} className="flex justify-between gap-2"><span className="label">{k}</span><span className="num text-[12px] text-bone">{v}</span></span>)}</span>
+            </button>
+          );
+        })}
+      </div>
+    </Panel>
+  );
+}
+
 export default function Dsp() {
   const fx = useStore((s) => s.params.fx);
   // the filters run at the rate the engine renders at, which is what the curve must be drawn for
   const outputRate = useStore((s) => s.track?.outputRate ?? 48000);
   const set = <K extends keyof Fx>(section: K, patch: Partial<Fx[K]>) => actions.patchFx(section, patch);
   const filtersOn = fx.filters.hpEnabled || fx.filters.lpEnabled;
-  const [sel, setSel] = useState<FxStageKey>("comp");
+  const [sel, setSel] = useState<FxStageKey | null>(null);
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[344px_minmax(0,1fr)] gap-[8px] p-[8px]">
@@ -93,6 +161,7 @@ export default function Dsp() {
       </div>
 
       <div className="flex min-h-0 flex-col gap-[8px] overflow-y-auto">
+        {sel === null && <Overview onSelect={setSel} />}
         {sel === "comp" && (
         <Block fig="Fig. 11" title="Compressor" on={fx.comp.enabled} onToggle={(v) => set("comp", { enabled: v })} note="Feed-forward. Gain reduction is measured by the engine.">
           <TransferPlot

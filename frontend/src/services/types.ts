@@ -108,6 +108,9 @@ export interface MonitorState {
   mute: number;
 }
 
+/** One speaker as the engine hears of it: trim in dB (never up), delay in ms, polarity turned over. */
+export interface SpeakerSetting { trimDb: number; delayMs: number; invert: boolean }
+
 export type ModKindName = "chorus" | "flanger" | "phaser";
 
 /** Effects rack. Mirrors FxSettings in crates/audio-dsp/src/fx.rs. */
@@ -207,7 +210,11 @@ export interface Probe {
   devicePeriodMinMs: number;
   enginePeriod: { defaultFrames: number; minFrames: number; maxFrames: number; stepFrames: number } | null;
   formats: FormatProbe[];
+  rates: RateProbe[];
 }
+
+/** Whether the output takes stereo at a sample rate: through the Windows mixer, and directly with how many bits. */
+export interface RateProbe { rate: number; shared: boolean; exclusiveBits: number | null }
 
 export interface ChannelMetrics {
   name: string;

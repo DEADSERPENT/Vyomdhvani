@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   Analysis, Band, ChannelTestEvent, MeasureKind, MeasureReport, ResumeStatus, DiagnosticsReport, Scope, Device, DevicesChanged, ExportFormat, ExportProgress, HrtfStatus, Mode, OutputSwitched, Params, PresetFile, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Spectrum, Status, SystemVolume, Track, Venue,
-  MonitorState,
+  MonitorState, SpeakerSetting,
 } from "./types";
 import type { LibraryItem, LibraryScan } from "../lib/library";
 import { isProject, PROJECT_EXTENSION, PROJECT_OPENS, type AbMatch, type ProjectLoad, type SessionLoad, type StemImport, type StemSet, type RecoveryInfo, type BackupItem, type TemplateItem, type RelinkMatch, type Consolidated } from "../lib/session";
@@ -84,6 +84,8 @@ export const bridge = {
   setOutput: (layout: string) => call<Track | null>("set_output", { layout }),
   setParams: (params: Params) => call<void>("set_params", { params }),
   setMonitor: (m: MonitorState) => call<void>("set_monitor", { check: m.check, solo: m.solo, mute: m.mute }),
+  setSpeakers: (levelDb: number, speakers: SpeakerSetting[]) => call<void>("set_speakers", { levelDb, speakers }),
+  setTestSpeakers: (speakers: SpeakerSetting[]) => call<void>("set_test_speakers", { speakers }),
   abModes: (path: string, mode: Mode, params: Params) => call<{ matchDb: number }>("ab_modes", { path, mode, params }),
   eqResponse: (bands: Band[], points: number, sampleRate: number) =>
     call<number[]>("eq_response", { bands, points, sampleRate }),
@@ -173,7 +175,7 @@ export const bridge = {
   cancelExport: () => call<void>("cancel_export"),
 
   // ---- channel test
-  startChannelTest: (layout: string, device: string | null, channel: number | null = null) => call<void>("start_channel_test", { layout, device, channel }),
+  startChannelTest: (layout: string, device: string | null, channel: number | null = null, noise: SpeakerSetting[] | null = null) => call<void>("start_channel_test", { layout, device, channel, noise }),
   stopChannelTest: () => call<void>("stop_channel_test"),
 
   // ---- events

@@ -74,10 +74,21 @@ describe("processing state", () => {
     actions.patchParams({ gainDb: DEFAULT_PARAMS.gainDb, limiterCeilingDb: DEFAULT_PARAMS.limiterCeilingDb });
   });
 
+  it("keeps a speaker calibration with its output, and switches it on when it is set", () => {
+    const before = store.get();
+    store.set({ devices: [{ id: "a", name: "A", isDefault: true }, { id: "b", name: "B", isDefault: false }], deviceId: null });
+    actions.setSpeakers("stereo", [{ distanceM: 2, trimDb: -3, invert: false }, { distanceM: 2, trimDb: 0, invert: true }]);
+    expect(store.get().speakers.rooms.a.on).toBe(true);
+    expect(store.get().speakers.rooms.b).toBeUndefined();
+    const saved = JSON.parse(localStorage.getItem("vyomdhvani.settings.v1")!);
+    expect(saved.speakers.rooms.a.layouts.stereo[0].trimDb).toBe(-3);
+    store.set({ speakers: before.speakers, devices: before.devices, deviceId: before.deviceId });
+  });
+
   it("the next launch gets the output, the library and the preferences, and nothing of the work", () => {
     actions.patchParams({ gainDb: -2 });
     const saved = JSON.parse(localStorage.getItem("vyomdhvani.settings.v1") ?? "{}");
-    expect(Object.keys(saved).sort()).toEqual(["autoSwitch", "deviceId", "library", "lowLatency", "settings"]);
+    expect(Object.keys(saved).sort()).toEqual(["autoSwitch", "deviceId", "library", "lowLatency", "settings", "speakers"]);
     actions.patchParams({ gainDb: 0 });
   });
 });

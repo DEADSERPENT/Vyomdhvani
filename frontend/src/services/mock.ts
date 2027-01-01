@@ -216,6 +216,7 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
             closest: layout === "stereo" ? null : "48000 Hz, 2 ch, 32-bit float, mask 0x3 (stereo)",
             exclusive: layout === "stereo" && (sampleType === "Pcm24" || sampleType === "Pcm16"),
           }))),
+        rates: [44100, 48000, 88200, 96000, 176400, 192000].map((rate) => ({ rate, shared: rate === 48000, exclusiveBits: rate <= 48000 ? 24 : rate <= 96000 ? 16 : null })),
       };
     case "hw_measure": {
       const path = { outputDevice: "Speakers (Realtek(R) Audio)", outputFormat: "48000 Hz, 2 ch, 32-bit float, mask 0x3 (stereo)", bufferFrames: 1056, periodMs: 10, exclusive: !!a.exclusive, captureKind: "loopback", captureFormat: "48000 Hz, 2 ch, 32-bit float" };
@@ -491,7 +492,7 @@ export async function mockInvoke(cmd: string, a: Record<string, unknown> = {}): 
       if (sim.track) sim.track = { ...sim.track, outputLayout: sim.output };
       return sim.track;
     case "set_params": sim.params = a.params as Params; return null;
-    case "set_monitor": return null;
+    case "set_monitor": case "set_speakers": case "set_test_speakers": return null;
     case "ab_modes": return { matchDb: -1.5 };
     case "eq_response": return mockEq(a.bands as Band[], Number(a.points), Number(a.sampleRate));
     case "waveform": {

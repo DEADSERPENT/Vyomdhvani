@@ -5,6 +5,7 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { Edges, Html, RoundedBox } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useWin } from "../../hooks/useWin";
 import * as THREE from "three";
 import { C } from "../../lib/colors";
 import { fromCartesian, type LayoutSpeaker } from "../../lib/layout";
@@ -103,7 +104,8 @@ export function Speaker({
     return new THREE.Vector3(...info.position).addScaledVector(dir, 0.3);
   }, [info]);
 
-  useEffect(() => () => { document.body.style.cursor = ""; }, []);
+  const body = useWin().document.body;
+  useEffect(() => () => { body.style.cursor = ""; }, [body]);
 
   useFrame((_, dt) => {
     const s = store.get();
@@ -129,8 +131,8 @@ export function Speaker({
     <>
       <group
         position={info.position} rotation={[0, yaw, 0]}
-        onPointerOver={(e) => { e.stopPropagation(); setHover(true); document.body.style.cursor = editable ? "grab" : "pointer"; }}
-        onPointerOut={() => { setHover(false); document.body.style.cursor = drag.current ? "grabbing" : ""; }}
+        onPointerOver={(e) => { e.stopPropagation(); setHover(true); body.style.cursor = editable ? "grab" : "pointer"; }}
+        onPointerOut={() => { setHover(false); body.style.cursor = drag.current ? "grabbing" : ""; }}
         onClick={(e) => { e.stopPropagation(); onSelect(name); }}
         onPointerDown={editable ? (e) => {
           e.stopPropagation();
@@ -138,7 +140,7 @@ export function Speaker({
           const normal = camera.getWorldDirection(new THREE.Vector3());
           drag.current = { plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3(...info.position)), hit: new THREE.Vector3() };
           if (controls) controls.enabled = false;
-          document.body.style.cursor = "grabbing";
+          body.style.cursor = "grabbing";
           onDragStart?.();
         } : undefined}
         onPointerMove={editable ? (e) => {
@@ -158,7 +160,7 @@ export function Speaker({
           (e.target as unknown as { releasePointerCapture?: (id: number) => void }).releasePointerCapture?.(e.pointerId);
           drag.current = null;
           if (controls) controls.enabled = true;
-          document.body.style.cursor = hover ? "grab" : "";
+          body.style.cursor = hover ? "grab" : "";
         } : undefined}
       >
         {/* cabinet */}

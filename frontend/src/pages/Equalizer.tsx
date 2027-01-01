@@ -65,7 +65,7 @@ function Channels() {
 
 export default function Equalizer() {
   const params = useStore((s) => s.params);
-  const [selected, setSelected] = useState(3);
+  const [selected, setSelected] = useState<number | null>(null);
   const channel = useStore((s) => s.eqChannel);
   const eq = eqOf(params, channel);
   const current = matchingPreset(eq);
@@ -169,7 +169,7 @@ export default function Equalizer() {
             </div>
             <ParamKnob id="params.limiterCeilingDb" value={params.limiterCeilingDb} disabled={!params.limiterEnabled} onChange={(v) => actions.patchParams({ limiterCeilingDb: v })} />
           </div>
-          <p className="label m-0 leading-5">Band {selected + 1} · {fmtHz(eq[selected]?.freq ?? 0)} Hz · True-peak limiter <HelpLink topic="eq" /></p>
+          <p className="label m-0 leading-5">{selected !== null && eq[selected] ? `Band ${selected + 1} · ${fmtHz(eq[selected].freq)} Hz · ` : ""}True-peak limiter <HelpLink topic="eq" /></p>
         </Panel>
       </div>
     </div>

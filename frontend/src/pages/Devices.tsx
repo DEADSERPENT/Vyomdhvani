@@ -3,6 +3,12 @@ import { AlertTriangle, Check, RefreshCw, Square, Volume1, X } from "lucide-reac
 import { useEffect } from "react";
 import { Empty, Panel, Spec, Switch } from "../components/ui";
 import { HardwareTests } from "../components/HardwareTests";
+import { InputsPanel } from "../components/InputsPanel";
+import { MonitorPanel } from "../components/MonitorPanel";
+import { SpeakerCalibration } from "../components/SpeakerCalibration";
+import { splitName } from "../lib/deviceName";
+import { fmtRate } from "../lib/format";
+import { FULL_NAME } from "../lib/speakerNames";
 import { actions, useStore } from "../lib/store";
 
 const LAYOUTS = ["stereo", "5.1", "7.1"] as const;
@@ -30,7 +36,8 @@ function DeviceList() {
   const devices = useStore((s) => s.devices);
   const selected = useStore((s) => s.deviceId);
 
-  const rows = [{ id: null as string | null, name: "Follow Windows output", isDefault: false, note: "recommended: moves with the Windows output" }, ...devices.map((d) => ({ id: d.id as string | null, name: d.name, isDefault: d.isDefault, note: d.id }))];
+  const current = devices.find((d) => d.isDefault);
+  const rows = [{ id: null as string | null, name: "Follow Windows output", isDefault: false, note: current ? `Now ${current.name}` : "Moves with the Windows output" }, ...devices.map((d) => { const n = splitName(d.name); return { id: d.id as string | null, name: n.name, isDefault: d.isDefault, note: n.unit ?? "Windows output" }; })];
   return (
     <ul className="m-0 list-none p-0">
       {rows.map((d, i) => {
@@ -102,10 +109,13 @@ function ProbePanel() {
           ))}
         </tbody>
       </table>
-      <p className="m-0 flex items-center gap-2 text-[12.5px] leading-[1.6] text-bone-dim">
-        <AlertTriangle size={13} className="shrink-0 text-amber" aria-hidden />
-        Accepted: the engine takes the format.
-      </p>
+      <table className="tbl tbl-c table-fixed [&_td]:!px-1.5 [&_th]:!px-1.5" aria-label="Sample rates">
+        <thead><tr><th className="w-[96px] min-[1600px]:w-[130px]">Rate, kHz</th>{probe.rates.map((x) => <th key={x.rate} className="num" title={fmtRate(x.rate)}>{x.rate / 1000}</th>)}</tr></thead>
+        <tbody>
+          <tr><td className="text-bone">Windows mixer</td>{probe.rates.map((x) => <td key={x.rate} className={x.shared ? "text-oxide" : "text-mute"}>{x.shared ? "direct" : "conv."}</td>)}</tr>
+          <tr><td className="text-bone">Exclusive</td>{probe.rates.map((x) => <td key={x.rate} className={x.exclusiveBits ? "text-oxide" : "text-mute"}>{x.exclusiveBits ? `${x.exclusiveBits}-bit` : "—"}</td>)}</tr>
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -131,10 +141,6 @@ function LatencyControl() {
     </div>
   );
 }
-
-const FULL_NAME: Record<string, string> = {
-  FL: "Front left", FR: "Front right", FC: "Front centre", LFE: "Subwoofer (LFE)", BL: "Back left", BR: "Back right", SL: "Side left", SR: "Side right",
-};
 
 /** Where each pad sits, as (column, row) in a 3 x 3 plan view with the listener at the centre. */
 const PAD_CELL: Record<string, [number, number]> = {
@@ -262,14 +268,18 @@ export default function Devices() {
   }, [deviceId]);
 
   return (
-    <div className="grid h-full grid-cols-[320px_minmax(0,1.25fr)_minmax(0,1fr)] gap-[8px] p-[8px]">
-      <Panel
-        fig="Fig. 11" title="Render endpoints" bodyClass="overflow-auto p-0" 
-        aside={<button type="button" className="btn h-[24px] px-3" onClick={() => void actions.refreshDevices()}><RefreshCw size={11} /> Rescan</button>}
-      >
-        <AutoSwitch />
-        <DeviceList />
-      </Panel>
+    <div className="grid h-full grid-cols-[300px_minmax(0,1.3fr)_minmax(0,1fr)] gap-[8px] p-[8px] max-[1400px]:grid-cols-[260px_minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
+        <Panel
+          fig="Fig. 11" title="Outputs" className="shrink-0" bodyClass="p-0"
+          aside={<button type="button" className="btn h-[24px] px-3" onClick={() => void actions.refreshDevices()}><RefreshCw size={11} /> Rescan</button>}
+        >
+          <AutoSwitch />
+          <DeviceList />
+        </Panel>
+        <InputsPanel />
+        <Panel fig="Fig. 12b" title="Latency" className="min-h-fit flex-1 shrink-0" bodyClass="p-3"><LatencyControl /></Panel>
+      </div>
       <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
         <DeviceProblem />
         {lost && (
@@ -278,12 +288,13 @@ export default function Devices() {
             <button type="button" className="btn btn-signal" onClick={() => void actions.recoverDevice()}>Reopen output</button>
           </div>
         )}
-        <Panel fig="Fig. 12" title="Capability probe" className="shrink-0" bodyClass="p-3"><ProbePanel /></Panel>
-        <Panel fig="Fig. 12b" title="Latency" className="shrink-0" bodyClass="p-3"><LatencyControl /></Panel>
+        <SpeakerCalibration />
+        <Panel fig="Fig. 14" title="Formats" className="shrink-0" bodyClass="p-3"><ProbePanel /></Panel>
       </div>
       <div className="flex min-h-0 min-w-0 flex-col gap-[8px] overflow-x-hidden overflow-y-auto">
-        <Panel fig="Fig. 13" title="Channel test" className="shrink-0" bodyClass="p-2.5"><ChannelTest /></Panel>
-        <Panel fig="Fig. 14" title="Hardware measurements" className="shrink-0" bodyClass="p-2.5"><HardwareTests /></Panel>
+        <MonitorPanel />
+        <Panel fig="Fig. 16" title="Channel test" className="shrink-0" bodyClass="p-2.5"><ChannelTest /></Panel>
+        <Panel fig="Fig. 17" title="Hardware measurements" className="shrink-0" bodyClass="p-2.5"><HardwareTests /></Panel>
       </div>
     </div>
   );

@@ -321,6 +321,7 @@ pub(crate) struct FinishNode {
     pub oc: usize,
     pub meters: Arc<Meters>,
     pub monitor: MonitorStage,
+    pub speakers: SpeakerStage,
 }
 
 impl Processor for FinishNode {
@@ -336,6 +337,7 @@ impl Processor for FinishNode {
                 b.set_enabled(p.bass_management);
             }
             self.monitor.set(p.monitor);
+            self.speakers.set(&p.speakers);
             return true;
         }
         false
@@ -359,9 +361,11 @@ impl Processor for FinishNode {
         self.meters.tap_post(out, oc);
         self.monitor.process(out, oc);
         self.meters.update(out, self.limiter.gain_reduction_db);
+        self.speakers.process(out);
     }
     fn reset(&mut self) {
         self.limiter.reset();
+        self.speakers.reset();
     }
 }
 

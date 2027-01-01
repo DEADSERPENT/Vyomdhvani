@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { HELP, HELP_BY_ID } from "./help";
+import { HELP, HELP_BY_ID, HELP_GROUPS, searchHelp } from "./help";
+import { SHORTCUTS } from "./shortcuts";
 
 describe("Guide content", () => {
   it("has unique ids, titles and real paragraphs for every topic", () => {
@@ -22,6 +23,29 @@ describe("Guide content", () => {
     }
     // the working screens no longer carry inline Guide links (the Guide is its own document), so there may be few or none; any that remain must be valid
     for (const id of used) expect(HELP_BY_ID[id], `Guide topic "${id}" is linked but missing`).toBeDefined();
+  });
+
+  it("puts every topic under a heading and leads only to topics that exist", () => {
+    for (const t of HELP) {
+      expect(HELP_GROUPS, t.id).toContain(t.group);
+      for (const r of t.related ?? []) { expect(HELP_BY_ID[r], `${t.id} leads to ${r}`).toBeDefined(); expect(r).not.toBe(t.id); }
+    }
+  });
+
+  it("covers the whole application and promises nothing for later", () => {
+    for (const id of ["recording", "editing", "mixing", "projects", "secondscreen", "monitoring", "calibration", "inputs", "hardware", "shortcuts"]) expect(HELP_BY_ID[id], id).toBeDefined();
+    const all = HELP.flatMap((t) => [t.title, ...t.body]).join(" ");
+    for (const no of [/not part of this version/i, /coming soon/i, /future (version|update)/i, /not yet/i, /\b8D\b/]) expect(all).not.toMatch(no);
+  });
+
+  it("finds topics by any words, titles first", () => {
+    expect(searchHelp("").length).toBe(HELP.length);
+    expect(searchHelp("speaker calibration")[0].id).toBe("calibration");
+    expect(searchHelp("zzzz")).toEqual([]);
+  });
+
+  it("lists each shortcut once in its group", () => {
+    for (const g of SHORTCUTS) expect(new Set(g.keys.map(([k]) => k)).size, g.name).toBe(g.keys.length);
   });
 
   it("keeps the explanations the screens no longer show", () => {

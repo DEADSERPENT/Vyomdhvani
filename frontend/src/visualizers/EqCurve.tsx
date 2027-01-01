@@ -19,7 +19,7 @@ const SPEC_RANGE = 90;
 const specY = (db: number, h: number) => PAD.t + (1 - (clamp(db, -SPEC_RANGE, 0) + SPEC_RANGE) / SPEC_RANGE) * (h - PAD.t - PAD.b);
 const dbOf = (y: number, h: number) => (1 - (y - PAD.t) / (h - PAD.t - PAD.b)) * 2 * DB_RANGE - DB_RANGE;
 
-export function EqCurve({ selected, onSelect }: { selected: number; onSelect: (i: number) => void }) {
+export function EqCurve({ selected, onSelect }: { selected: number | null; onSelect: (i: number) => void }) {
   const bands = useStore((s) => eqOf(s.params, s.eqChannel));
   /** The other curves in use, drawn faintly behind the one being shaped. */
   const params = useStore((s) => s.params), channel = useStore((s) => s.eqChannel);
@@ -207,6 +207,7 @@ export function EqCurve({ selected, onSelect }: { selected: number; onSelect: (i
         if (i >= 0) actions.patchBand(i, { gainDb: 0 });
       }}
       onWheel={(e) => {
+        if (selected === null) return;
         const b = bands[selected];
         if (b) actions.patchBand(selected, { q: clamp(b.q * Math.exp(-e.deltaY * 0.0012), 0.2, 12) });
       }}

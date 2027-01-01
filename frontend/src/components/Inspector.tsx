@@ -1,14 +1,17 @@
 import { PanelRight, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useWin } from "../hooks/useWin";
 
 /** Logical viewport width in px, tracked live. */
 export function useViewportWidth() {
-  const [w, setW] = useState(() => (typeof window === "undefined" ? 1600 : window.innerWidth));
+  const win = useWin();
+  const [w, setW] = useState(() => win.innerWidth);
   useEffect(() => {
-    const on = () => setW(window.innerWidth);
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
+    const on = () => setW(win.innerWidth);
+    on();
+    win.addEventListener("resize", on);
+    return () => win.removeEventListener("resize", on);
+  }, [win]);
   return w;
 }
 
@@ -21,6 +24,7 @@ export type InspectorMode = "inline" | "collapsible" | "drawer";
  * With `startOpen` the drawer is already open when the page appears (Spatial, where the application starts).
  */
 export function useInspector(startOpen = false) {
+  const win = useWin();
   const w = useViewportWidth();
   const mode: InspectorMode = w >= 1440 ? "inline" : w >= 1366 ? "collapsible" : "drawer";
   const width = w >= 1920 ? 360 : w >= 1440 ? 320 : 280;
@@ -31,9 +35,9 @@ export function useInspector(startOpen = false) {
   useEffect(() => {
     if (!drawer || !open) return;
     const on = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [drawer, open]);
+    win.addEventListener("keydown", on);
+    return () => win.removeEventListener("keydown", on);
+  }, [drawer, open, win]);
   return { mode, width, open: mode === "inline" ? true : open, setOpen };
 }
 export type InspectorControl = ReturnType<typeof useInspector>;

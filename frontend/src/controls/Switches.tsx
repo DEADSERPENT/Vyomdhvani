@@ -57,7 +57,7 @@ const KIND_NAME: Record<BandKind, string> = { lowShelf: "low shelf", peaking: "b
 export function EqBandSelector({
   bands, selected, onSelect, onToggle, onReset,
 }: {
-  bands: Band[]; selected: number; onSelect: (i: number) => void; onToggle: (i: number, enabled: boolean) => void; onReset: (i: number) => void;
+  bands: Band[]; selected: number | null; onSelect: (i: number) => void; onToggle: (i: number, enabled: boolean) => void; onReset: (i: number) => void;
 }) {
   return (
     <div role="radiogroup" aria-label="EQ band" className="flex flex-wrap items-stretch gap-1.5">

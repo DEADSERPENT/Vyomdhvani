@@ -18,14 +18,18 @@ import {
   type CustomLayout, type LayoutSpeaker,
 } from "./layout";
 import { migrateMode, MONITOR_OFF, SPACE_DEFAULT, UPMIX_DEFAULT, VIRTUAL_DEFAULT, withListenOn, spaceParts } from "./spatial";
+import { cleanSetup, DIM_DB, LEVEL_MIN, MAX_PROFILES, outputKey, roomOf, speakersOf, toEngine, type Room, type SpeakerCal, type SpeakerSetup } from "./speakers";
+import { channelNames } from "./format";
 import { useSyncExternalStore } from "react";
 import { bridge } from "../services/audioBridge";
 import type {
   Downmix,
-  Analysis, Band, ChannelTestEvent, Device, ExportFormat, ExportProgress, ExportResult, Fx, HrtfStatus, Mode, ModeKind, MonitorState, Params, PresetSummary, HrtfLibraryEntry, Probe, Sofa, Status, SystemVolume, Track, Venue,
+  Analysis, Band, ChannelTestEvent, Device, ExportFormat, ExportProgress, ExportResult, Fx, HrtfStatus, Mode, ModeKind, MonitorState, Params, PresetSummary, HrtfLibraryEntry, Probe, Sofa, SpeakerSetting, Status, SystemVolume, Track, Venue,
 } from "../services/types";
 
 const PAGE_IDS = ["bench", "library", "studio", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings"] as const;
+/** The workspaces the second screen can show. */
+export type SecondView = "mixer" | "routing" | "analyse" | "spatial" | "eq" | "dsp" | "mastering" | "library" | "devices";
 export type PageId = (typeof PAGE_IDS)[number];
 
 export type ReduceMotion = "system" | "on" | "off";
@@ -106,6 +110,8 @@ export type LeaveAnswer = "save" | "discard" | "cancel";
 
 export interface State {
   page: PageId;
+  /** What the second screen shows; null while it is closed. */
+  second: SecondView | null;
   /** Topic shown on the Guide page. */
   guideTopic: string;
   /** Tracks in play order; `queueIndex` is the one loaded (-1 when none). */
@@ -151,6 +157,10 @@ export interface State {
   venues: Venue[];
   devices: Device[];
   deviceId: string | null; // null = system default
+  /** Speaker calibration of every output, and the profiles kept by name. */
+  speakers: SpeakerSetup;
+  /** How loud the speakers are driven for listening. Back at full level on every launch. */
+  listen: { levelDb: number; dim: boolean };
   /** Set when a chosen output could not be used; the Devices page offers the recovery steps. */
   deviceProblem: { message: string } | null;
   lowLatency: boolean;
@@ -243,7 +253,7 @@ function persist(s: State) {
   try {
     localStorage.setItem(
       LS,
-      JSON.stringify({ deviceId: s.deviceId, lowLatency: s.lowLatency, autoSwitch: s.autoSwitch, library: s.library, settings: s.settings }),
+      JSON.stringify({ deviceId: s.deviceId, lowLatency: s.lowLatency, autoSwitch: s.autoSwitch, library: s.library, settings: s.settings, speakers: s.speakers }),
     );
   } catch {
     /* storage unavailable: settings simply do not persist */
@@ -283,6 +293,7 @@ let opening = true;
 let state: State = {
   ...freshWork(),
   page: "bench",
+  second: null,
   guideTopic: "overview",
   systemVolume: null,
   hrtf: null,
@@ -293,6 +304,8 @@ let state: State = {
   venues: [],
   devices: [],
   deviceId: saved.deviceId ?? null,
+  speakers: cleanSetup(saved.speakers),
+  listen: { levelDb: 0, dim: false },
   deviceProblem: null,
   lowLatency: saved.lowLatency ?? false,
   autoSwitch: saved.autoSwitch ?? true,
@@ -408,6 +421,21 @@ function throttled<A extends unknown[]>(fn: (...a: A) => void, ms: number) {
 const pushParams = throttled((p: Params) => void serial(() => bridge.setParams(p)), 40);
 const pushMode = throttled((m: Mode) => void serial(async () => applyTrack(await bridge.setMode(m))), 40);
 const pushVolume = throttled((v: number) => void bridge.setSystemVolume(v).catch((e) => notify(msg(e), "error")), 30);
+
+/** What the engine was last told about the speakers. */
+let toldSpeakers = "";
+const pushSpeakers = throttled((levelDb: number, each: SpeakerSetting[]) => void serial(() => bridge.setSpeakers(levelDb, each)).catch((e) => { toldSpeakers = ""; notify(msg(e), "error"); }), 40);
+/** Keep the engine on the calibration of the output and layout in use, whichever of them changed. */
+function followSpeakers() {
+  const s = store.get();
+  const layout = s.track?.outputLayout ?? "stereo", room = roomOf(s.speakers, outputKey(s.deviceId, s.devices));
+  const each = room.on ? toEngine(speakersOf(room, layout, channelNames(layout).length)) : [];
+  const level = Math.max(LEVEL_MIN, s.listen.levelDb + (s.listen.dim ? DIM_DB : 0));
+  const now = JSON.stringify([level, each]);
+  if (now === toldSpeakers) return;
+  toldSpeakers = now;
+  pushSpeakers(level, each);
+}
 
 function applyTrack(t: Track | null | undefined) {
   if (t) store.set({ track: t });
@@ -732,18 +760,19 @@ export const actions = {
     return true;
   },
   /** Ctrl+Z: the speaker-array editor keeps its own history while it is the thing being edited; everything else uses the parameter history. */
-  undoAny() {
+  undoAny(page: string = store.get().page) {
     const s = store.get();
-    if (s.page === "studio") void actions.studioUndo();
-    else if (s.page === "spatial" && s.layoutActive && s.layoutPast.length > 0) actions.layoutUndo();
+    if (page === "studio") void actions.studioUndo();
+    else if (page === "spatial" && s.layoutActive && s.layoutPast.length > 0) actions.layoutUndo();
     else actions.undo();
   },
-  redoAny() {
+  redoAny(page: string = store.get().page) {
     const s = store.get();
-    if (s.page === "studio") void actions.studioRedo();
-    else if (s.page === "spatial" && s.layoutActive && s.layoutFuture.length > 0) actions.layoutRedo();
+    if (page === "studio") void actions.studioRedo();
+    else if (page === "spatial" && s.layoutActive && s.layoutFuture.length > 0) actions.layoutRedo();
     else actions.redo();
   },
+  setSecond: (second: SecondView | null) => store.set({ second }),
   setPage: (page: PageId) => { opening = false; store.set({ page }); },
   // ---- playback queue: every opened track stays, in order, until it is removed
   queueTouch(path: string) {
@@ -1623,6 +1652,8 @@ export const actions = {
       await bridge.setAutoSwitch(s.autoSwitch);
     });
     void actions.refreshDevices();
+    store.subscribe(followSpeakers);
+    followSpeakers();
     void actions.refreshPresets();
     void guarded(null, async () => store.set({ venues: await bridge.listVenues() }));
     void guarded(null, async () => store.set({ systemVolume: await bridge.getSystemVolume() }));
@@ -1772,6 +1803,41 @@ export const actions = {
       const target = on === "headphones" ? "headphones" : m.target === "headphones" ? "5.1" : m.target;
       if (target !== m.target) actions.patchMode({ target });
     }
+  },
+
+  // ---- the speakers: what is heard, never what is measured or exported
+  setListen: (patch: Partial<State["listen"]>) => store.set({ listen: { ...store.get().listen, ...patch } }),
+  patchRoom(patch: Partial<Room>) {
+    const { speakers, deviceId, devices } = store.get();
+    const key = outputKey(deviceId, devices);
+    store.set({ speakers: { ...speakers, rooms: { ...speakers.rooms, [key]: { ...roomOf(speakers, key), ...patch } } } });
+    persist(store.get());
+  },
+  /** Set the speakers of a layout on the output in use. Setting one switches the calibration on. */
+  setSpeakers(layout: string, list: SpeakerCal[]) {
+    const { speakers, deviceId, devices, channelTest } = store.get();
+    const room = roomOf(speakers, outputKey(deviceId, devices));
+    actions.patchRoom({ on: true, layouts: { ...room.layouts, [layout]: list } });
+    if (channelTest) void guarded(null, () => bridge.setTestSpeakers(toEngine(list)));
+  },
+  saveSpeakerProfile(name: string, layout: string, list: SpeakerCal[]) {
+    const { speakers } = store.get();
+    const rest = speakers.profiles.filter((p) => p.name !== name);
+    if (!name || rest.length >= MAX_PROFILES) return;
+    store.set({ speakers: { ...speakers, profiles: [...rest, { name, layout, speakers: list }].sort((a, b) => a.name.localeCompare(b.name)) } });
+    persist(store.get());
+    notify(`Speaker profile "${name}" saved`);
+  },
+  deleteSpeakerProfile(name: string) {
+    const { speakers } = store.get();
+    store.set({ speakers: { ...speakers, profiles: speakers.profiles.filter((p) => p.name !== name) } });
+    persist(store.get());
+  },
+  /** Noise for a sound level meter: one speaker until stopped, or all in turn, with their trims in place. */
+  async startLevelNoise(layout: string, list: SpeakerCal[], channel: number | null) {
+    store.set({ channelTestLayout: layout });
+    if (store.get().status?.state === "playing") await actions.togglePlay();
+    await guarded("Could not play the noise", () => bridge.startChannelTest(layout, store.get().deviceId, channel, toEngine(list)));
   },
 
   // ---- listening checks: what is heard, never what is exported

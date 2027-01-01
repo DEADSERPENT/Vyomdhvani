@@ -3,30 +3,42 @@ Spatial audio workstation. Sound Beyond Boundaries. By Deadserpent Studios
 
 WHAT IS IN THIS VERSION
 
-Playback and output
-  - Windows audio output through WASAPI (shared mode), with format negotiation and a channel test for each speaker.
-  - Device changes are detected; if an output disappears, Vyomdhvani says so and offers to reopen it.
-  - Files: WAV, FLAC, MP3, AAC/M4A, OGG/Vorbis/Opus, AIFF and more, decoded with a hardened reader.
-  - Pausing silences the source, not the effects: reverb and delay tails ring out naturally, and the engine rests once they have faded.
-
-Sound
-  - Seven-band parametric equaliser with a live spectrum and per-band solo.
-  - Effects rack: filters, compressor, saturation, stereo width, crossfeed, modulation, delay and reverb, reorderable.
-  - True-peak limiter on the output.
+Studio
+  - A timeline with tracks, clips, fades, crossfades, markers, folders and versions of a track.
+  - Recording on several tracks at once: free, punch, or round a range with every take kept. Takes are joined by dragging over the best parts.
+  - Hear the input as you perform, with a guard against howling. Recordings are placed in time with the music, and come back after a crash.
+  - Parts played by instruments: synthesizers, drums, a sampler and a granular synthesizer, with a browser for your own sounds.
+  - A mixer with a full strip on every channel, effects racks, sends, buses, VCAs, links, scenes, routing and sidechains.
+  - Automation and modulation of every setting, exact to the sample, in playback and export.
+  - Analysis, tone matching and masking between channels.
 
 Spatial
-  - 8D orbit, stereo to 5.1 / 7.1 upmix, binaural orbit and virtual surround through HRTFs (Steam Audio, loaded at run time).
-  - SOFA HRTF sets: inspection and selection.
-  - Custom speaker arrays of any size, with per-speaker delay alignment.
-  - Per-channel object placement for 1, 2, 6 or 8 channel files.
+  - 3D: a stereo file placed around you in a scene, still, drifting or turning, on headphones or speakers.
+  - Stereo to 5.1 / 7.1 upmix, downmix, virtual surround through HRTFs (Steam Audio) and SOFA HRTF sets.
+  - Objects: every channel of a file placed on its own.
+  - Custom speaker arrays of any size, with per-speaker delay alignment, rendered on export.
 
-Library and analysis
-  - Library of folders you scan, a play queue, loudness-matched A/B comparison against the original.
-  - Mastering lab: loudness against a target, loudness history, checks, vectorscope and spectrogram.
+Sound
+  - Seven-band parametric equaliser with a live spectrum, per-band solo and a curve of its own for each channel.
+  - Effects: filters, compressor, saturation, stereo width, crossfeed, modulation, delay and reverb, in any order, and venues.
+  - True-peak limiter on the output. A and B on every processing page, and full undo.
 
-Export
-  - WAV (PCM 16/24/32 or float) and FLAC, written to a temporary file, validated, then renamed. Stems: one mono WAV per output channel.
-  - Live playback and export use the same processing, so what you hear is what is written.
+Devices and monitoring
+  - Outputs and inputs in one place, with the formats and sample rates each output takes.
+  - Speaker calibration: distance, level and polarity of each speaker, level noise for a sound level meter, and profiles kept by name.
+  - Listening level with dim and a reference level, listening checks, and solo and mute of each speaker.
+  - Channel test and hardware measurements: latency, polarity, sweep and impulse, and a comparison of your track with what came out.
+  - Outputs that are connected or removed are followed.
+
+Working
+  - A second screen for the mixer, routing, analysis or any processing page.
+  - Projects in one .vyom file, with backups, templates, autosave and recovery.
+  - A searchable Guide, and every shortcut in Settings.
+
+Mastering and export
+  - Loudness against a target, checks, vectorscope and spectrogram, and comparison with the original at equal loudness.
+  - WAV (16, 24 and 32-bit, or float) and FLAC, written to a temporary file, checked, then renamed. Stems, and several layouts at once.
+  - Playback and export use the same processing, so what you hear is what is written.
 
 Setup never installs audio drivers or changes your devices.
 Your audio files, exports and original recordings are never touched by Setup or the uninstaller.

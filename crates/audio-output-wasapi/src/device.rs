@@ -176,6 +176,19 @@ pub struct FormatProbe {
     pub exclusive: bool,
 }
 
+/// Whether the endpoint takes a stereo stream at a sample rate.
+#[derive(Clone, Copy, Debug)]
+pub struct RateProbe {
+    pub rate: u32,
+    /// The Windows mixer takes it without converting.
+    pub shared: bool,
+    /// The most bits the hardware takes directly in exclusive mode, if any.
+    pub exclusive_bits: Option<u16>,
+}
+
+/// The sample rates professional material comes in.
+pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+
 /// Shared-mode engine period range from IAudioClient3, in frames at the mix rate.
 #[derive(Clone, Copy, Debug)]
 pub struct EnginePeriods {
@@ -194,6 +207,7 @@ pub struct ProbeReport {
     pub device_period_hns: (i64, i64),
     pub engine_periods: Option<EnginePeriods>,
     pub formats: Vec<FormatProbe>,
+    pub rates: Vec<RateProbe>,
 }
 
 /// Ask the shared-mode engine whether it accepts exactly this format.
@@ -293,6 +307,29 @@ pub fn probe_device(selector: Option<&str>) -> Result<ProbeReport> {
         }
     }
 
+    let mut rates = Vec::new();
+    for rate in RATES {
+        let as_kind = |kind| make_format(rate, ChannelLayout::Stereo, kind);
+        let shared = match as_kind(SampleKind::Float32) {
+            Some(w) => matches!(check_support(&client, &w)?, Support::Yes),
+            None => false,
+        };
+        let exclusive_bits = [
+            (SampleKind::Pcm32, 32),
+            (SampleKind::Float32, 32),
+            (SampleKind::Pcm24, 24),
+            (SampleKind::Pcm16, 16),
+        ]
+        .into_iter()
+        .find(|(k, _)| as_kind(*k).is_some_and(|w| check_exclusive(&client, &w)))
+        .map(|(_, bits)| bits);
+        rates.push(RateProbe {
+            rate,
+            shared,
+            exclusive_bits,
+        });
+    }
+
     Ok(ProbeReport {
         name: device_name(&dev),
         id: device_id(&dev)?,
@@ -300,6 +337,7 @@ pub fn probe_device(selector: Option<&str>) -> Result<ProbeReport> {
         device_period_hns: (def, min),
         engine_periods,
         formats,
+        rates,
     })
 }
 

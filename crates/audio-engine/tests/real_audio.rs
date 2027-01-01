@@ -503,6 +503,42 @@ fn pump_paced(e: &mut Engine, frames: usize) -> Vec<f32> {
     out
 }
 
+/// Calibration on real songs: the output is the plain one, level, delay and polarity aside, and the meters do not move.
+#[test]
+fn speaker_calibration_changes_only_what_is_heard() {
+    for p in tracks().into_iter().take(3) {
+        let run = |s: audio_engine::Speakers| {
+            let mut e = Engine::new(SinkKind::Manual {
+                sample_rate: 48_000,
+            });
+            e.set_volume(1.0);
+            e.set_speakers(s).unwrap();
+            let info = e.load(&p).unwrap();
+            e.seek(info.duration_secs.unwrap() * 0.5).unwrap();
+            e.play().unwrap();
+            // taking nothing while the ring fills makes both runs start on the same frame
+            std::thread::sleep(Duration::from_millis(400));
+            let out = pump_paced(&mut e, 48_000 * 2);
+            assert_eq!(e.status().unwrap().underruns, 0);
+            (out, e.status().unwrap().peaks)
+        };
+        let mut s = audio_engine::Speakers::FLAT;
+        s.trim_db[0] = -4.0;
+        s.delay_ms[1] = 5.0;
+        s.invert = 2;
+        let (plain, peaks) = run(audio_engine::Speakers::FLAT);
+        let (out, same) = run(s);
+        assert_eq!(peaks, same, "{}: the meters moved", short(&p));
+        let g = 10f32.powf(-4.0 / 20.0);
+        // past the fade-in of playback, which comes after the delay
+        for f in 4800..plain.len() / 2 {
+            assert!((out[f * 2] - plain[f * 2] * g).abs() < 1e-5);
+            assert_eq!(out[f * 2 + 1], -plain[(f - 240) * 2 + 1]);
+        }
+        assert!(plain.iter().any(|v| v.abs() > 0.1), "{}: silent", short(&p));
+    }
+}
+
 #[test]
 fn engine_plays_seeks_and_switches_modes_on_every_file_at_both_endpoint_rates() {
     let ceil = 10f32.powf(-1.0 / 20.0);

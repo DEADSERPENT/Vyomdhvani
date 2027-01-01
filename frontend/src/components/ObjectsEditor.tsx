@@ -15,15 +15,15 @@ export function ObjectsEditor() {
   const mode = useStore((s) => s.mode);
   const hrtfOk = useStore((s) => s.hrtf?.available === true);
   const arrayIgnored = useStore((s) => s.layoutActive && s.layout !== null);
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<number | null>(null);
   if (mode.kind !== "objects") return null;
 
   const objects = mode.objects;
   const names = objectNames(objects.length);
-  const sel = Math.min(selected, objects.length - 1);
-  const cur = objects[sel];
+  const sel = selected !== null && selected < objects.length ? selected : null;
+  const cur = sel === null ? null : objects[sel];
 
   const move = (i: number, clientX: number, clientY: number) => {
     const el = svg.current;
@@ -108,7 +108,7 @@ export function ObjectsEditor() {
         })}
       </svg>
 
-      <div className="hair-t flex flex-col gap-1 pt-1" aria-label={`Selected source: ${names[sel]}`}>
+      {sel === null || !cur ? <p className="hair-t label m-0 py-3 text-center">Select a source to place it</p> : <div className="hair-t flex flex-col gap-1 pt-1" aria-label={`Selected source: ${names[sel]}`}>
         <div className="flex items-center justify-between gap-2">
           <span className="display-i text-[16px] text-bone">{names[sel]}</span>
           <span className="label normal-case tracking-[0.04em]">{describePosition(cur)}</span>
@@ -119,7 +119,7 @@ export function ObjectsEditor() {
           {!cur.lfe && <ParamKnob id="object.elevation" value={cur.elevation} onChange={(v) => actions.setObject(sel, { elevation: Math.round(v) })} />}
           <ParamKnob id="object.gainDb" value={cur.gainDb} onChange={(v) => actions.setObject(sel, { gainDb: v })} />
         </ParamGroup>
-      </div>
+      </div>}
 
       <ul className="hair-t m-0 flex list-none flex-wrap gap-1 p-0 pt-1 [@media(max-height:820px)]:hidden" aria-label="Sources">
         {objects.map((o, i) => (

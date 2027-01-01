@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Info, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { SecondScreen } from "./components/SecondScreen";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./services/audioBridge";
@@ -235,8 +236,7 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+  const onKey = useCallback((e: KeyboardEvent, history?: string) => {
       const t = e.target as HTMLElement | null;
       const field = t?.closest?.("input, select, textarea") as HTMLInputElement | null;
       // typing in a field keeps its keys. A slider only uses the keys that move it, so Space, undo and the rest still work after one is dragged
@@ -247,8 +247,8 @@ export default function App() {
         if (!e.shiftKey && k === "s") { e.preventDefault(); void actions.saveProject(); }
         else if (e.shiftKey && k === "s") { e.preventDefault(); void actions.saveProject(true); }
         else if (!e.shiftKey && k === "o") { e.preventDefault(); void actions.openProject(); }
-        else if (k === "z" && !e.shiftKey) { e.preventDefault(); actions.undoAny(); }
-        else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); actions.redoAny(); }
+        else if (k === "z" && !e.shiftKey) { e.preventDefault(); actions.undoAny(history); }
+        else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); actions.redoAny(history); }
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -258,10 +258,12 @@ export default function App() {
       else if (e.key === "Escape") setAbout(false);
       else if (/^[1-9]$/.test(e.key)) actions.setPage(PAGES[Number(e.key) - 1].id);
       else if (e.key === "0") actions.setPage(PAGES[PAGES.length - 1].id);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, []);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [onKey]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -294,6 +296,7 @@ export default function App() {
       </div>
       <button type="button" aria-label="About" onClick={() => setAbout(true)} className="sr-only"><Info /></button>
       {/* beside the page, not in it: the page is a layer of its own, under every pop-up */}
+      <SecondScreen onKey={onKey} />
       {createPortal(<>
       <AnimatePresence>{about && !asking && <About onClose={() => setAbout(false)} />}</AnimatePresence>
       <Overlays />

@@ -1,5 +1,6 @@
 import { Send, Waypoints, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useWin } from "../hooks/useWin";
 import { createPortal } from "react-dom";
 import { Fader, Knob } from "../controls";
 import { steer, useAuto, useHasLane, useSendLevels } from "../lib/ride";
@@ -48,22 +49,23 @@ export function MuteKey({ t }: { t: StudioTrack }) {
 
 /** The sends of one track: a level for each bus, before or after the fader. It opens over the mixer, not inside it, so no strip is ever pushed taller. */
 function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: StudioTrack[]; anchor: HTMLElement; onClose: () => void }) {
+  const win = useWin();
   const ref = useRef<HTMLDivElement>(null);
   const [levels, setLevels] = useState<Record<string, number>>({});
   const auto = useSendLevels(t.id);
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("pointerdown", down);
-    window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("pointerdown", down); window.removeEventListener("keydown", key); };
-  }, [anchor, onClose]);
+    win.addEventListener("pointerdown", down);
+    win.addEventListener("keydown", key);
+    return () => { win.removeEventListener("pointerdown", down); win.removeEventListener("keydown", key); };
+  }, [anchor, onClose, win]);
   const r = anchor.getBoundingClientRect();
   const W = 264;
-  const left = Math.max(8, Math.min(window.innerWidth - W - 8, r.left + r.width / 2 - W / 2));
+  const left = Math.max(8, Math.min(win.innerWidth - W - 8, r.left + r.width / 2 - W / 2));
   const rowsH = 30 * Math.max(1, buses.length) + 70;
   const above = r.top > rowsH + 16;
-  const style: React.CSSProperties = { position: "fixed", left, width: W, ...(above ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }) };
+  const style: React.CSSProperties = { position: "fixed", left, width: W, ...(above ? { bottom: win.innerHeight - r.top + 6 } : { top: r.bottom + 6 }) };
   return createPortal(
     <div ref={ref} className="sends-pop" style={style} role="dialog" aria-label={`Sends of ${t.name}`}>
       <div className="sends-head">Sends · {t.name}</div>
@@ -95,7 +97,7 @@ function SendsPopover({ t, buses, anchor, onClose }: { t: StudioTrack; buses: St
         );
       })}
     </div>,
-    document.body,
+    win.document.body,
   );
 }
 
@@ -123,13 +125,14 @@ function StripKey({ t, onOpen }: { t: StudioTrack; onOpen: () => void }) {
 /** Add a bus: an empty one, or one with an effect ready to be sent to. */
 export function AddBusKey() {
   const [open, setOpen] = useState(false);
+  const win = useWin();
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
     box.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
     const down = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener("pointerdown", down);
-    return () => window.removeEventListener("pointerdown", down);
+    win.addEventListener("pointerdown", down);
+    return () => win.removeEventListener("pointerdown", down);
   }, [open]);
   const shut = () => { setOpen(false); box.current?.querySelector("button")?.focus(); };
   const key = (e: React.KeyboardEvent) => {
@@ -138,7 +141,7 @@ export function AddBusKey() {
     if (!step) return;
     e.preventDefault();
     const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
-    all[(all.indexOf(document.activeElement as HTMLButtonElement) + step + all.length) % all.length]?.focus();
+    all[(all.indexOf(win.document.activeElement as HTMLButtonElement) + step + all.length) % all.length]?.focus();
   };
   return (
     <span ref={box} className="relative">

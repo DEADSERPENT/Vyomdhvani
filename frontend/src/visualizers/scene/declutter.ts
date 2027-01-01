@@ -45,7 +45,7 @@ export function declutterLabels(root: HTMLElement): void {
 export function startDeclutter(root: HTMLElement): () => void {
   let frame = 0;
   const id = window.setInterval(() => {
-    frame = window.requestAnimationFrame(() => declutterLabels(root));
+    frame = (root.ownerDocument?.defaultView ?? window).requestAnimationFrame(() => declutterLabels(root));
   }, 66);
   return () => {
     window.clearInterval(id);

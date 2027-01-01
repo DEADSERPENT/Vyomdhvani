@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 pub struct AppState {
     pub engine: Mutex<Engine>,
     pub channel_test_stop: Arc<AtomicBool>,
+    /// The speaker levels the matching noise plays with, which can change while it plays.
+    pub test_speakers: Arc<Mutex<audio_engine::Speakers>>,
     pub channel_test_running: Arc<AtomicBool>,
     /// Keeps the IMMNotificationClient registration alive.
     pub watcher: Mutex<Option<DeviceWatcher>>,
@@ -61,6 +63,7 @@ impl AppState {
             // VYOM_DEVICE=<name substring> starts on that endpoint (test and kiosk use).
             engine: Mutex::new(engine),
             channel_test_stop: Arc::new(AtomicBool::new(false)),
+            test_speakers: Arc::new(Mutex::new(audio_engine::Speakers::FLAT)),
             channel_test_running: Arc::new(AtomicBool::new(false)),
             watcher: Mutex::new(None),
             default_gen: Arc::new(AtomicU64::new(0)),

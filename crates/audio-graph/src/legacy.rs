@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use crate::objects::{ObjectsParams, ObjectsProc};
 use crate::space::{SpaceParams, SpaceProc};
+use crate::speakers::{SpeakerStage, Speakers};
 use audio_hrtf::BinauralOrbitParams;
 
 pub(crate) mod nodes;
@@ -224,6 +225,8 @@ pub struct GraphParams {
     pub fx: FxSettings,
     /// Listening checks. Only the live output sets this: exports are built without it.
     pub monitor: Monitor,
+    /// The levels, delays and polarities of the speakers. Like the checks, only for the live output.
+    pub speakers: Speakers,
     /// How channels without a speaker of their own are folded into the others.
     pub fold: FoldSettings,
 }
@@ -249,6 +252,7 @@ impl Default for GraphParams {
             bass_management: false,
             fx: FxSettings::OFF,
             monitor: Monitor::OFF,
+            speakers: Speakers::FLAT,
             fold: FoldSettings::DEFAULT,
         }
     }
@@ -552,6 +556,7 @@ pub struct Graph {
     meters: Arc<Meters>,
     params: GraphParams,
     monitor: MonitorStage,
+    speakers: SpeakerStage,
 }
 
 impl Graph {
@@ -607,6 +612,7 @@ impl Graph {
             meters: Meters::new(out_channels),
             params: GraphParams::default(),
             monitor: MonitorStage::new(sample_rate),
+            speakers: SpeakerStage::new(sample_rate, out_channels),
         };
         g.meters.set_sample_rate(sample_rate);
         g.set_params(&cfg.params);
@@ -653,6 +659,7 @@ impl Graph {
             b.set_enabled(p.bass_management);
         }
         self.monitor.set(p.monitor);
+        self.speakers.set(&p.speakers);
         self.chain.set_monitor(p.monitor);
         self.chain.set_fold(p.fold);
         self.params = *p;
@@ -866,6 +873,7 @@ impl Graph {
         self.meters.tap_post(out, oc);
         self.monitor.process(out, oc);
         self.meters.update(out, self.limiter.gain_reduction_db);
+        self.speakers.process(out);
         self.meters.set_phase(match &self.chain.proc {
             Proc::Orbit(o) => Some(o.phase() as f32),
             Proc::Binaural(b) => Some(b.phase() as f32),
@@ -877,6 +885,7 @@ impl Graph {
         self.eq.reset();
         self.fx.reset();
         self.limiter.reset();
+        self.speakers.reset();
         match &mut self.chain.proc {
             Proc::Orbit(o) => o.reset(),
             Proc::Binaural(b) => b.reset(),

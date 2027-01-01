@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useDpr } from "./useDpr";
+import { useWin } from "./useWin";
 
 type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number) => void;
 
@@ -12,6 +13,7 @@ export function useCanvas(draw: Draw, deps: unknown[], continuous = false) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef(draw);
   drawRef.current = draw;
+  const win = useWin();
   const screen = useDpr();
 
   useEffect(() => {
@@ -37,19 +39,19 @@ export function useCanvas(draw: Draw, deps: unknown[], continuous = false) {
     };
     const loop = (t: number) => {
       paint(t);
-      raf = requestAnimationFrame(loop);
+      raf = win.requestAnimationFrame(loop);
     };
     const ro = new ResizeObserver(resize);
     ro.observe(cv);
     resize();
-    if (continuous) raf = requestAnimationFrame(loop);
+    if (continuous) raf = win.requestAnimationFrame(loop);
     else paint();
     return () => {
-      cancelAnimationFrame(raf);
+      win.cancelAnimationFrame(raf);
       ro.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [continuous, screen, ...deps]);
+  }, [continuous, screen, win, ...deps]);
 
   return ref;
 }

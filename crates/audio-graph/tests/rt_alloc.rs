@@ -89,6 +89,9 @@ fn the_render_path_of_graph_allocates_and_frees_nothing() {
             if block == 50 {
                 params.gain_db = -3.0;
                 params.eq = EqSettings::FLAT;
+                params.speakers.trim_db[1] = -4.0;
+                params.speakers.delay_ms[2] = 12.0;
+                params.speakers.invert = 1;
                 g.set_params(&params);
             }
             if block == 100 {

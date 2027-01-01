@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useWin } from "../hooks/useWin";
 import { createPortal } from "react-dom";
 import { BypassSwitch, Knob } from "../controls";
 import { actions, useStore } from "../lib/store";
@@ -38,6 +39,7 @@ function Section({ title, on, onToggle, meter, tool, children }: { title: string
 
 /** The channel strip of a track, bus or the master, in the order the signal takes: input, gate, EQ, compressor, effects, delay, reverb, limiter, balance. */
 export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; register: Register; onClose: () => void }) {
+  const win = useWin();
   const ref = useRef<HTMLDivElement>(null);
   const saved = t.strip ?? defaultStrip();
   // follows the hand at once; the session gets the strip when the hand rests, so a drag is one edit in the history
@@ -69,9 +71,9 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
   useEffect(() => {
     ref.current?.focus();
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) onClose(); };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+    win.addEventListener("keydown", key);
+    return () => win.removeEventListener("keydown", key);
+  }, [onClose, win]);
 
   const load = async (insert: string) => {
     const path = await bridge.pickAudioFile();
@@ -171,7 +173,7 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
         </div>
       </div>
     </div>,
-    document.body,
+    win.document.body,
   );
 }
 

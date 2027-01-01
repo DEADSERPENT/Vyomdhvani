@@ -41,7 +41,7 @@ export function NumericField({
     const el = ref.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (document.activeElement !== el || disabled) return;
+      if (el.ownerDocument.activeElement !== el || disabled) return;
       e.preventDefault();
       onCommit(nudge(value, e.deltaY < 0 ? 1 : -1, range, step, e.shiftKey ? "coarse" : e.ctrlKey ? "fine" : "normal"));
     };

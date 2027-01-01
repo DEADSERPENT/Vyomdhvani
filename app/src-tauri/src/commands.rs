@@ -1597,6 +1597,17 @@ pub async fn set_monitor(
     })
 }
 
+/// The level, delay and polarity of each speaker of the output, for listening only.
+#[tauri::command]
+pub async fn set_speakers(
+    state: State<'_, AppState>,
+    level_db: f32,
+    speakers: Vec<SpeakerDto>,
+) -> CmdResult<()> {
+    let s = to_speakers(level_db, &speakers)?;
+    with_engine(&state, |e| e.set_speakers(s))
+}
+
 /// Magnitude response (dB) of the EQ at `points` log-spaced frequencies from 20 Hz to 20 kHz.
 /// Uses the same coefficient code as the audio path, so the plotted curve is the real curve.
 #[tauri::command(async)]
@@ -2348,8 +2359,17 @@ pub async fn start_channel_test(
     layout: String,
     device: Option<String>,
     channel: Option<usize>,
+    noise: Option<Vec<SpeakerDto>>,
 ) -> CmdResult<()> {
     let layout = parse_layout(&layout)?;
+    // levels are matched with the trims in place, at full monitor level
+    let noise = match noise {
+        Some(each) => {
+            *state.test_speakers.lock().map_err(|_| "engine lock")? = to_speakers(0.0, &each)?;
+            Some(state.test_speakers.clone())
+        }
+        None => None,
+    };
     if channel.is_some_and(|k| k >= layout.channel_count()) {
         return Err(format!(
             "channel {} does not exist in {layout}",
@@ -2363,7 +2383,7 @@ pub async fn start_channel_test(
     let stop = state.channel_test_stop.clone();
     let running = state.channel_test_running.clone();
     std::thread::spawn(move || {
-        let result = run_channel_test(&app, layout, device, channel, &stop);
+        let result = run_channel_test(&app, layout, device, channel, noise, &stop);
         running.store(false, Ordering::Release);
         let _ = app.emit(
             "channel-test",
@@ -2393,18 +2413,71 @@ pub(crate) fn single_channel_clip(
     }
 }
 
+/// Noise for matching the levels of speakers with a sound level meter: -20 dBFS RMS, 500 Hz to 2 kHz, where a room and the
+/// speaker's own bass and treble matter least, and 40 to 80 Hz for the LFE. One speaker after the other, or only one.
+pub(crate) fn level_noise(
+    layout: ChannelLayout,
+    only: Option<usize>,
+    secs_each: f64,
+) -> AudioBuffer {
+    const RATE: u32 = 48000;
+    let ch = layout.channel_count();
+    let pink = diag::pink_noise(RATE, secs_each, 0.5, 1);
+    let seg = pink.samples.len();
+    let band = |lo: f64, hi: f64| {
+        let mut v = pink.samples.clone();
+        for c in [
+            BiquadCoeffs::highpass(RATE as f64, lo),
+            BiquadCoeffs::highpass(RATE as f64, lo),
+            BiquadCoeffs::lowpass(RATE as f64, hi),
+            BiquadCoeffs::lowpass(RATE as f64, hi),
+        ] {
+            let mut f = audio_dsp::Biquad::default();
+            v.iter_mut().for_each(|s| *s = f.tick(&c, *s as f64) as f32);
+        }
+        let rms = (v.iter().map(|s| (*s as f64).powi(2)).sum::<f64>() / seg as f64).sqrt();
+        let fade = RATE as usize / 50;
+        for (i, s) in v.iter_mut().enumerate() {
+            let edge = (i.min(seg - 1 - i) as f32 / fade as f32).min(1.0);
+            *s *= (0.1 / rms) as f32 * edge;
+        }
+        v
+    };
+    let (main, low) = (band(500.0, 2000.0), band(40.0, 80.0));
+    let which: Vec<usize> = only.map_or((0..ch).collect(), |k| vec![k]);
+    let mut samples = vec![0.0f32; which.len() * seg * ch];
+    for (n, &c) in which.iter().enumerate() {
+        let lfe = layout.positions()[c] == audio_types::SpeakerPosition::Lfe;
+        for (i, s) in if lfe { &low } else { &main }.iter().enumerate() {
+            samples[(n * seg + i) * ch + c] = *s;
+        }
+    }
+    AudioBuffer {
+        spec: audio_types::AudioSpec::new(RATE, layout),
+        samples,
+    }
+}
+
 fn run_channel_test(
     app: &AppHandle,
     layout: ChannelLayout,
     device: Option<String>,
     only: Option<usize>,
+    noise: Option<std::sync::Arc<std::sync::Mutex<audio_engine::Speakers>>>,
     stop: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
     // Same signal as `audio-lab channel-test`: 2 s per channel, -30 dBFS, LFE limited to 1 s.
-    const SECS_EACH: f64 = 2.0;
+    const TONE_SECS: f64 = 2.0;
+    const NOISE_SECS: f64 = 4.0;
+    let secs_each = if noise.is_some() {
+        NOISE_SECS
+    } else {
+        TONE_SECS
+    };
     let buf = match only {
-        Some(k) => single_channel_clip(layout, k, SECS_EACH),
-        None => diag::channel_id(48000, layout, SECS_EACH),
+        _ if noise.is_some() => level_noise(layout, only, secs_each),
+        Some(k) => single_channel_clip(layout, k, secs_each),
+        None => diag::channel_id(48000, layout, secs_each),
     };
     let mut tmp = std::env::temp_dir();
     tmp.push(format!(
@@ -2416,7 +2489,13 @@ fn run_channel_test(
 
     let outcome = (|| {
         let mut e = Engine::new(SinkKind::Device(device));
-        e.set_volume(0.5);
+        // tones are quiet; the noise is at the level it says, as playback would be
+        e.set_volume(if noise.is_some() { 1.0 } else { 0.5 });
+        let levels = || noise.as_ref().and_then(|n| n.lock().ok().map(|s| *s));
+        let mut now = levels();
+        if let Some(s) = now {
+            e.set_speakers(s)?;
+        }
         e.set_output(layout)?;
         e.load(&tmp)?;
         e.play()?;
@@ -2426,9 +2505,14 @@ fn run_channel_test(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
+            let next = levels();
+            if next != now {
+                now = next;
+                e.set_speakers(now.unwrap_or_default())?;
+            }
             let Some(st) = e.status() else { return Ok(()) };
             let idx =
-                only.unwrap_or(((st.position_secs / SECS_EACH) as usize).min(positions.len() - 1));
+                only.unwrap_or(((st.position_secs / secs_each) as usize).min(positions.len() - 1));
             let _ = app.emit(
                 "channel-test",
                 ChannelTestEvent {
@@ -2448,6 +2532,13 @@ fn run_channel_test(
     })();
     let _ = std::fs::remove_file(&tmp);
     outcome
+}
+
+/// Change the speaker levels of the matching noise while it plays.
+#[tauri::command]
+pub fn set_test_speakers(state: State<'_, AppState>, speakers: Vec<SpeakerDto>) -> CmdResult<()> {
+    *state.test_speakers.lock().map_err(|_| "engine lock")? = to_speakers(0.0, &speakers)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -3216,6 +3307,34 @@ mod tests {
             let _ = std::fs::remove_file(whole);
         }
         let _ = std::fs::remove_file(src);
+    }
+
+    #[test]
+    fn level_noise_is_the_same_level_on_every_speaker_and_alone_on_it() {
+        for layout in [
+            ChannelLayout::Stereo,
+            ChannelLayout::Surround51,
+            ChannelLayout::Surround71,
+        ] {
+            let ch = layout.channel_count();
+            let all = level_noise(layout, None, 1.0);
+            let seg = all.samples.len() / ch / ch;
+            for n in 0..ch {
+                for c in 0..ch {
+                    let part = (n * seg..(n + 1) * seg).map(|f| all.samples[f * ch + c] as f64);
+                    let rms = (part.map(|s| s * s).sum::<f64>() / seg as f64).sqrt();
+                    let db = 20.0 * rms.max(1e-9).log10();
+                    if n == c {
+                        assert!((db + 20.0).abs() < 0.3, "{layout} {c}: {db}");
+                    } else {
+                        assert!(db < -150.0);
+                    }
+                }
+                let one = level_noise(layout, Some(n), 1.0);
+                assert_eq!(one.samples, all.samples[n * seg * ch..(n + 1) * seg * ch]);
+            }
+            assert!(all.samples.iter().all(|s| s.abs() < 1.0));
+        }
     }
 
     #[test]

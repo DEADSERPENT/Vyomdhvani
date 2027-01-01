@@ -32,7 +32,7 @@ enum Feed {
 pub use audio_graph::{
     current_hrtf, hrtf_availability, select_default_hrtf, select_sofa, BinauralOrbitParams,
     EqSettings, FoldSettings, GraphParams, HrtfAvailability, HrtfChoice, Mode as SpatialMode,
-    Monitor, MonitorCheck, Motion, Room, Scene, SpaceParams,
+    Monitor, MonitorCheck, Motion, Room, Scene, SpaceParams, Speakers,
 };
 
 const MAX_BLOCK: usize = 2048;
@@ -501,6 +501,7 @@ impl Engine {
     pub fn set_params(&mut self, mut params: GraphParams) -> Result<(), String> {
         // the listening checks are set apart from the sound settings and survive them
         params.monitor = self.params.monitor;
+        params.speakers = self.params.speakers;
         self.params = params;
         if let Some(p) = &mut self.pipeline {
             p.cmd_tx
@@ -512,10 +513,25 @@ impl Engine {
 
     /// Mono / left / right / swap checks and solo / mute of speakers. Changes what is heard, never what is exported.
     pub fn set_monitor(&mut self, monitor: Monitor) -> Result<(), String> {
-        let params = GraphParams {
+        self.listen(GraphParams {
             monitor,
             ..self.params
-        };
+        })
+    }
+
+    /// The level, delay and polarity of each speaker. Changes what is heard, never what is measured or exported.
+    pub fn set_speakers(&mut self, speakers: Speakers) -> Result<(), String> {
+        self.listen(GraphParams {
+            speakers,
+            ..self.params
+        })
+    }
+
+    pub fn speakers(&self) -> Speakers {
+        self.params.speakers
+    }
+
+    fn listen(&mut self, params: GraphParams) -> Result<(), String> {
         let previous = std::mem::replace(&mut self.params, params);
         if let Some(p) = &mut self.pipeline {
             if p.cmd_tx.push(Cmd::SetParams(params)).is_err() {

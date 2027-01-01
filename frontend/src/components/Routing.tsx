@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useWin } from "../hooks/useWin";
 import { actions, notify, useStore } from "../lib/store";
 import { channelChoices, cleanStrip, defaultStrip, reachedFrom, type StudioDoc, type StudioTrack } from "../lib/studio";
 import { AddBusKey, useSettled } from "./Mixer";
@@ -91,6 +92,7 @@ function pathOf(doc: StudioDoc, t: StudioTrack): string {
  * the sidechain layer sets which channel keys a gate or a compressor. Click a cell, or drag a channel onto a destination.
  */
 export function Routing({ doc }: { doc: StudioDoc }) {
+  const win = useWin();
   const [layer, setLayer] = useState<Layer>("audio");
   const [picked, setPicked] = useState<Spot | null>(null);
   const [row, setRow] = useState<string | null>(null);
@@ -156,7 +158,7 @@ export function Routing({ doc }: { doc: StudioDoc }) {
     const x0 = e.clientX, y0 = e.clientY;
     let moved = false;
     const under = (x: number, y: number) => {
-      const el = document.elementFromPoint(x, y);
+      const el = win.document.elementFromPoint(x, y);
       const cell = el?.closest<HTMLElement>("[data-to]");
       if (!cell || !table.current?.contains(cell)) return null;
       return { to: cell.dataset.to!, half: (el!.closest<HTMLElement>("[data-half]")?.dataset.half ?? (layer === "audio" ? "out" : "comp")) as Half };
@@ -167,8 +169,8 @@ export function Routing({ doc }: { doc: StudioDoc }) {
       setDrag({ from: id, x0, y0, x: m.clientX, y: m.clientY, over: under(m.clientX, m.clientY)?.to ?? null });
     };
     const end = () => {
-      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", end); window.removeEventListener("keydown", esc, true);
+      win.removeEventListener("pointermove", move); win.removeEventListener("pointerup", up);
+      win.removeEventListener("pointercancel", end); win.removeEventListener("keydown", esc, true);
       cancel.current = null;
       setDrag(null);
     };
@@ -186,8 +188,8 @@ export function Routing({ doc }: { doc: StudioDoc }) {
       if (!has(f, t, hit.half)) connect(doc, s);
     };
     cancel.current = end;
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", end); window.addEventListener("keydown", esc, true);
+    win.addEventListener("pointermove", move); win.addEventListener("pointerup", up);
+    win.addEventListener("pointercancel", end); win.addEventListener("keydown", esc, true);
   };
 
   const cell = (f: StudioTrack, t: StudioTrack) => {

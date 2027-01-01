@@ -30,6 +30,7 @@
       },
       {
         "label": "main",
+        "create": false,
         "title": "Vyomdhvani",
         "width": 1440,
         "height": 900,

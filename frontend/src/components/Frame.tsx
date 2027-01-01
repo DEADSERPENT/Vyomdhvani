@@ -1,12 +1,13 @@
 // The frame of the redesigned interface (Design book: Vyomdhvani-UI-redesign, component-specs section 2):
 // a view bar with the eight main views, and under it a control bar with the file, the transport, the LCD, the position bar, the output and the engine health.
-import { Activity, AudioLines, BookOpen, Copy, FolderOpen, Gauge, Headphones, Library as LibraryIcon, Minus, Orbit, Pause, Play, Redo2, Repeat, Rows3, Save, Settings2, SkipBack, SkipForward, Square, SlidersVertical, Undo2, Upload, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
+import { Activity, AudioLines, BookOpen, Copy, FolderOpen, Gauge, Headphones, Library as LibraryIcon, Minus, MonitorUp, Orbit, Pause, Play, Redo2, Repeat, Rows3, Save, Settings2, SkipBack, SkipForward, Square, SlidersVertical, Undo2, Upload, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ParamKnob } from "../controls";
 import { isTauri } from "../services/audioBridge";
 import { channelNames, fmtRate, fmtTime } from "../lib/format";
 import { describeSignalPath } from "../lib/signalPath";
+import { closeSecond, openSecond } from "../lib/secondScreen";
 import { actions, useStore, type PageId } from "../lib/store";
 import { fmtBars, fmtClock } from "../lib/studio";
 
@@ -62,6 +63,16 @@ function WindowControls() {
   );
 }
 
+/** Opens the second screen, or closes it when it is open. */
+function SecondKey() {
+  const on = useStore((s) => s.second !== null);
+  return (
+    <button type="button" className="vibtn" data-on={on} aria-pressed={on} aria-label="Second screen" title={on ? "Close the second screen" : "Second screen: the mixer or another view in a window of its own"} onClick={() => (on ? closeSecond() : openSecond())}>
+      <MonitorUp size={16} strokeWidth={1.7} aria-hidden />
+    </button>
+  );
+}
+
 function UndoRedo() {
   // on the Studio page the history is the studio's: its edits, not the processing settings
   const onStudio = useStore((s) => s.page === "studio");
@@ -103,6 +114,7 @@ export function ViewBar({ onAbout }: { onAbout: () => void }) {
         <button type="button" className="vibtn" onClick={() => void actions.saveProject()} aria-label="Save project" title="Save the project: the Studio and every other page in one file (Ctrl+S)"><Save size={15} strokeWidth={1.7} aria-hidden /></button>
         <button type="button" className="btn btn-signal ml-1" title="Open audio or a project" onClick={() => void actions.openTrack()}><FolderOpen size={14} /> Open</button>
         <span className="vsep2" aria-hidden />
+        <SecondKey />
         {PAGES.filter((p) => !p.main).map(key)}
         <span className="vver num ml-2 mr-1 text-[12px] text-mute">v{VERSION}</span>
       </div>

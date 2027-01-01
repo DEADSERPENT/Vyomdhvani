@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useCanvas } from "../hooks/useCanvas";
+import { useWin } from "../hooks/useWin";
 import { C } from "../lib/colors";
 import { store } from "../lib/store";
 import { ballistic, meterPos, vuIntegrate } from "./scales";
@@ -213,6 +214,7 @@ export function VuMeter({
   const needle = useRef<SVGLineElement>(null);
   const lamp = useRef<SVGCircleElement>(null);
   const st = useRef({ db: -120, last: performance.now() });
+  const win = useWin();
   useEffect(() => {
     let raf = 0;
     const loop = (t: number) => {
@@ -226,11 +228,11 @@ export function VuMeter({
       needle.current?.setAttribute("transform", `rotate(${vuAngle(vu).toFixed(2)} ${VU_CX} ${VU_CY})`);
       const over = vu > 3;
       if (lamp.current) { lamp.current.setAttribute("fill", over ? "#ff5a36" : "#2b2723"); lamp.current.setAttribute("filter", over ? "drop-shadow(0 0 3px #ff5a36)" : ""); }
-      raf = requestAnimationFrame(loop);
+      raf = win.requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [referenceDb, channel, source]);
+    raf = win.requestAnimationFrame(loop);
+    return () => win.cancelAnimationFrame(raf);
+  }, [referenceDb, channel, source, win]);
   const id = useRef(`vu${Math.random().toString(36).slice(2, 8)}`).current;
   const ch = channel === 0 ? "L" : channel === 1 ? "R" : "";
   return (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from "react";
+import { useWin } from "../hooks/useWin";
 import { actions } from "../lib/store";
 import { dragValue, nudge, snap, toNorm, type Range } from "./scales";
 
@@ -76,6 +77,7 @@ export function useAdjust(o: AdjustOptions) {
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
   };
 
+  const win = useWin();
   // Shift/Ctrl pressed or released during a drag: restart the anchor from the current value
   useEffect(() => {
     if (!dragging) return;
@@ -84,10 +86,10 @@ export function useAdjust(o: AdjustOptions) {
       const d = drag.current;
       if (d) { d.norm = toNorm(live.current.value, live.current.range); d.y = lastY.current ?? d.y; }
     };
-    window.addEventListener("keydown", rebase);
-    window.addEventListener("keyup", rebase);
-    return () => { window.removeEventListener("keydown", rebase); window.removeEventListener("keyup", rebase); };
-  }, [dragging]);
+    win.addEventListener("keydown", rebase);
+    win.addEventListener("keyup", rebase);
+    return () => { win.removeEventListener("keydown", rebase); win.removeEventListener("keyup", rebase); };
+  }, [dragging, win]);
   const lastY = useRef<number | null>(null);
   const trackY = (e: RPointerEvent) => { lastY.current = e.clientY; };
 

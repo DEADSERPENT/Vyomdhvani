@@ -152,12 +152,18 @@ function tick() {
 }
 const run = () => { if (!timer) timer = window.setInterval(tick, 40); };
 
-if (typeof window !== "undefined") {
-  window.addEventListener("pointerdown", () => { down = true; }, true);
-  const up = () => { down = false; void finish([...passes.values()].filter((p) => !p.latched)); };
-  window.addEventListener("pointerup", up, true);
-  window.addEventListener("pointercancel", up, true);
-}
+/** Follow the hand in a window: a control is held from its press to its release. */
+export const ride = {
+  listen(win: Window): () => void {
+    const press = () => { down = true; };
+    const up = () => { down = false; void finish([...passes.values()].filter((p) => !p.latched)); };
+    win.addEventListener("pointerdown", press, true);
+    win.addEventListener("pointerup", up, true);
+    win.addEventListener("pointercancel", up, true);
+    return () => { win.removeEventListener("pointerdown", press, true); win.removeEventListener("pointerup", up, true); win.removeEventListener("pointercancel", up, true); };
+  },
+};
+if (typeof window !== "undefined") ride.listen(window);
 
 function move(s: State, track: string, param: string, value: number) {
   const k = keyOf(track, param), frame = playheadOf(s);

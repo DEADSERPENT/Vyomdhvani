@@ -1,5 +1,6 @@
 import { Link2, Ungroup, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useWin } from "../hooks/useWin";
 import { createPortal } from "react-dom";
 import { Fader } from "../controls";
 import { actions } from "../lib/store";
@@ -13,23 +14,24 @@ const LINKS: { id: keyof GroupLinks; name: string }[] = [
 
 /** A panel over the mixer, beside what opened it. Escape or a press outside closes it. */
 export function Pop({ anchor, label, onClose, children }: { anchor: HTMLElement; label: string; onClose: () => void; children: React.ReactNode }) {
+  const win = useWin();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); anchor.focus(); } };
-    window.addEventListener("pointerdown", down);
+    win.addEventListener("pointerdown", down);
     // before the panel under it, which closes on the same key
-    window.addEventListener("keydown", key, true);
+    win.addEventListener("keydown", key, true);
     ref.current?.querySelector<HTMLElement>("button, input")?.focus();
-    return () => { window.removeEventListener("pointerdown", down); window.removeEventListener("keydown", key, true); };
-  }, [anchor, onClose]);
+    return () => { win.removeEventListener("pointerdown", down); win.removeEventListener("keydown", key, true); };
+  }, [anchor, onClose, win]);
   const r = anchor.getBoundingClientRect(), W = 292;
-  const left = Math.max(8, Math.min(window.innerWidth - W - 8, r.left + r.width / 2 - W / 2));
-  const below = window.innerHeight - r.bottom >= r.top;
-  const room = (below ? window.innerHeight - r.bottom : r.top) - 14;
+  const left = Math.max(8, Math.min(win.innerWidth - W - 8, r.left + r.width / 2 - W / 2));
+  const below = win.innerHeight - r.bottom >= r.top;
+  const room = (below ? win.innerHeight - r.bottom : r.top) - 14;
   return createPortal(
-    <div ref={ref} className="sends-pop grp-pop" role="dialog" aria-label={label} style={{ position: "fixed", left, width: W, maxHeight: Math.min(560, room), ...(below ? { top: r.bottom + 6 } : { bottom: window.innerHeight - r.top + 6 }) }}>{children}</div>,
-    document.body,
+    <div ref={ref} className="sends-pop grp-pop" role="dialog" aria-label={label} style={{ position: "fixed", left, width: W, maxHeight: Math.min(560, room), ...(below ? { top: r.bottom + 6 } : { bottom: win.innerHeight - r.top + 6 }) }}>{children}</div>,
+    win.document.body,
   );
 }
 
