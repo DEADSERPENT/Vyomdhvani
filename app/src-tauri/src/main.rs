@@ -14,6 +14,7 @@ mod output_policy;
 mod presets;
 mod project;
 mod record;
+mod screens;
 mod session;
 mod sound;
 mod state;
@@ -255,6 +256,7 @@ fn main() {
         )
         .manage(state)
         .setup(|app| {
+            screens::open_on_current(app.handle());
             // safety net: if the interface never reports ready, show the window anyway
             let h = app.handle().clone();
             std::thread::spawn(move || {
@@ -326,6 +328,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, event| {
+            use tauri::WindowEvent::{Moved, Resized, ScaleFactorChanged};
+            if w.label() == "main"
+                && matches!(event, Moved(_) | Resized(_) | ScaleFactorChanged { .. })
+            {
+                screens::fit(w.app_handle());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if w.label() == "main" && hold_close(w.app_handle()) {
                     api.prevent_close();

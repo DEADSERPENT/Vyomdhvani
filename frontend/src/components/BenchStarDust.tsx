@@ -1,5 +1,6 @@
 // React wrapper for the Star Dust backdrop of the empty Bench (design book: vyomdhvani-bench-stardust).
 import { useEffect, useRef } from "react";
+import { useDpr } from "../hooks/useDpr";
 import { createStarDust, type StarDust, type StarDustOptions } from "./bench-stardust.js";
 
 type Props = StarDustOptions & {
@@ -32,6 +33,9 @@ export default function BenchStarDust({ className, paused = false, still = false
   }, [still]);
 
   useEffect(() => { const d = dustRef.current; if (!d || still) return; paused ? d.stop() : d.start(); }, [paused, still]);
+  // a screen with another scale: drawn again at its own sharpness
+  const dpr = useDpr();
+  useEffect(() => { const d = dustRef.current; if (!d) return; d.resize(); if (still) d.renderAt(2.6); }, [dpr, still]);
   useEffect(() => { if (level !== undefined) dustRef.current?.setLevel(level); }, [level]);
 
   return <canvas ref={canvasRef} className={className} aria-hidden="true" style={{ display: "block", width: "100%", height: "100%" }} />;

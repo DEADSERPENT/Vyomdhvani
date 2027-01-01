@@ -1,5 +1,6 @@
 import { ClipboardCopy, FolderOpen, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence } from "motion/react";
 import { EngineHealth } from "../components/EngineHealth";
 import { BackupsPanel, SessionMediaPanel, TemplatesPanel } from "../components/ProjectSafety";
@@ -96,7 +97,7 @@ export default function Settings() {
             <button type="button" className="btn" onClick={() => setNotices(true)}>Third-party notices</button>
             <span className="label">Software and data licences <HelpLink topic="licences" label="Guide" /></span>
           </div>
-          <AnimatePresence>{notices && <ThirdPartyNotices onClose={() => setNotices(false)} />}</AnimatePresence>
+          {createPortal(<AnimatePresence>{notices && <ThirdPartyNotices onClose={() => setNotices(false)} />}</AnimatePresence>, document.body)}
         </Panel>
       </div>
 

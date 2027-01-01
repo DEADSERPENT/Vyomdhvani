@@ -3,6 +3,7 @@
 // the curve leaves it. The engine plays exactly this curve.
 import { Eraser, Plus, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDpr } from "../hooks/useDpr";
 import { autoParams, laneV, laneY } from "../lib/automation";
 import { actions } from "../lib/store";
 import { laneValue, type LaneParam, type LanePoint, type StudioDoc, type StudioTrack } from "../lib/studio";
@@ -49,10 +50,10 @@ export function AutomationLane({ doc, track, param, onParam, onAdd, onClose, ope
   const colour = track.colour ?? (track.kind === "master" ? "#ff5a36" : "#f0b84a");
   const rate = doc.sampleRate;
 
+  const dpr = useDpr();
   const draw = () => {
     const c = cv.current;
     if (!c) return;
-    const dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(viewW * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(viewW * dpr); c.height = Math.round(h * dpr); }
     const ctx = c.getContext("2d");
     if (!ctx) return;
@@ -99,7 +100,7 @@ export function AutomationLane({ doc, track, param, onParam, onAdd, onClose, ope
       });
     }
   };
-  useLayoutEffect(() => { draw(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [doc, track, param, pts, hover, picked, viewW, ppf, shade]);
+  useLayoutEffect(() => { draw(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [doc, track, param, pts, hover, picked, viewW, ppf, shade, dpr]);
   useEffect(() => {
     const el = scroll.current;
     if (!el) return;
@@ -108,7 +109,7 @@ export function AutomationLane({ doc, track, param, onParam, onAdd, onClose, ope
     el.addEventListener("scroll", on, { passive: true });
     return () => { el.removeEventListener("scroll", on); cancelAnimationFrame(raf); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scroll, doc, track, param, pts, hover, picked, viewW, ppf]);
+  }, [scroll, doc, track, param, pts, hover, picked, viewW, ppf, dpr]);
 
   const frameOf = (x: number) => Math.max(0, Math.round(((scroll.current?.scrollLeft ?? 0) + x) / ppf));
   const nearest = (x: number, y: number, list: LanePoint[]) => {

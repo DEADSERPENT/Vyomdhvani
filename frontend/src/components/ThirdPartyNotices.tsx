@@ -305,7 +305,7 @@ export function ThirdPartyNotices({
 
   return (
     <motion.div
-      className="fixed inset-0 z-50 grid place-items-center bg-ink/80 p-3 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-[300] grid place-items-center bg-ink/80 p-3 backdrop-blur-sm sm:p-4"
       initial={
         shouldReduceMotion
           ? false

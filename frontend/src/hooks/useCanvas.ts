@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useDpr } from "./useDpr";
 
 type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number) => void;
 
@@ -11,6 +12,7 @@ export function useCanvas(draw: Draw, deps: unknown[], continuous = false) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef(draw);
   drawRef.current = draw;
+  const screen = useDpr();
 
   useEffect(() => {
     const cv = ref.current;
@@ -25,7 +27,7 @@ export function useCanvas(draw: Draw, deps: unknown[], continuous = false) {
     };
     const resize = () => {
       const r = cv.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(screen, 2);
       w = r.width;
       h = r.height;
       cv.width = Math.max(1, Math.round(w * dpr));
@@ -47,7 +49,7 @@ export function useCanvas(draw: Draw, deps: unknown[], continuous = false) {
       ro.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [continuous, ...deps]);
+  }, [continuous, screen, ...deps]);
 
   return ref;
 }

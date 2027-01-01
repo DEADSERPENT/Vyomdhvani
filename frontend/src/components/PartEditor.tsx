@@ -4,6 +4,7 @@
 import { ChevronsRight, FileAudio, Play, Plus, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BypassSwitch, Knob, NumericField } from "../controls";
+import { useDpr } from "../hooks/useDpr";
 import { showSetting, stepOf } from "../lib/effects";
 import {
   doubled, dropNote, instrumentLayout, instrumentOf, INSTRUMENT_GROUPS, layerName, layerValue, MAX_LAYERS, MAX_REPEATS, MAX_STEPS, MAX_ZONES, newLayer, noteAt, noteName, parseNote,
@@ -71,8 +72,8 @@ function Grid({ recipe, rows, kit, onChange, onHear, at }: { recipe: Recipe; row
     setCur((c) => ({ ...c, row: Math.round(mid) }));
   }, [view, kit, rowOf, rowH, p.notes]);
 
+  const dpr = useDpr();
   useLayoutEffect(() => {
-    const dpr = window.devicePixelRatio || 1;
     const prep = (c: HTMLCanvasElement | null, w: number, h: number) => {
       if (!c) return null;
       c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
@@ -117,7 +118,7 @@ function Grid({ recipe, rows, kit, onChange, onHear, at }: { recipe: Recipe; row
       lines(v, 0, 44);
       for (const n of p.notes) { const h = Math.max(2, n.velocity * 40), x = HEAD + n.step * cw + 2; v.fillStyle = "#f0b84a"; v.fillRect(x, 43 - h, Math.max(3, Math.min(9, cw - 4)), h); }
     }
-  }, [p, rows, rowOf, W, H, cw, rowH, kit, focused, row, step]);
+  }, [p, rows, rowOf, W, H, cw, rowH, kit, focused, row, step, dpr]);
 
   const cell = (e: { clientX: number; clientY: number }) => {
     const r = cv.current!.getBoundingClientRect();

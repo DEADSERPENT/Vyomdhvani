@@ -1,6 +1,7 @@
 // The takes of a track, one lane each under a common ruler. Drag across a take to use that part of it: the parts used make up the
 // track, and every take stays whole. What the track plays is lit in the lane it comes from.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDpr } from "../hooks/useDpr";
 import { actions } from "../lib/store";
 import { barTicks, fmtBars, overviewBucket, peakRange, snapFrame, usedParts, type GridKind, type Overview, type StudioClip, type StudioDoc, type StudioTrack } from "../lib/studio";
 import { bridge } from "../services/audioBridge";
@@ -57,8 +58,8 @@ export function Takes({ doc, track, grid, snapOn }: { doc: StudioDoc; track: Stu
     return () => { alive = false; };
   }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const dpr = useDpr();
   useLayoutEffect(() => {
-    const dpr = window.devicePixelRatio || 1;
     const prep = (cv: HTMLCanvasElement | null, h: number) => {
       const ctx = cv?.getContext("2d");
       if (!cv || !ctx) return null;
@@ -111,7 +112,7 @@ export function Takes({ doc, track, grid, snapOn }: { doc: StudioDoc; track: Stu
       }
       ctx.fillStyle = "#2a2722"; ctx.fillRect(0, LANE - 1, vw, 1);
     });
-  }, [doc, track, vw, ppf, swipe, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [doc, track, vw, ppf, swipe, tick, dpr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!track || lists.length < 2) {
     return <div className="label grid h-full place-items-center px-6 text-center" data-testid="takes">{!track ? "Select a track to see its takes" : "Set Record to Takes and record: each time round the range is a take here"}</div>;

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Info, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "./services/audioBridge";
 import { ControlBar, PAGES, ViewBar } from "./components/Frame";
@@ -42,7 +43,7 @@ function About({ onClose }: { onClose: () => void }) {
   };
   return (
     <motion.div
-      className="fixed inset-0 z-50 grid place-items-center bg-ink/80 backdrop-blur-sm"
+      className="fixed inset-0 z-[300] grid place-items-center bg-ink/80 backdrop-blur-sm"
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} role="dialog" aria-modal aria-label="About Vyomdhvani" onKeyDown={trap}
     >
       <motion.div
@@ -73,9 +74,12 @@ function About({ onClose }: { onClose: () => void }) {
   );
 }
 
+// Layers: pop-ups and the channel strip reach 200, notices are at 210, questions at 300. One question shows at a time, the one about
+// leaving first, then the page work, then the studio.
+
 /** Offered at start-up when the last run did not close cleanly and left an autosave behind. */
 function RecoveryPrompt() {
-  const r = useStore((s) => s.recovery);
+  const r = useStore((s) => (s.leaving ? null : s.recovery));
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!r) return;
@@ -87,8 +91,8 @@ function RecoveryPrompt() {
   const when = new Date(r.savedAt * 1000).toLocaleString();
   const tracks = r.session.queue.length;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="recovery-title" aria-describedby="recovery-body">
-      <div ref={box} className="plate w-[480px] p-6">
+    <div className="fixed inset-0 z-[300] grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="recovery-title" aria-describedby="recovery-body">
+      <div ref={box} className="plate max-h-[calc(100vh-32px)] w-[480px] max-w-[calc(100vw-32px)] overflow-y-auto p-6 [overflow-wrap:anywhere]">
         <div className="fig mb-2">Recovery</div>
         <h2 id="recovery-title" className="display m-0 text-[30px] text-bone">Restore your unsaved work?</h2>
         <p id="recovery-body" className="mt-2 mb-5 text-[14px] leading-[1.55] text-bone-dim">
@@ -106,7 +110,7 @@ function RecoveryPrompt() {
 
 /** Offered at start-up when the studio's last run ended with unsaved work: restore it or let it go. */
 function StudioRecoveryPrompt() {
-  const r = useStore((s) => s.studioRecovery);
+  const r = useStore((s) => (s.leaving || s.recovery ? null : s.studioRecovery));
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!r) return;
@@ -117,8 +121,8 @@ function StudioRecoveryPrompt() {
   if (!r) return null;
   const when = new Date(r.savedAt * 1000).toLocaleString();
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="studio-recovery-title" aria-describedby="studio-recovery-body">
-      <div ref={box} className="plate w-[480px] p-6">
+    <div className="fixed inset-0 z-[300] grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="studio-recovery-title" aria-describedby="studio-recovery-body">
+      <div ref={box} className="plate max-h-[calc(100vh-32px)] w-[480px] max-w-[calc(100vw-32px)] overflow-y-auto p-6 [overflow-wrap:anywhere]">
         <div className="fig mb-2">Studio recovery</div>
         <h2 id="studio-recovery-title" className="display m-0 text-[30px] text-bone">Restore your studio session?</h2>
         <p id="studio-recovery-body" className="mt-2 mb-5 text-[14px] leading-[1.55] text-bone-dim">
@@ -163,8 +167,8 @@ function LeavePrompt() {
     all[(i + (e.shiftKey ? all.length - 1 : 1)) % all.length].focus();
   };
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="leave-title" aria-describedby="leave-body" onKeyDown={onKeyDown}>
-      <div ref={box} className="plate w-[480px] p-6">
+    <div className="fixed inset-0 z-[300] grid place-items-center bg-ink/80 backdrop-blur-sm" role="alertdialog" aria-modal aria-labelledby="leave-title" aria-describedby="leave-body" onKeyDown={onKeyDown}>
+      <div ref={box} className="plate max-h-[calc(100vh-32px)] w-[480px] max-w-[calc(100vw-32px)] overflow-y-auto p-6 [overflow-wrap:anywhere]">
         <h2 id="leave-title" className="display m-0 text-[30px] text-bone">Save “{l.name}”?</h2>
         <p id="leave-body" className="mt-2 mb-5 text-[14px] leading-[1.55] text-bone-dim">{LEAVE_TEXT[l.why]}</p>
         <div className="flex justify-end gap-2">
@@ -184,7 +188,7 @@ function Overlays() {
   return (
     <>
       {busy && (
-        <div className="pointer-events-none fixed inset-x-0 top-0 z-40">
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-[210]">
           <div className="relative h-[2px] overflow-hidden bg-rule"><div className="busy-bar absolute inset-0" /></div>
           <span className="label absolute top-3 right-6 bg-bg px-2 py-1 text-signal">{busy}…</span>
         </div>
@@ -194,7 +198,7 @@ function Overlays() {
           <motion.div
             key={notice.text} role={notice.tone === "error" ? "alert" : "status"}
             initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
-            className={`plate fixed top-[72px] right-6 z-40 max-w-[460px] px-4 py-3 text-[13px] leading-[1.5] ${notice.tone === "error" ? "!border-signal text-bone" : ""}`}
+            className={`plate fixed top-[72px] right-6 z-[210] max-w-[460px] px-4 py-3 text-[13px] leading-[1.5] ${notice.tone === "error" ? "!border-signal text-bone" : ""}`}
           >
             {notice.tone === "error" && <span className="fig mr-2">Error</span>}{notice.text}
           </motion.div>
@@ -202,7 +206,7 @@ function Overlays() {
       </AnimatePresence>
       <AnimatePresence>
         {drag && (
-          <motion.div className="pointer-events-none fixed inset-4 z-50 grid place-items-center border border-dashed border-signal bg-ink/80" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <motion.div className="pointer-events-none fixed inset-4 z-[290] grid place-items-center border border-dashed border-signal bg-ink/80" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <span className="display-i text-[56px] text-signal">Release to load</span>
           </motion.div>
         )}
@@ -215,6 +219,7 @@ export default function App() {
   const page = useStore((s) => s.page);
   const workspace = useStore((s) => s.workspace);
   const [about, setAbout] = useState(false);
+  const asking = useStore((s) => !!(s.leaving || s.recovery || s.studioRecovery));
 
   // The interface has rendered: let the shell swap the splash for this window.
   useEffect(() => {
@@ -288,11 +293,14 @@ export default function App() {
         </main>
       </div>
       <button type="button" aria-label="About" onClick={() => setAbout(true)} className="sr-only"><Info /></button>
-      <AnimatePresence>{about && <About onClose={() => setAbout(false)} />}</AnimatePresence>
+      {/* beside the page, not in it: the page is a layer of its own, under every pop-up */}
+      {createPortal(<>
+      <AnimatePresence>{about && !asking && <About onClose={() => setAbout(false)} />}</AnimatePresence>
       <Overlays />
       <RecoveryPrompt />
       <StudioRecoveryPrompt />
       <LeavePrompt />
+      </>, document.body)}
     </div>
   );
 }

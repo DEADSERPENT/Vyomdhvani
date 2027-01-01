@@ -1,6 +1,7 @@
 // The clip editor: the selected clip, zoomed to fill the dock, with its gain line and its fades under the pointer.
 // Gain mode: drag the line up or down. Fades mode: drag the handles at the top corners. Every change is one edit in the history.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDpr } from "../hooks/useDpr";
 import { actions } from "../lib/store";
 import { dbToGain, fmtBars, type StudioClip, type StudioDoc } from "../lib/studio";
 import { bridge } from "../services/audioBridge";
@@ -22,6 +23,7 @@ export function ClipEditorHeader({ doc, clip, mode, onMode }: { doc: StudioDoc; 
 export function ClipEditor({ clip, colour, mode }: { clip: StudioClip | null; colour: string; mode: EditorMode }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
+  const dpr = useDpr();
   const [size, setSize] = useState({ w: 600, h: 160 });
   const [peaks, setPeaks] = useState<{ key: string; data: Float32Array } | null>(null);
   /** The values being dragged, before they are committed. */
@@ -60,7 +62,6 @@ export function ClipEditor({ clip, colour, mode }: { clip: StudioClip | null; co
   useLayoutEffect(() => {
     const c = cv.current;
     if (!c) return;
-    const dpr = window.devicePixelRatio || 1;
     c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
     const ctx = c.getContext("2d");
     if (!ctx) return;
@@ -110,7 +111,7 @@ export function ClipEditor({ clip, colour, mode }: { clip: StudioClip | null; co
     const dot = (x: number, y: number, on: boolean) => { ctx.fillStyle = on ? "#ff5a36" : "#e9e4d8"; ctx.strokeStyle = "#11100e"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); };
     if (mode === "gain") dot(PAD + innerW / 2, gy, true);
     else { dot(PAD + fx(fadeIn), PAD + 2, true); dot(PAD + innerW - fx(fadeOut), PAD + 2, true); }
-  }, [clip, peaks, key, gainDb, fadeIn, fadeOut, mode, W, H, colour, innerW, innerH]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clip, peaks, key, gainDb, fadeIn, fadeOut, mode, W, H, colour, innerW, innerH, dpr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!clip || e.button !== 0) return;

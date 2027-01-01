@@ -2,6 +2,7 @@ import { Folder, Snowflake, Trash2, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MuteKey } from "./Mixer";
 import { AutomationLane, AUTO_H } from "./AutomationLane";
+import { useDpr } from "../hooks/useDpr";
 import { autoParams } from "../lib/automation";
 import { steer, useAuto } from "../lib/ride";
 import { actions, useStore } from "../lib/store";
@@ -187,10 +188,10 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
   }, [pps, ppf]);
 
   // ---- drawing
+  const dpr = useDpr();
   const drawAll = () => {
     const el = scroll.current;
     const left = el?.scrollLeft ?? 0;
-    const dpr = window.devicePixelRatio || 1;
     const prep = (cv: HTMLCanvasElement | null, w: number, h: number) => {
       if (!cv) return null;
       if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
@@ -433,7 +434,7 @@ export function Timeline({ doc, grid, snapOn, tool, pps, setPps, laneH }: Props)
   useLayoutEffect(() => {
     drawAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doc, size, tick, pps, sel, drag, grid, tracks, missing, live, selMarker]);
+  }, [doc, size, tick, pps, sel, drag, grid, tracks, missing, live, selMarker, dpr]);
 
   const raf = useRef(0);
   const onScroll = () => {
