@@ -11,6 +11,9 @@ Studio
   - A mixer with a full strip on every channel, effects racks, sends, buses, VCAs, links, scenes, routing and sidechains.
   - Automation and modulation of every setting, exact to the sample, in playback and export.
   - Analysis, tone matching and masking between channels.
+  - A room: channels placed around the listener in metres, on a plan or in 3D, each on its own path, with distance, air, size and Doppler.
+  - The listener walks and turns. Positions are kept by name and gone to at once or over time.
+  - The room is exported to headphones, 5.1, 7.1, 7.1.4 or your own array.
 
 Spatial
   - 3D: a stereo file placed around you in a scene, still, drifting or turning, on headphones or speakers.

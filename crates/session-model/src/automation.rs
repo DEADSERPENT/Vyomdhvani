@@ -120,6 +120,10 @@ pub fn range(s: &Session, track: &str, name: &str) -> Result<(f64, f64), String>
         "gain" => Ok((-150.0, 24.0)),
         "pan" => Ok((-1.0, 1.0)),
         "mute" => Ok((0.0, 1.0)),
+        _ if name.starts_with("space.") || name.starts_with("listener.") => {
+            crate::space::range(t, name)
+                .ok_or_else(|| format!("{} has no place in the room", t.name))
+        }
         _ => param(name)
             .map(|p| (p.min, p.max))
             .ok_or_else(|| format!("{name} cannot be automated")),

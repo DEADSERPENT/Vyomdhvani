@@ -2004,6 +2004,7 @@ fn export_custom(
     let named = input.display().to_string();
     export_audio_custom(
         src,
+        None,
         named,
         output,
         layout,
@@ -2020,6 +2021,8 @@ fn export_custom(
 #[allow(clippy::too_many_arguments)]
 fn export_audio_custom(
     mut src: AudioBuffer,
+    // what is already meant for each main speaker, besides what is in `src`
+    mut feeds: Option<AudioBuffer>,
     named: String,
     output: &Path,
     layout: &audio_spatial::layout_file::LayoutFile,
@@ -2031,9 +2034,13 @@ fn export_audio_custom(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(f32),
 ) -> Result<ExportResultDto, String> {
-    use audio_spatial::vbap::{limit_true_peak_in_place, render_layout, RenderOptions};
+    use audio_spatial::vbap::{limit_true_peak_in_place, render_layout_with, RenderOptions};
     if let Some(r) = rate {
         src = audio_resample::resample_buffer(&src, r)?;
+        feeds = match feeds {
+            Some(f) => Some(audio_resample::resample_buffer(&f, r)?),
+            None => None,
+        };
     }
     progress(0.10);
     // The limiter moves to the end of the chain: panning sums correlated channels after it would have run.
@@ -2056,14 +2063,19 @@ fn export_audio_custom(
     if cancel.load(Ordering::Acquire) {
         return Err("cancelled".to_string());
     }
-    let mut finished = render_layout(
+    if let Some(f) = &mut feeds {
+        through_the_chain(f, &bed_params, cancel)?;
+    }
+    let mut finished = render_layout_with(
         &bed,
+        feeds.as_ref().map(|f| f.samples.as_slice()),
         &layout.speakers,
         &RenderOptions {
             bass_management,
             ..Default::default()
         },
     )?;
+    drop(feeds);
     drop(bed); // the bed is not needed once it is panned; do not hold it through the limiter
     progress(0.75);
     if let Some(c) = ceiling {
@@ -2097,6 +2109,42 @@ fn export_audio_custom(
     })
 }
 
+/// The level and the equaliser of the chain on any number of channels, two at a time: both do the same to every channel. Effects are
+/// not for this, since they answer to all channels together.
+fn through_the_chain(
+    buf: &mut AudioBuffer,
+    params: &audio_engine::GraphParams,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let n = buf.spec.channels;
+    let mut params = *params;
+    params.eq_own = audio_engine::GraphParams::default().eq_own;
+    for c in (0..n).step_by(2) {
+        let second = (c + 1).min(n - 1);
+        let mut two = AudioBuffer::new(audio_types::AudioSpec::new(
+            buf.spec.sample_rate,
+            ChannelLayout::Stereo,
+        ));
+        two.samples = (buf.samples.chunks_exact(n))
+            .flat_map(|f| [f[c], f[second]])
+            .collect();
+        let mut cfg = GraphConfig::new(audio_engine::SpatialMode::Bypass);
+        cfg.params = params;
+        let out =
+            audio_export::render_offline_ctl(&two, cfg, ChannelLayout::Stereo, cancel, &mut |_| {})
+                .map_err(|e| e.to_string())?;
+        for (f, o) in buf
+            .samples
+            .chunks_exact_mut(n)
+            .zip(out.samples.chunks_exact(2))
+        {
+            f[c] = o[0];
+            f[second] = o[1];
+        }
+    }
+    Ok(())
+}
+
 /// Render the Studio's mix and write it, through the same steps as a file. A mix has no name on disk: the report shows the session's.
 #[allow(clippy::too_many_arguments)]
 fn export_mix(
@@ -2116,7 +2164,50 @@ fn export_mix(
     if mix.reads(output) {
         return Err("refusing to write over a file the session uses".to_string());
     }
-    let src = mix.render(cancel, &mut |p| progress(p * 0.5))?;
+    let mut first = |p: f32| progress(p * 0.5);
+    let places = mix.has_places();
+    let mut mode = mode;
+    let mut feeds = None;
+    let src = match custom {
+        // straight onto the array; effects need channels they know, so with them it goes by way of 7.1.4
+        Some(l) if places && params.fx == audio_engine::GraphParams::default().fx => {
+            use audio_spatial::vbap::Role;
+            let mut dirs: Vec<_> = (l.speakers.iter())
+                .filter(|s| s.role == Role::Main)
+                .map(|s| Some((s.azimuth_deg, s.elevation_deg)))
+                .collect();
+            let n = dirs.len();
+            dirs.extend([None, None]);
+            let all = mix.render_on(&dirs, [n, n + 1], cancel, &mut first)?;
+            let mut rest = AudioBuffer::new(audio_types::AudioSpec::new(
+                mix.sample_rate(),
+                ChannelLayout::Stereo,
+            ));
+            rest.samples = all
+                .chunks_exact(n + 2)
+                .flat_map(|f| [f[n], f[n + 1]])
+                .collect();
+            feeds = Some(AudioBuffer {
+                spec: audio_types::AudioSpec {
+                    sample_rate: mix.sample_rate(),
+                    channels: n,
+                    layout: None,
+                },
+                samples: (all.chunks_exact(n + 2))
+                    .flat_map(|f| &f[..n])
+                    .copied()
+                    .collect(),
+            });
+            rest
+        }
+        Some(_) if places => mix.render_for(ChannelLayout::Surround714, cancel, &mut first)?,
+        None if places && matches!(mode, audio_engine::SpatialMode::Upmix(_)) => {
+            // everything has its speakers already
+            mode = audio_engine::SpatialMode::Bypass;
+            mix.render_for(surround, cancel, &mut first)?
+        }
+        _ => mix.render(cancel, &mut first)?,
+    };
     let named = mix.file_name();
     let rest = &mut |p: f32| progress(0.5 + p * 0.5);
     match (custom, format) {
@@ -2125,6 +2216,7 @@ fn export_mix(
         ),
         (Some(l), OutFormat::Wav(wav)) => export_audio_custom(
             src,
+            feeds,
             named,
             output,
             l,
@@ -2187,11 +2279,18 @@ pub async fn export_batch(
     }
     let fmt = OutFormat::parse(&format)?;
     let gp = params.to_params()?;
-    let surround = mode.surround_layout().unwrap_or(ChannelLayout::Surround51);
+    let surround = mode.export_layout().unwrap_or(ChannelLayout::Surround51);
     mode.validate()?;
     let mode = mode.to_mode();
     // the mix is taken now, as it is heard at this moment; what is edited after this is not in it
     let mix = studio_mix(&state, inputs.iter())?;
+    if surround == ChannelLayout::Surround714
+        && custom.is_none()
+        && !(inputs.iter().all(|i| i == crate::studio::MIX_INPUT)
+            && mix.as_ref().is_some_and(|m| m.has_places()))
+    {
+        return Err("The 7.1.4 render is for a Studio mix with channels in the room".into());
+    }
     if state.export_running.swap(true, Ordering::AcqRel) {
         return Err("an export is already running".into());
     }
@@ -3637,6 +3736,147 @@ mod tests {
         let _ = std::fs::remove_file(out);
     }
 
+    /// RG-17: several objects that move by themselves, to headphones and to speakers.
+    #[test]
+    fn objects_that_move_export_to_headphones_and_to_every_speaker_layout() {
+        let mut s = loud_studio();
+        let ids: Vec<String> = (s.dto().tracks.iter().take(2))
+            .map(|t| t.id.clone())
+            .collect();
+        let mut op = |v: serde_json::Value| s.do_op(serde_json::from_value(v).unwrap());
+        // one goes from the left to the right, the other from the back to above
+        for (id, p) in ids.iter().zip([(-1.0, 0.0, 0.0), (0.0, -1.0, 0.0)]) {
+            op(serde_json::json!({ "op": "setStrip", "id": id, "strip": {} })).unwrap();
+            op(serde_json::json!({ "op": "setPlace", "id": id, "place": { "x": p.0, "y": p.1, "z": p.2, "air": false } })).unwrap();
+        }
+        let lane = |t: &str, p: &str, a: f64, b: f64| {
+            serde_json::json!({ "op": "lane", "track": t, "param": p,
+            "points": [{ "frame": 24_000, "value": a, "curve": "linear" }, { "frame": 72_000, "value": b, "curve": "linear" }] })
+        };
+        op(lane(&ids[0], "space.x", -1.0, 1.0)).unwrap();
+        op(lane(&ids[1], "space.y", -1.0, 0.0)).unwrap();
+        op(lane(&ids[1], "space.z", 0.0, 1.0)).unwrap();
+        assert!(op(serde_json::json!({ "op": "setPlace", "id": "master", "place": {} })).is_err());
+        let solo = |on: usize, s: &mut crate::studio::Studio| {
+            for (k, id) in ids.iter().enumerate() {
+                let v = serde_json::json!({ "op": "setTrack", "id": id, "mute": k != on });
+                s.do_op(serde_json::from_value(v).unwrap()).unwrap();
+            }
+            s.mix().unwrap()
+        };
+        let out = tmp("objects.wav");
+        let level = |b: &AudioBuffer, c: usize, secs: f64| {
+            let n = b.spec.channels;
+            let at = (secs * 48_000.0) as usize;
+            let e: f64 = (at..at + 9_600)
+                .map(|f| (b.samples[f * n + c] as f64).powi(2))
+                .sum();
+            10.0 * (e / 9_600.0 + 1e-20).log10()
+        };
+        // headphones: the ear it is near is the louder one
+        let mix = solo(0, &mut s);
+        mix_to(&mix, &out, "float32", None, SpatialMode::Bypass, false).unwrap();
+        let (b, _) = audio_decode::decode_file(&out).unwrap();
+        // pink noise is mostly bass, which reaches both ears nearly alike
+        assert!(level(&b, 0, 0.1) > level(&b, 1, 0.1) + 2.5);
+        assert!(level(&b, 1, 1.8) > level(&b, 0, 1.8) + 2.5);
+        // speakers of 7.1: side left is channel 7, side right 8
+        let to = |mix: &crate::studio::Mix, layout: ChannelLayout| {
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let p = GraphParams {
+                limiter_enabled: false,
+                ..GraphParams::default()
+            };
+            let mode = SpatialMode::Upmix(Default::default());
+            export_mix(
+                mix,
+                &out,
+                None,
+                false,
+                mode,
+                layout,
+                p,
+                OutFormat::parse("float32").unwrap(),
+                None,
+                true,
+                &stop,
+                &mut |_| {},
+            )
+            .unwrap();
+            audio_decode::decode_file(&out).unwrap().0
+        };
+        let b = to(&mix, ChannelLayout::Surround71);
+        assert!(level(&b, 6, 0.1) > -30.0 && level(&b, 7, 0.1) < -100.0);
+        assert!(level(&b, 7, 1.8) > -30.0 && level(&b, 6, 1.8) < -100.0);
+        // a pair of speakers and 5.1 get it too, as near as they can
+        for layout in [ChannelLayout::Stereo, ChannelLayout::Surround51] {
+            let b = to(&mix, layout);
+            assert_eq!(b.spec.channels, layout.channel_count());
+            assert!(level(&b, 0, 0.1) > level(&b, 1, 0.1) + 3.0, "{layout:?}");
+            assert!(level(&b, 1, 1.8) > level(&b, 0, 1.8) + 3.0, "{layout:?}");
+        }
+        // the other one ends above, where only 7.1.4 has speakers
+        let mix = solo(1, &mut s);
+        let b = to(&mix, ChannelLayout::Surround714);
+        let above = |t: f64| (8..12).map(|c| level(&b, c, t)).fold(-200.0, f64::max);
+        assert!(
+            above(0.1) < -100.0 && above(1.8) > -30.0,
+            "{} {}",
+            above(0.1),
+            above(1.8)
+        );
+        // an array of one's own gets the same sound: a speaker where the object is plays it as it is
+        let custom = audio_spatial::layout_file::parse_layout(
+            r#"{"format":"vyomdhvani-speaker-layout","version":1,"layout":{"name":"four","speakers":[
+                {"name":"a","azimuthDeg":-90},{"name":"b","azimuthDeg":90},{"name":"c","azimuthDeg":0},{"name":"d","azimuthDeg":180}]}}"#,
+        );
+        if let Ok(l) = custom {
+            let mix = solo(0, &mut s);
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let p = GraphParams {
+                limiter_enabled: false,
+                gain_db: -6.0,
+                ..GraphParams::default()
+            };
+            export_mix(
+                &mix,
+                &out,
+                Some(&l),
+                false,
+                SpatialMode::Bypass,
+                ChannelLayout::Surround51,
+                p,
+                OutFormat::parse("float32").unwrap(),
+                None,
+                true,
+                &stop,
+                &mut |_| {},
+            )
+            .unwrap();
+            let b = audio_decode::decode_file(&out).unwrap().0;
+            assert_eq!(b.spec.channels, 4);
+            assert!(
+                level(&b, 0, 0.1) > -35.0
+                    && level(&b, 1, 0.1) < -100.0
+                    && level(&b, 1, 1.8) > -35.0
+            );
+        } else {
+            panic!("{}", custom.err().unwrap());
+        }
+        // out of the room again: nothing is left that moved it
+        s.do_op(
+            serde_json::from_value(
+                serde_json::json!({ "op": "setPlace", "id": ids[1], "place": null }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(s.dto().automation.iter().all(|l| l.target.track != ids[1]));
+        s.undo().unwrap();
+        assert_eq!(s.dto().automation.len(), 3);
+        let _ = std::fs::remove_file(out);
+    }
+
     #[test]
     fn a_studio_mix_keeps_the_whole_tail_of_its_effects() {
         let mut s = loud_studio();
@@ -3973,6 +4213,7 @@ mod tests {
                 colour: None,
                 folder: None,
                 frozen: None,
+                place: None,
                 output: None,
                 sends: vec![],
                 strip: Strip::default(),

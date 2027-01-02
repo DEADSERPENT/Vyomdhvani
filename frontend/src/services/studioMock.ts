@@ -5,6 +5,7 @@ import { busesFor, defaultStrip, findClip, keySources, spare, type BusFx, type S
 import { laneRange } from "../lib/automation";
 import { effectOf } from "../lib/effects";
 import { patternSecs, type Recipe } from "../lib/instruments";
+import { listenerAt, OF_LISTENER, placeAt } from "../lib/space";
 import type { Tone, ToneSubject } from "../lib/tone";
 import type { RecordShape, StudioClip, StudioDoc, StudioOp, StudioTrack } from "../lib/studio";
 
@@ -13,7 +14,7 @@ const COLOURS = ["#f0b84a", "#6fcdbf", "#ff7a52", "#9cb4ff", "#d98fd0", "#b7d46a
 
 /** What a scene holds, by its id. */
 type Kept = { channels: Pick<StudioTrack, "id" | "gainDb" | "pan" | "mute" | "solo" | "output" | "sends" | "strip">[]; groups: StudioDoc["groups"] };
-interface Snap { scenes: StudioDoc["scenes"]; kept: Record<string, Kept>; tracks: StudioTrack[]; groups: StudioDoc["groups"]; media: StudioDoc["media"]; tempo: StudioDoc["tempo"]; markers: StudioDoc["markers"]; automation: StudioDoc["automation"]; playlists: StudioDoc["playlists"]; notes: string }
+interface Snap { listener: StudioDoc["listener"]; standings: StudioDoc["standings"]; scenes: StudioDoc["scenes"]; kept: Record<string, Kept>; tracks: StudioTrack[]; groups: StudioDoc["groups"]; media: StudioDoc["media"]; tempo: StudioDoc["tempo"]; markers: StudioDoc["markers"]; automation: StudioDoc["automation"]; playlists: StudioDoc["playlists"]; notes: string }
 
 const fresh = (): StudioDoc => ({
   name: "Untitled", sampleRate: RATE, tracks: [{ id: "master", name: "Master", kind: "master", channels: 2, gainDb: 0, pan: 0, mute: false, solo: false, colour: null, output: null, sends: [], clips: [] }],
@@ -28,8 +29,8 @@ let saved = 0;
 let n = 0;
 const seeds = new Map<string, number>();
 
-const take = (): Snap => JSON.parse(JSON.stringify({ scenes: doc.scenes, kept, tracks: doc.tracks, groups: doc.groups, media: doc.media, tempo: doc.tempo, markers: doc.markers, automation: doc.automation, playlists: doc.playlists, notes: doc.notes }));
-const put = (s: Snap) => { doc.scenes = s.scenes; kept = s.kept; doc.tracks = s.tracks; doc.groups = s.groups; doc.media = s.media; doc.tempo = s.tempo; doc.markers = s.markers; doc.automation = s.automation; doc.playlists = s.playlists; doc.notes = s.notes; };
+const take = (): Snap => JSON.parse(JSON.stringify({ listener: doc.listener, standings: doc.standings, scenes: doc.scenes, kept, tracks: doc.tracks, groups: doc.groups, media: doc.media, tempo: doc.tempo, markers: doc.markers, automation: doc.automation, playlists: doc.playlists, notes: doc.notes }));
+const put = (s: Snap) => { doc.listener = s.listener; doc.standings = s.standings; doc.scenes = s.scenes; kept = s.kept; doc.tracks = s.tracks; doc.groups = s.groups; doc.media = s.media; doc.tempo = s.tempo; doc.markers = s.markers; doc.automation = s.automation; doc.playlists = s.playlists; doc.notes = s.notes; };
 const freeName = (d: StudioDoc, base: string) => { let name = base; for (let k = 2; d.tracks.some((t) => t.name === name); k++) name = `${base} ${k}`; return name; };
 const busStrip = (fx?: BusFx | null): StudioStrip | undefined => {
   if (!fx) return undefined;
@@ -198,6 +199,60 @@ function applyOp(o: StudioOp) {
       doc.automation = doc.automation.filter((l) => l.target.track !== t.id || !l.target.param.startsWith("rack.") || laneRange(t, l.target.param));
       return "Channel strip";
     }
+    case "setPlace": {
+      const t = doc.tracks.find((x) => x.id === o.id);
+      if (!t) throw new Error(`there is no track ${o.id}`);
+      if (t.kind === "master") throw new Error("The master is where everything is heard, so it has no place in the room");
+      const label = !t.place ? "Place in the room" : o.place ? "Move in the room" : "Take out of the room";
+      if (o.place) t.place = o.place;
+      else { delete t.place; doc.automation = doc.automation.filter((l) => l.target.track !== t.id || !l.target.param.startsWith("space.")); }
+      return label;
+    }
+    case "setListener": doc.listener = o.listener; return "Move the listener";
+    case "standingSave": {
+      const list = (doc.standings ??= []), old = list.find((x) => x.id === o.id), kind = o.all ? "Room" : "Listener";
+      if (o.id && !old) throw new Error("there is no such position");
+      let k = 1;
+      while (list.some((x) => x.name === `${kind} ${k}`)) k++;
+      const places = Object.fromEntries(doc.tracks.filter((t) => o.all && t.place).map((t) => { const p = placeAt(doc, t, o.frame); return [t.id, [p.x, p.y, p.z] as [number, number, number]]; }));
+      const x = { id: old?.id ?? id("v"), name: o.name || (old?.name ?? `${kind} ${k}`), listener: listenerAt(doc, o.frame), places };
+      if (old) Object.assign(old, x); else list.push(x);
+      return old ? "Update position" : "Keep position";
+    }
+    case "standingGo": {
+      const x = doc.standings?.find((s) => s.id === o.id);
+      if (!x) throw new Error("there is no such position");
+      /** In its lane when it has one or glides; false when it is to be set. */
+      const lead = (track: string, param: string, from: number, to: number) => {
+        const old = doc.automation.find((l) => l.target.track === track && l.target.param === param && l.points.length)?.points;
+        if (!old && !o.glide) return false;
+        if (Math.abs(to - from) < 1e-9) return true;
+        const end = o.frame + o.glide, new_ = o.glide ? [{ frame: o.frame, value: from, curve: "smooth" as const }] : o.frame ? [{ frame: o.frame - 1, value: from, curve: "step" as const }] : [];
+        applyOp({ op: "lane", track, param, points: [...(old ?? []).filter((p) => p.frame < (new_[0]?.frame ?? 0)), ...new_, { frame: end, value: to, curve: "linear" as const }, ...(old ?? []).filter((p) => p.frame > end)] });
+        return true;
+      };
+      const was = listenerAt(doc, o.frame), l = { ...was, ...doc.listener };
+      for (const q of OF_LISTENER) {
+        const k = q.name.slice(9) as "x", to = k === ("yaw" as string) ? was[k] + ((((x.listener[k] - was[k] + 180) % 360) + 360) % 360) - 180 : x.listener[k];
+        if (!lead("master", q.name, was[k], to)) l[k] = x.listener[k];
+      }
+      doc.listener = l;
+      for (const t of doc.tracks) {
+        const to = x.places?.[t.id];
+        if (!t.place || !to) continue;
+        const at = placeAt(doc, t, o.frame), p = { ...t.place };
+        (["x", "y", "z"] as const).forEach((k, i) => { if (!lead(t.id, `space.${k}`, at[k], to[i])) p[k] = to[i]; });
+        t.place = p;
+      }
+      return `Go to ${x.name}`;
+    }
+    case "standingRename": {
+      const x = doc.standings?.find((s) => s.id === o.id);
+      if (!x) throw new Error("there is no such position");
+      x.name = o.name;
+      return "Rename position";
+    }
+    case "standingRemove": doc.standings = doc.standings?.filter((x) => x.id !== o.id); return "Delete position";
     case "removeTrack": {
       const i = doc.tracks.findIndex((x) => x.id === o.id && x.kind === "audio");
       if (i < 0) throw new Error("only audio tracks can be removed here");
@@ -465,7 +520,7 @@ function recordStatus() {
   return {
     at: r.at,
     frames: Math.round(((performance.now() - r.started) / 1000) * RATE),
-    takes: r.arms.map((arm, i) => ({ track: arm.track, peak: 0.1 + 0.6 * Math.abs(Math.sin(t * 2 + i)), dropped: 0, error: null })),
+    takes: r.arms.map((arm, i) => ({ track: arm.track, peak: 0.1 + 0.6 * Math.abs(Math.sin(t * 2 + i)), dropped: 0, silentMs: 0, error: null })),
   };
 }
 

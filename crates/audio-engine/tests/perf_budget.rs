@@ -37,6 +37,7 @@ fn session(tracks: usize, frames: u64) -> Session {
             colour: None,
             folder: None,
             frozen: None,
+            place: None,
             output: if k % 2 == 0 { Some("bus".into()) } else { None },
             sends: if k % 3 == 0 {
                 vec![Send {
@@ -74,6 +75,7 @@ fn session(tracks: usize, frames: u64) -> Session {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -91,6 +93,7 @@ fn session(tracks: usize, frames: u64) -> Session {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

@@ -1,0 +1,15 @@
+M5, the room in the Studio: run of 2027-01-02
+frontend/scripts/room-real.mjs on the release build, four 12 s song excerpts moving at once, speakers muted; exports judged by tools/room-export-check.py
+
+pass  channel 0 over speakers is where it should be (0.1 degrees off in the middle, 0.4 at most, 46 places)
+      level against the song -6.0 to -6.0 dB; nothing in the subwoofer: True
+pass  channel 1 over speakers is where it should be (0.1 degrees off in the middle, 0.5 at most, 46 places)
+      level against the song -6.0 to -6.0 dB; nothing in the subwoofer: True
+pass  channel 2 over speakers is where it should be (0.0 degrees off in the middle, 3.1 at most, 46 places)
+      level against the song -5.8 to -3.0 dB; nothing in the subwoofer: True
+pass  on headphones it is at the right ear at 3 s and at the left at 9 s (15.4 and -13.1 dB)
+pass  all of them, headphones: no gaps, nothing wrong (12.2 s, peak 0.67)
+pass  all of them, 714: no gaps, nothing wrong (12.2 s, peak 0.38)
+
+Second screen (frontend/scripts/second-screen-room-real.mjs, two displays): placing, dragging, undo, playing and 3D pass there;
+a kept room comes back with a click, glides in 4 s in its lanes, and the whole room turns for the whole work.

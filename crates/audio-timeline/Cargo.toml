@@ -13,6 +13,10 @@ audio-dsp.workspace = true
 audio-instruments.workspace = true
 audio-decode.workspace = true
 audio-resample.workspace = true
+audio-spatial.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+audio-hrtf.workspace = true
 
 [lints]
 workspace = true

@@ -7,6 +7,10 @@
 //! Signal path: clip (gain, fades) -> channel strip (input gain, gate, EQ, compressor, effects, delay, reverb, limiter, balance) -> track (gain, pan,
 //! mute and solo, automation) -> its output bus or the master, with sends to buses before or after the fader. Output is stereo.
 //!
+//! A track with a place in the room is heard from there instead of being panned (see [`space`]): it comes out of its fader, and what the
+//! two ears hear goes on to its bus. Its sends take it before that. For an array of speakers it goes straight to them, under the master
+//! fader, and the rest of the mix plays from the front pair.
+//!
 //! Strips remember: a filter or a compressor carries on from one block to the next. What they remember lives in a [`Memory`]
 //! that the caller keeps. After a jump it is cleared and the audio just before the new place is run through it unheard.
 //! A strip that holds its signal back (a limiter looks ahead) is made up for: every other path is delayed to match and
@@ -19,10 +23,14 @@
 //! size: levels are worked out for every frame, the settings of processors every few frames of the timeline (see [`moves`]).
 
 mod moves;
+mod space;
 mod strip;
+
+pub use space::Array;
 
 use moves::StripLanes;
 use session_model::{Clip, Curve, Lane, Point, Session, Strip, Target, Track, TrackKind};
+use space::{Placed, Room, Whereabouts};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -310,6 +318,8 @@ pub struct Memory {
     /// The output frame the next block must start at to follow on; anything else is a jump.
     next: Option<i64>,
     strips: HashMap<String, StripState>,
+    placed: HashMap<String, Placed>,
+    room: Room,
     /// The delay on each connection that has one: from track, to track, and which connection (0 the output, then the sends; the keys
     /// are at [`key_edge`]).
     lines: HashMap<Edge, DelayLine>,
@@ -332,6 +342,7 @@ impl Memory {
     fn clear(&mut self) {
         self.next = None;
         self.strips.clear();
+        self.placed.clear();
         self.lines.clear();
     }
 
@@ -346,6 +357,11 @@ impl Memory {
             t.ids.get(id.as_str()).is_some_and(|&i| {
                 t.s.tracks[i].frozen.is_none() && (!t.strip(i).is_default() || st.sounding())
             })
+        });
+        self.placed.retain(|id, _| {
+            t.ids
+                .get(id.as_str())
+                .is_some_and(|&i| t.places[i].is_some())
         });
         for (tr, moves) in t.s.tracks.iter().zip(&t.moves) {
             // a strip that moves by itself is set as it is rendered
@@ -368,6 +384,8 @@ pub struct Timeline<'a> {
     lanes: Vec<TrackLanes<'a>>,
     /// The lanes that move each track's strip and its sends.
     moves: Vec<StripLanes<'a>>,
+    /// Where each track is, when it has a place in the room.
+    places: Vec<Option<Whereabouts<'a>>>,
     /// When something is soloed: the tracks that are heard.
     soloed: Option<std::collections::HashSet<&'a str>>,
     master: Option<usize>,
@@ -430,6 +448,9 @@ impl<'a> Timeline<'a> {
                     None => StripLanes::of(s, rides, t),
                 })
                 .collect(),
+            places: (s.tracks.iter())
+                .map(|t| Whereabouts::of(s, rides, t))
+                .collect(),
             soloed: session_model::groups::soloed(s),
             master,
             meters: None,
@@ -466,7 +487,13 @@ impl<'a> Timeline<'a> {
             let m = self.s.media.iter().find(|m| m.id == id);
             m.map_or(0.0, |m| m.frames as f64 / m.sample_rate.max(1) as f64)
         };
-        strip::tail(self.s.sample_rate, &loudest, length)
+        // what is far away is heard later
+        let on_the_way = match &t.place {
+            Some(p) if p.doppler > 0.0 => (space::ON_THE_WAY * self.s.sample_rate as f64) as usize,
+            Some(_) => 1024,
+            None => 0,
+        };
+        strip::tail(self.s.sample_rate, &loudest, length) + on_the_way
     }
 
     /// The tracks a track feeds, with which connection it is: 0 its output, then its sends in order.
@@ -477,6 +504,14 @@ impl<'a> Timeline<'a> {
             .enumerate()
             .filter_map(|(k, s)| Some((*self.ids.get(s.target.as_str())?, k + 1)));
         self.route_of(i).map(|d| (d, 0)).into_iter().chain(sends)
+    }
+
+    /// How much later a track's signal goes out by one of its connections than it leaves its strip: placing it takes a little.
+    fn placing(&self, i: usize, which: usize) -> usize {
+        match self.places[i] {
+            Some(_) if which == 0 => space::BLOCK,
+            _ => 0,
+        }
     }
 
     /// Put the tracks in order and work out the delay each connection needs so that everything meets in time.
@@ -538,9 +573,9 @@ impl<'a> Timeline<'a> {
         let mut behind = vec![0usize; tracks.len()];
         for &i in &order {
             behind[i] = arrival[i] + strip::latency(self.s.sample_rate, self.strip(i));
-            let keying = keyed.iter().filter(|k| k.0 == i).map(|k| k.1);
-            for d in self.feeds(i).map(|f| f.0).chain(keying) {
-                arrival[d] = arrival[d].max(behind[i]);
+            let keying = keyed.iter().filter(|k| k.0 == i).map(|k| (k.1, k.2));
+            for (d, k) in self.feeds(i).chain(keying) {
+                arrival[d] = arrival[d].max(behind[i] + self.placing(i, k));
             }
         }
         // tails add up along a path; a bus nothing reaches has none
@@ -562,10 +597,11 @@ impl<'a> Timeline<'a> {
         for &i in &order {
             let keying = keyed.iter().filter(|k| k.0 == i).map(|k| (k.1, k.2));
             for (d, k) in self.feeds(i).chain(keying) {
-                if arrival[d] > behind[i] {
+                let out = behind[i] + self.placing(i, k);
+                if arrival[d] > out {
                     delays.insert(
                         (tracks[i].id.clone(), tracks[d].id.clone(), k),
-                        arrival[d] - behind[i],
+                        arrival[d] - out,
                     );
                 }
             }
@@ -706,23 +742,67 @@ impl<'a> Timeline<'a> {
         start: u64,
         out: &mut [[f32; 2]],
     ) {
+        self.render_onto(media, memory, start, out, None);
+    }
+
+    /// How much of the audio before a new place is run through: as long as the sound of a moving object can be on its way.
+    fn warm_secs(&self) -> f64 {
+        let far = |t: &Track| t.place.as_ref().is_some_and(|p| p.doppler > 0.0);
+        match self.s.tracks.iter().any(far) {
+            true => WARM_SECS.max(space::ON_THE_WAY),
+            false => WARM_SECS,
+        }
+    }
+
+    /// The same for an array of speakers: every track with a place comes from where it is, and the rest of the mix from the speakers
+    /// `front`. `out` has a sample for each speaker in every frame.
+    pub fn render_speakers(
+        &self,
+        media: &dyn MediaSource,
+        memory: &mut Memory,
+        start: u64,
+        array: &Array,
+        front: [usize; 2],
+        out: &mut [f32],
+    ) {
+        out.fill(0.0);
+        let n = array.channels;
+        let mut rest = vec![[0.0f32; 2]; out.len() / n];
+        self.render_onto(media, memory, start, &mut rest, Some((array, &mut *out)));
+        for (o, r) in out.chunks_exact_mut(n).zip(&rest) {
+            o[front[0]] += r[0];
+            o[front[1]] += r[1];
+        }
+    }
+
+    fn render_onto(
+        &self,
+        media: &dyn MediaSource,
+        memory: &mut Memory,
+        start: u64,
+        out: &mut [[f32; 2]],
+        bed: Option<(&Array, &mut [f32])>,
+    ) {
         let start = start as i64;
         memory.follow(self, media);
         let remembers =
             self.total > 0 || (0..self.s.tracks.len()).any(|i| strip::has_memory(self.strip(i)));
         if remembers && memory.next != Some(start) {
             memory.clear();
-            let warm = self.total as i64 + (WARM_SECS * self.s.sample_rate as f64) as i64;
+            let warm = self.total as i64 + (self.warm_secs() * self.s.sample_rate as f64) as i64;
             // clips are read `total` frames ahead, so this never reads before the start of the timeline
             let mut at = (start - warm).max(-(self.total as i64));
             let mut unheard = vec![[0.0f32; 2]; UNHEARD];
+            let array = bed.as_ref().map(|b| b.0);
+            let mut nowhere = vec![0.0f32; array.map_or(0, |a| a.channels * UNHEARD)];
             while at < start {
                 let n = ((start - at) as usize).min(unheard.len());
-                self.mix(media, memory, at, &mut unheard[..n], false);
+                let bed = array.map(|a| (a, &mut nowhere[..a.channels * n]));
+                self.mix(media, memory, at, &mut unheard[..n], false, bed);
                 at += n as i64;
             }
         }
-        self.mix(media, memory, start, out, true);
+        self.mix(media, memory, start, out, true, bed);
         memory.next = Some(start + out.len() as i64);
     }
 
@@ -810,6 +890,7 @@ impl<'a> Timeline<'a> {
         start: i64,
         out: &mut [[f32; 2]],
         heard: bool,
+        mut bed: Option<(&Array, &mut [f32])>,
     ) {
         out.fill([0.0; 2]);
         let n = out.len();
@@ -822,6 +903,10 @@ impl<'a> Timeline<'a> {
             is_key[k] = true;
         }
         for (i, t) in tracks.iter().enumerate() {
+            if self.has_part(i) && self.places[i].is_some() && !memory.placed.contains_key(&t.id) {
+                let new = Placed::new(self.s.sample_rate, &mut memory.room);
+                memory.placed.insert(t.id.clone(), new);
+            }
             if self.has_part(i) && !self.strip(i).is_default() && !memory.strips.contains_key(&t.id)
             {
                 // it starts as it stands at the frame it starts on, not on its way there
@@ -904,6 +989,9 @@ impl<'a> Timeline<'a> {
             }
             if t.kind == TrackKind::Master {
                 self.fader(i, &mut buf, at);
+                if let Some((array, bed)) = &mut bed {
+                    self.master_over(i, at, array.channels, bed);
+                }
                 if heard {
                     self.meter(i, &buf);
                 }
@@ -912,7 +1000,8 @@ impl<'a> Timeline<'a> {
                     o[1] += b[1];
                 }
             } else {
-                self.deliver(i, &mut buf, at, &mut inputs, memory, heard);
+                let bed = bed.as_mut().map(|(a, b)| (*a, &mut **b));
+                self.deliver(i, &mut buf, at, &mut inputs, memory, heard, bed);
             }
         }
     }
@@ -955,7 +1044,7 @@ impl<'a> Timeline<'a> {
         let mut buf = vec![[0.0f32; 2]; UNHEARD];
         while at < end {
             let n = ((end - at) as usize).min(UNHEARD);
-            self.mix(media, &mut memory, at, &mut buf[..n], false);
+            self.mix(media, &mut memory, at, &mut buf[..n], false, None);
             let skip = (first - at).clamp(0, n as i64) as usize;
             out.extend_from_slice(&buf[skip..n]);
             at += n as i64;
@@ -990,15 +1079,28 @@ impl<'a> Timeline<'a> {
                 *o = [0.0; 2];
                 continue;
             }
-            if pan.0 != c.pan {
-                pan = (c.pan, pan_gains(c.pan));
+            // a place says where it is, and the pan does not
+            let side = if self.places[i].is_some() { 0.0 } else { c.pan };
+            if pan.0 != side {
+                pan = (side, pan_gains(side));
             }
             o[0] *= c.gain * pan.1[0];
             o[1] *= c.gain * pan.1[1];
         }
     }
 
+    /// The master's fader over what the speakers play of the objects.
+    fn master_over(&self, i: usize, start: i64, channels: usize, bed: &mut [f32]) {
+        let t = &self.s.tracks[i];
+        for (k, f) in bed.chunks_exact_mut(channels).enumerate() {
+            let c = self.lanes[i].at(t, (start + k as i64).max(0) as u64);
+            let g = if c.muted { 0.0 } else { c.gain };
+            f.iter_mut().for_each(|v| *v *= g);
+        }
+    }
+
     /// Fader, then sends and the output route: add the result to the tracks it feeds.
+    #[allow(clippy::too_many_arguments)]
     fn deliver(
         &self,
         i: usize,
@@ -1007,6 +1109,7 @@ impl<'a> Timeline<'a> {
         inputs: &mut [Vec<[f32; 2]>],
         memory: &mut Memory,
         heard: bool,
+        bed: Option<(&Array, &mut [f32])>,
     ) {
         let t = &self.s.tracks[i];
         // pre-fader sends see the signal before the fader
@@ -1033,6 +1136,22 @@ impl<'a> Timeline<'a> {
                     None => (src, db_to_gain(s.gain_db)),
                 };
                 self.connect(i, &s.target, k + 1, gain, src, inputs, memory);
+            }
+        }
+        if let Some(w) = &self.places[i] {
+            if let Some((array, out)) = bed {
+                // as late as what goes through the master, so that it stays in time with it
+                let late = self.total - self.behind[i] - space::BLOCK;
+                let edge = (t.id.clone(), String::new(), 0);
+                let line = (memory.lines.entry(edge)).or_insert_with(|| DelayLine::new(late));
+                buf.iter_mut().for_each(|f| *f = line.tick(*f));
+                if let Some(p) = memory.placed.get_mut(&t.id) {
+                    p.speakers(w, start - late as i64, array, buf, out);
+                }
+                return;
+            }
+            if let Some(p) = memory.placed.get_mut(&t.id) {
+                p.ears(w, start, buf);
             }
         }
         if let Some(d) = self.route_of(i) {

@@ -144,7 +144,7 @@ function Channel({ doc, t, index, roomy, faderH, register, clear, onOpen, levelR
       <div className="ms-cell ms-sends">
         {!audio && open.length === 0 ? <span className="ms-none">no sends</span> : roomy && open.length > 0 ? open.map((b) => <SendBar key={b.id} t={t} bus={b} />) : <SendsKey t={t} buses={open} />}
       </div>
-      <div className="ms-cell ms-centre">{master ? <span className="ms-none">stereo</span> : <PanCell t={t} roomy={roomy} />}</div>
+      <div className="ms-cell ms-centre">{master ? <span className="ms-none">stereo</span> : t.place ? <span className="ms-none" title="It is heard from its place in the room (F7)">in the room</span> : <PanCell t={t} roomy={roomy} />}</div>
       <div className="ms-cell ms-centre ms-keys">
         <MuteKey t={t} />
         {audio && <button type="button" className="tl-ms" aria-pressed={t.solo} data-on={t.solo} data-tone="solo" aria-label={`Solo ${t.name}`} title="Solo" onClick={() => set({ solo: !t.solo })}>S</button>}

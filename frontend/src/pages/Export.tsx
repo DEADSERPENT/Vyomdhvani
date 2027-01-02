@@ -22,7 +22,7 @@ const RATES: { value: string; label: string }[] = [
 /** Rough size of an uncompressed render; FLAC is typically 50 to 70 percent of this, so it is shown as an upper bound. */
 export function estimateMb(format: ExportFormat, rate: number, layout: string, secs: number): number {
   const custom = /^(\d+)-channel/.exec(layout); // a custom array is "N-channel array"
-  const ch = custom ? Number(custom[1]) : layout === "5.1" ? 6 : layout === "7.1" ? 8 : layout === "mono" ? 1 : 2;
+  const ch = custom ? Number(custom[1]) : layout === "5.1" ? 6 : layout === "7.1" ? 8 : layout === "7.1.4" ? 12 : layout === "mono" ? 1 : 2;
   const bytes = format === "pcm16" || format === "flac16" ? 2 : format === "pcm24" || format === "flac24" ? 3 : 4;
   return (rate * ch * bytes * secs) / 1_048_576;
 }
@@ -75,6 +75,7 @@ function Renders() {
   const sel = useStore((s) => s.exportRender);
   const running = useStore((s) => s.exportJob.state === "running");
   const on = renders.filter((r) => r.enabled).length;
+  const room = useStore((s) => s.exportInputs.includes(STUDIO_MIX) && !!s.studio?.tracks.some((t) => t.place && !t.mute));
   return (
     <Panel
       title="Renders in this batch" className="shrink-0" bodyClass="p-0"
@@ -86,7 +87,7 @@ function Renders() {
             onChange={(e) => { if (e.target.value) actions.addRender(e.target.value); e.target.value = ""; }}
           >
             <option value="">Add a render</option>
-            {Object.entries(RENDER_PRESETS).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}
+            {Object.entries(RENDER_PRESETS).filter(([k]) => k !== "surround714" || room).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}
           </select>
         </>
       )}
@@ -97,7 +98,7 @@ function Renders() {
             <button type="button" role="checkbox" aria-checked={r.enabled} aria-label={`Include ${r.name}`} className="check !h-[22px] !w-[22px]" data-on={r.enabled} disabled={running} onClick={() => actions.updateRender(r.id, { enabled: !r.enabled })}>{r.enabled ? "✓" : ""}</button>
             <button type="button" className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left font-[inherit]" aria-pressed={sel === r.id} onClick={() => actions.selectRender(r.id)}>
               <span className="block truncate text-[13px] text-bone">{r.name}</span>
-              <span className="label block truncate normal-case tracking-normal">{FORMAT_NAME[r.format]} · {rateText(r.rate)}{r.kind === "current" ? "" : ` · ${{ stereo: 2, "5.1": 6, "7.1": 8 }[r.kind]} channels`}</span>
+              <span className="label block truncate normal-case tracking-normal">{FORMAT_NAME[r.format]} · {rateText(r.rate)}{r.kind === "current" ? "" : ` · ${{ stereo: 2, "5.1": 6, "7.1": 8, "7.1.4": 12 }[r.kind]} channels`}</span>
             </button>
             {renders.length > 1 && (
               <button type="button" className="btn btn-ghost h-6 w-6 shrink-0 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`Remove ${r.name}`} disabled={running} onClick={() => actions.removeRender(r.id)}><X size={12} /></button>

@@ -1,6 +1,7 @@
 // What can be automated on a channel, and how its lane is drawn. The names and ranges are the host's (`session-model/src/automation.rs`);
 // a test compares the two lists.
 import { effectOf, showSetting, stepOf, valueOf } from "./effects";
+import { LISTENER, OF_LISTENER, OF_PLACE, PLACE } from "./space";
 import { defaultStrip, type StudioDoc, type StudioStrip, type StudioTrack } from "./studio";
 
 export interface AutoParam {
@@ -79,6 +80,8 @@ export function laneRange(t: StudioTrack, name: string): [number, number] | null
     const s = kind ? effectOf(kind).settings.find((x) => x.id === set && x.moves) : undefined;
     return s ? [s.min, s.max] : null;
   }
+  const where = (t.kind === "master" ? OF_LISTENER : t.place ? OF_PLACE : []).find((q) => q.name === name);
+  if (where) return [where.min, where.max];
   const x = STRIP_PARAMS.find((q) => q.name === name);
   return x ? [x.min, x.max] : null;
 }
@@ -89,8 +92,13 @@ export function autoParams(doc: StudioDoc, t: StudioTrack): AutoParam[] {
   const own = { group: "Channel", off: false, log: false };
   const out: AutoParam[] = [{ ...own, name: "gain", label: "Level", full: "Level", min: -60, max: 12, step: 0.1, value: t.gainDb, ref: 0, format: db }];
   if (t.kind !== "master") {
-    out.push({ ...own, name: "pan", label: "Pan", full: "Pan", min: -1, max: 1, step: 0.01, value: t.pan, ref: 0, format: side });
+    if (!t.place) out.push({ ...own, name: "pan", label: "Pan", full: "Pan", min: -1, max: 1, step: 0.01, value: t.pan, ref: 0, format: side });
     out.push({ ...own, name: "mute", label: "Mute", full: "Mute", min: 0, max: 1, step: 1, value: t.mute ? 1 : 0, ref: 0, format: (v) => (v >= 0.5 ? "Muted" : "Open") });
+  }
+  const place = t.kind === "master" ? { ...LISTENER, ...doc.listener } : { ...PLACE, ...t.place };
+  for (const q of t.kind === "master" ? OF_LISTENER : t.place ? OF_PLACE : []) {
+    const group = t.kind === "master" ? "Listener" : "Room";
+    out.push({ name: q.name, label: q.label, full: `${group}: ${q.label.toLowerCase()}`, group, off: false, min: q.low, max: q.high, log: false, step: q.step, value: place[q.name.split(".")[1] as "x"], ref: q.low < 0 ? 0 : null, format: q.format });
   }
   for (const s of t.sends) {
     const bus = doc.tracks.find((x) => x.id === s.target)?.name ?? "bus";

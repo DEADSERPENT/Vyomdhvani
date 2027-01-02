@@ -1,6 +1,6 @@
 // The second screen: a window of its own for another display, showing one workspace while the main window goes on with its own.
 // It is drawn by the same running interface as the main window, not by a copy of it, so both always show the same work.
-import { AudioLines, Blocks, Gauge, Headphones, Library as LibraryIcon, Orbit, Redo2, Route, SlidersHorizontal, SlidersVertical, Undo2, Waves, type LucideIcon } from "lucide-react";
+import { AudioLines, Blocks, Box, Gauge, Headphones, Library as LibraryIcon, Orbit, Redo2, Route, SlidersHorizontal, SlidersVertical, Undo2, Waves, type LucideIcon } from "lucide-react";
 import { LayoutGroup } from "motion/react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -13,6 +13,7 @@ import { Analyse } from "./Analyse";
 import { ChannelFx } from "./ChannelFx";
 import { ControlBar } from "./Frame";
 import { MixStudio } from "./MixStudio";
+import { Room } from "./Room";
 import { Routing } from "./Routing";
 
 const Spatial = lazy(() => import("../pages/SpatialLab"));
@@ -26,6 +27,7 @@ const VIEWS: { id: SecondView; label: string; icon: LucideIcon }[] = [
   { id: "mixer", label: "Mixer", icon: SlidersVertical },
   { id: "fx", label: "Channel FX", icon: Blocks },
   { id: "routing", label: "Routing", icon: Route },
+  { id: "room", label: "Room", icon: Box },
   { id: "analyse", label: "Analysis", icon: Waves },
   { id: "spatial", label: "Spatial", icon: Orbit },
   { id: "eq", label: "EQ", icon: SlidersHorizontal },
@@ -34,7 +36,7 @@ const VIEWS: { id: SecondView; label: string; icon: LucideIcon }[] = [
   { id: "library", label: "Library", icon: LibraryIcon },
   { id: "devices", label: "Devices", icon: Headphones },
 ];
-const OF_STUDIO: SecondView[] = ["mixer", "fx", "routing", "analyse"];
+const OF_STUDIO: SecondView[] = ["mixer", "fx", "routing", "room", "analyse"];
 /** Whose history undo steps through on this view. */
 const historyOf = (v: SecondView) => (OF_STUDIO.includes(v) ? "studio" : v === "spatial" ? "spatial" : "eq");
 
@@ -54,7 +56,7 @@ function StudioView({ view }: { view: SecondView }) {
   }
   return (
     <div className="h-full p-[8px]"><div className="panel relative h-full overflow-hidden">
-      {view === "mixer" ? <MixStudio doc={doc} /> : view === "fx" ? <ChannelFx doc={doc} /> : view === "routing" ? <Routing doc={doc} /> : <Analyse doc={doc} />}
+      {view === "mixer" ? <MixStudio doc={doc} /> : view === "fx" ? <ChannelFx doc={doc} /> : view === "routing" ? <Routing doc={doc} /> : view === "room" ? <Room doc={doc} /> : <Analyse doc={doc} />}
     </div></div>
   );
 }

@@ -10,3 +10,8 @@ Takes in those runs landed up to 200 ms off. The build from before input monitor
 Two runs of the 12 recorded digital silence (one whole, one from halfway); cause not found. The application now warns when
 a recording ends in more than 2 s of digital silence.
 Shipped build (dist), 30 Dec 2026: one full run, all 12 checks passed, every take 0.00 ms.
+
+2 Jan 2027, takes put together from parts: one full run, all checks passed. Windows interrupted the playback 6 times in the recording
+and 3 times in the loop, for up to 90 ms; every take is within 0.02 ms. What was lost is silent in the take, and the application says so.
+An application killed while recording (three runs): the takes come back at 0.00 ms.
+Digital silence did not happen again and its cause is not found. The application now also warns 2 s into a recording when nothing comes in.

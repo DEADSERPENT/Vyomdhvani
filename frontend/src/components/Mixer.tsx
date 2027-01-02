@@ -189,10 +189,10 @@ function Strip({ doc, t, index, faderH, selected, register, compact, onStrip }: 
       </div>
       <Routing t={t} options={open} onStrip={onStrip} />
       <div className="mx-pan">
-        <Knob
+        {t.place ? <span className="ms-none" title="It is heard from its place in the room (F7)">in the room</span> : <Knob
           label="Pan" value={pan} min={-1} max={1} step={0.01} defaultValue={0} bipolar size={compact ? 26 : 42} inline={compact}
           format={panText} hint="Position in the stereo field. Constant power: 3 dB down at the centre." onChange={setPan}
-        />
+        />}
       </div>
       <div className="mx-ms">
         <MuteKey t={t} />

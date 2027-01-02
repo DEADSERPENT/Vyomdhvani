@@ -30,6 +30,7 @@ fn session(name: &str, track_gain: f64) -> Session {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

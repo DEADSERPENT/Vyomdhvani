@@ -781,6 +781,109 @@ fn glide_yaw(cur: f32, target: f32, k: f32) -> f32 {
     next
 }
 
+// ---------------------------------------------------------------- one moving object
+
+/// A head model that many objects share, since loading one takes far longer than a block of audio may. It must not be used by two
+/// threads at once (the SDK then gives numbers that are none), so each renderer has its own.
+#[derive(Clone)]
+pub struct Head {
+    session: Arc<Session>,
+    rate: u32,
+    which: usize,
+}
+
+/// Which head model is chosen now: the address of its file, 0 for the built-in one.
+fn chosen() -> usize {
+    selected().map_or(0, |s| Arc::as_ptr(&s) as usize)
+}
+
+impl Head {
+    pub fn new(sample_rate: u32) -> Result<Self, String> {
+        let which = chosen();
+        Ok(Self {
+            session: Session::new(sample_rate)?,
+            rate: sample_rate,
+            which,
+        })
+    }
+
+    /// Whether it is the one that is chosen now.
+    pub fn is_chosen(&self) -> bool {
+        self.which == chosen()
+    }
+}
+
+/// Two points around a listener, each at its own direction, which may be another one in every block: the two sides of an object.
+pub struct Ears {
+    session: Arc<Session>,
+    fx: [Handle; 2],
+    mono: Planar,
+    out: Planar,
+}
+
+unsafe impl Send for Ears {}
+
+impl Ears {
+    pub fn new(head: &Head) -> Result<Self, String> {
+        let (session, sample_rate) = (head.session.clone(), head.rate);
+        let make = || unsafe {
+            session
+                .api
+                .binaural_create(session.ctx, session.hrtf, sample_rate as i32, FRAME as i32)
+        };
+        let first = make()?;
+        let second = match make() {
+            Ok(h) => h,
+            Err(e) => {
+                let mut first = first;
+                unsafe { session.api.binaural_release(&mut first) };
+                return Err(e);
+            }
+        };
+        Ok(Self {
+            session,
+            fx: [first, second],
+            mono: Planar::new(1),
+            out: Planar::new(2),
+        })
+    }
+
+    /// Put `input`, a block of one point, into `out` as it is heard from `azimuth_deg` (clockwise from the front) and `elevation_deg`.
+    pub fn add(
+        &mut self,
+        point: usize,
+        azimuth_deg: f64,
+        elevation_deg: f64,
+        input: &[f32; FRAME],
+        out: &mut [[f32; 2]; FRAME],
+    ) {
+        self.mono.data[0].copy_from_slice(input);
+        let dir = direction(azimuth_deg.to_radians(), elevation_deg);
+        let (mut a, mut b) = (self.mono.ipl(), self.out.ipl());
+        unsafe {
+            self.session.api.binaural_apply(
+                self.fx[point & 1],
+                self.session.hrtf,
+                dir,
+                &mut a,
+                &mut b,
+            )
+        };
+        for (k, o) in out.iter_mut().enumerate() {
+            o[0] += self.out.data[0][k];
+            o[1] += self.out.data[1][k];
+        }
+    }
+}
+
+impl Drop for Ears {
+    fn drop(&mut self) {
+        for h in &mut self.fx {
+            unsafe { self.session.api.binaural_release(h) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

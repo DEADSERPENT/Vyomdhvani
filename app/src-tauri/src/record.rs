@@ -8,7 +8,7 @@
 use crate::align::{self, Delays, Follow, Stamps};
 use crate::monitor::{output_now, Monitor, Mouth};
 use crate::state::AppState;
-use crate::studio::{prepare_file, StudioDto, Take, RATE};
+use crate::studio::{prepare_file, Part, StudioDto, Take, RATE};
 use audio_output_wasapi::{
     open_capture_stream, qpc_now_100ns, CaptureHandle, CapturePacket, CaptureSink, CaptureSource,
 };
@@ -60,15 +60,18 @@ struct ManifestTake {
     file: PathBuf,
 }
 
+/// From each of these timeline frames on, a take is used from that frame of it on. More than one where the playback slipped.
+type Places = Vec<(u64, u64)>;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Manifest {
     at: u64,
     takes: Vec<ManifestTake>,
     #[serde(default)]
     shape: Option<Shape>,
-    /// For each take, how many frames of it come before `at`, as far as it is known.
+    /// For each take, where it belongs, as far as it is known.
     #[serde(default)]
-    skips: Vec<u64>,
+    places: Vec<Places>,
 }
 
 impl Manifest {
@@ -122,6 +125,8 @@ struct Running {
     capture: usize,
     /// The longest the capture thread had slept at a break in its input, 100 ns units.
     late_at_loss: Arc<AtomicU64>,
+    /// Capture time of the last packet that was not digital silence; before any, when the input was opened.
+    sounded: Arc<AtomicU64>,
 }
 
 pub struct Recording {
@@ -141,7 +146,7 @@ pub struct Recording {
     manifest: Option<PathBuf>,
     shape: Option<Shape>,
     /// What the manifest says of where the takes begin, and when that was last looked at.
-    noted: (Vec<u64>, std::time::Instant),
+    noted: (Vec<Places>, std::time::Instant),
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -152,6 +157,8 @@ pub struct TakeStatus {
     pub dropped: u64,
     /// How long the capture thread had slept when input was lost, in milliseconds (0 while nothing is lost).
     pub late_ms: f32,
+    /// How long nothing at all has come in, in milliseconds. A working input always has some noise.
+    pub silent_ms: f32,
     pub error: Option<String>,
 }
 
@@ -210,6 +217,7 @@ struct Lane {
     count: usize,
     peak: Arc<AtomicU32>,
     late_at_loss: Arc<AtomicU64>,
+    sounded: Arc<AtomicU64>,
     /// The track is heard while it records.
     mouth: Option<Mouth>,
 }
@@ -246,6 +254,9 @@ fn distribute(lanes: &mut [Lane], scratch: &mut [f32], channels: usize, p: Captu
             }
         }
         lane.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
+        if peak > 0.0 {
+            lane.sounded.store(p.qpc_100ns, Ordering::Relaxed);
+        }
     }
 }
 
@@ -360,6 +371,7 @@ impl Recording {
                             .map_err(|e| format!("cannot record to {}: {e}", path.display()))?;
                         let peak = Arc::new(AtomicU32::new(0));
                         let late_at_loss = Arc::new(AtomicU64::new(0));
+                        let sounded = Arc::new(AtomicU64::new(qpc_now_100ns()));
                         let running = Running {
                             plan: ManifestTake {
                                 track: arm.track,
@@ -370,6 +382,7 @@ impl Recording {
                             peak: peak.clone(),
                             capture: index,
                             late_at_loss: late_at_loss.clone(),
+                            sounded: sounded.clone(),
                         };
                         tx.send((running, writer)).map_err(|e| e.to_string())?;
                         lanes.push(Lane {
@@ -378,6 +391,7 @@ impl Recording {
                             count,
                             peak,
                             late_at_loss,
+                            sounded,
                             mouth,
                         });
                     }
@@ -408,7 +422,7 @@ impl Recording {
                 at,
                 takes: takes.iter().map(|t| t.plan.clone()).collect(),
                 shape,
-                skips: Vec::new(),
+                places: Vec::new(),
             };
             doc.write(m)?;
         }
@@ -446,10 +460,11 @@ impl Recording {
         self.delays = delays;
     }
 
-    /// How many frames of each take come before the start of the recording.
-    fn skips(&self, readings: &[align::Reading], output: Option<&str>) -> Vec<u64> {
+    /// Where each take belongs.
+    fn places(&self, readings: &[align::Reading], output: Option<&str>) -> Vec<Places> {
         let at = self.at as f64 / RATE as f64;
         let usual = output.and_then(|o| self.delays.output.get(o).copied());
+        let frame = |s: f64| (s.max(0.0) * RATE as f64).round() as u64;
         self.takes
             .iter()
             .map(|t| {
@@ -457,36 +472,48 @@ impl Recording {
                 let input = &self.captures[t.capture].device_name;
                 let air = output.and_then(|o| self.delays.air.get(&Delays::key(o, input)));
                 let air = air.copied().unwrap_or(0.0);
-                align::into_take(readings, stamps, at, air)
-                    .or_else(|| {
-                        let began = stamps.secs_into(self.began as f64 / 1e7)?;
-                        Some(began + usual.unwrap_or(0.0) + air)
-                    })
-                    .map_or(0, |s| (s.max(0.0) * RATE as f64).round() as u64)
+                let found = align::places(readings, stamps, at, air);
+                if found.is_empty() {
+                    let began = stamps.secs_into(self.began as f64 / 1e7);
+                    let into = began.map_or(0.0, |b| b + usual.unwrap_or(0.0) + air);
+                    return vec![(self.at, frame(into))];
+                }
+                found
+                    .iter()
+                    .map(|p| (frame(p.timeline), frame(p.into)))
+                    .collect()
             })
             .collect()
     }
 
-    /// Keep where the takes begin beside them, so that a run that is killed puts them back in the same place.
+    /// Keep where the takes belong beside them, so that a run that is killed puts them back in the same place.
     pub fn note_place(&mut self) {
         self.noted.1 = std::time::Instant::now();
         let Some(m) = &self.manifest else { return };
         let readings = self.follow.as_ref().map(Follow::readings);
         let output = self.follow.as_ref().map(|f| f.output());
-        let skips = self.skips(&readings.unwrap_or_default(), output);
-        let moved = |(a, b): (&u64, &u64)| a.abs_diff(*b) > RATE as u64 / 5_000;
-        if skips.len() == self.noted.0.len() && !skips.iter().zip(&self.noted.0).any(moved) {
+        let places = self.places(&readings.unwrap_or_default(), output);
+        let near = |a: u64, b: u64| a.abs_diff(b) <= RATE as u64 / 5_000;
+        let same = |a: &Places, b: &Places| {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(x, y)| near(x.0, y.0) && near(x.1, y.1))
+        };
+        if places.len() == self.noted.0.len()
+            && places.iter().zip(&self.noted.0).all(|(a, b)| same(a, b))
+        {
             return;
         }
         let doc = Manifest {
             at: self.at,
             takes: self.takes.iter().map(|t| t.plan.clone()).collect(),
             shape: self.shape,
-            skips: skips.clone(),
+            places: places.clone(),
         };
         // the last one written still stands when this fails
         if doc.write(m).is_ok() {
-            self.noted.0 = skips;
+            self.noted.0 = places;
         }
     }
 
@@ -500,7 +527,7 @@ impl Recording {
 
     pub fn status(&mut self) -> RecordStatus {
         self.gather_stamps();
-        if self.noted.1.elapsed().as_secs() >= 2 {
+        if self.noted.1.elapsed().as_secs() >= 1 {
             self.note_place();
         }
         RecordStatus {
@@ -515,6 +542,9 @@ impl Recording {
                     peak: f32::from_bits(t.peak.swap(0, Ordering::Relaxed)),
                     dropped: t.stats.dropped_frames(),
                     late_ms: t.late_at_loss.load(Ordering::Relaxed) as f32 / 10_000.0,
+                    silent_ms: qpc_now_100ns().saturating_sub(t.sounded.load(Ordering::Relaxed))
+                        as f32
+                        / 10_000.0,
                     error: t.stats.error().or_else(|| self.captures[t.capture].error()),
                 })
                 .collect(),
@@ -540,16 +570,25 @@ impl Recording {
         let heard = align::heard_at(&readings, at_secs);
         let late = heard.map(|h| h - self.began as f64 / 1e7);
         let learned = output.clone().zip(late);
-        if let Some(s) = align::slipped(&readings) {
-            warnings.push(format!(
-                "Playback slipped by {:.0} ms while recording. Check the timing of the take around there",
-                s * 1e3
-            ));
+        let slips = align::slips(&readings);
+        if let Some(first) = slips.first() {
+            let most = slips.iter().map(|s| s.1.abs()).fold(0.0, f64::max);
+            let (min, sec) = ((first.0 / 60.0) as u64, first.0 % 60.0);
+            warnings.push(match slips.len() {
+                1 => format!(
+                    "Windows interrupted the playback for {:.0} ms at {min}:{sec:04.1}. The take is in time before and after it",
+                    most * 1e3
+                ),
+                n => format!(
+                    "Windows interrupted the playback {n} times, first at {min}:{sec:04.1}, for up to {:.0} ms. The take is in time between them",
+                    most * 1e3
+                ),
+            });
         }
-        let skips = self.skips(&readings, output.as_deref());
+        let places = self.places(&readings, output.as_deref());
         let reports = self.worker.stop()?;
         let mut takes = Vec::new();
-        for ((running, report), skip) in self.takes.iter().zip(reports).zip(skips) {
+        for ((running, report), places) in self.takes.iter().zip(reports).zip(places) {
             if let Some(e) = &report.error {
                 warnings.push(format!("{}: {e}", running.plan.name));
             }
@@ -577,8 +616,7 @@ impl Recording {
             read_files(
                 &running.plan,
                 &report.files,
-                self.at,
-                skip,
+                &places,
                 &mut takes,
                 &mut warnings,
             );
@@ -615,16 +653,16 @@ pub struct Finished {
     pub learned: Option<(String, f64)>,
 }
 
-/// Read a take's files and place them one after another, leaving out the first `skip` frames.
+/// Read a take's files, which follow one another, and put each where `places` says.
 fn read_files(
     plan: &ManifestTake,
     files: &[PathBuf],
-    at: u64,
-    mut skip: u64,
+    places: &[(u64, u64)],
     takes: &mut Vec<Take>,
     warnings: &mut Vec<String>,
 ) {
-    let mut start = at;
+    // the frame of the take the file begins with
+    let mut first = 0u64;
     for file in files {
         // a file with no audio in it (stopped at once) has nothing to place
         if std::fs::metadata(file).is_ok_and(|m| m.len() <= audio_encode::HEADER_LEN as u64) {
@@ -633,17 +671,26 @@ fn read_files(
         match prepare_file(&file.to_string_lossy()) {
             Ok(audio) => {
                 let length = audio.samples.len() as u64 / audio.channels.max(1) as u64;
-                let offset = skip.min(length);
-                skip -= offset;
-                if length > offset {
+                let mut parts = Vec::new();
+                for (k, &(start, from)) in places.iter().enumerate() {
+                    let to = places.get(k + 1).map_or(u64::MAX, |n| from + (n.0 - start));
+                    let (a, b) = (from.max(first), to.min(first + length));
+                    if a < b {
+                        parts.push(Part {
+                            start: start + (a - from),
+                            offset: a - first,
+                            length: b - a,
+                        });
+                    }
+                }
+                first += length;
+                if !parts.is_empty() {
                     takes.push(Take {
                         track: plan.track.clone(),
                         name: plan.name.clone(),
                         audio,
-                        start,
-                        offset,
+                        parts,
                     });
-                    start += length - offset;
                 }
             }
             Err(e) => warnings.push(format!(
@@ -680,8 +727,13 @@ pub fn recover_takes(manifest: &Path) -> CmdResult<Option<Finished>> {
             .map(|k| audio_record::segment_path(&plan.file, k))
             .take_while(|p| p.is_file())
             .collect();
-        let skip = doc.skips.get(k).copied().unwrap_or(0);
-        read_files(plan, &files, doc.at, skip, &mut takes, &mut warnings);
+        let places = doc.places.get(k).cloned().unwrap_or_default();
+        let places = if places.is_empty() {
+            vec![(doc.at, 0)]
+        } else {
+            places
+        };
+        read_files(plan, &files, &places, &mut takes, &mut warnings);
     }
     Ok(Some(Finished {
         at: doc.at,
@@ -1010,6 +1062,7 @@ pub fn finish_on_exit(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::align::find;
     use crate::studio::{Op, Studio};
     use audio_output_wasapi::{open_stream, StreamOptions};
 
@@ -1086,7 +1139,7 @@ mod tests {
                 file,
             }],
             shape: None,
-            skips: vec![],
+            places: vec![],
         };
         std::fs::write(&manifest, serde_json::to_string(&doc).unwrap()).unwrap();
 
@@ -1114,11 +1167,29 @@ mod tests {
 
         // what came before the start is left out, also when that is more than the first file
         let mut placed = doc;
-        placed.skips = vec![1_300];
+        let parts = |m: &Path| -> Vec<Vec<(u64, u64, u64)>> {
+            let takes = recover_takes(m).unwrap().unwrap().takes;
+            let one = |t: &Take| {
+                t.parts
+                    .iter()
+                    .map(|p| (p.start, p.offset, p.length))
+                    .collect()
+            };
+            takes.iter().map(one).collect()
+        };
+        placed.places = vec![vec![(480, 1_300)]];
         placed.write(&manifest).unwrap();
-        let done = recover_takes(&manifest).unwrap().unwrap();
-        let at: Vec<_> = done.takes.iter().map(|t| (t.start, t.offset)).collect();
-        assert_eq!(at, [(480, 300), (1_180, 0)]);
+        assert_eq!(
+            parts(&manifest),
+            [vec![(480, 300, 700)], vec![(1_180, 0, 500)]]
+        );
+        // the playback stopped for 200 frames at frame 800, which is in the second file
+        placed.places = vec![vec![(480, 1_300), (800, 1_820)]];
+        placed.write(&manifest).unwrap();
+        assert_eq!(
+            parts(&manifest),
+            [vec![(480, 300, 320), (800, 820, 180)], vec![(980, 0, 500)]]
+        );
         assert!(recover_takes(&dir.join("none.json")).unwrap().is_none());
 
         // discarded: forgotten, with the audio still where it was recorded
@@ -1146,8 +1217,11 @@ mod tests {
                 fingerprint: None,
                 samples: samples.collect(),
             },
-            start,
-            offset,
+            parts: vec![Part {
+                start,
+                offset,
+                length: frames as u64 - offset,
+            }],
         }
     }
 
@@ -1213,6 +1287,69 @@ mod tests {
             .unwrap();
         assert_eq!(notes.len(), 1);
         assert_eq!(s.dto().tracks, before);
+    }
+
+    /// The playback stopped for 4,000 frames at frame 70,000 of the timeline: what was caught meanwhile belongs nowhere.
+    #[test]
+    fn a_slip_of_the_playback_keeps_both_sides_in_place() {
+        let slipped = |track: &str, at: u64| {
+            let mut t = numbered(track, at, 500, 0, 150_000);
+            t.parts = vec![
+                Part {
+                    start: at,
+                    offset: 500,
+                    length: 70_000 - at,
+                },
+                Part {
+                    start: 70_000,
+                    offset: 74_500 - at,
+                    length: 75_500 + at,
+                },
+            ];
+            t
+        };
+        let check = |s: &Studio, at: u64, f: u64| {
+            let late = if f < 70_000 { 0 } else { 4_000 };
+            assert_eq!(heard(s, f), (f - at + 500 + late) as f32, "at {f}");
+        };
+        let shapes = [
+            None,
+            Some(Shape::Punch {
+                start: 60_000,
+                end: 100_000,
+            }),
+            Some(Shape::Loop {
+                start: 48_000,
+                end: 96_000,
+            }),
+        ];
+        for shape in shapes {
+            let (mut s, track) = with_a_song();
+            if shape.is_none() {
+                s = Studio::new();
+            }
+            let at = 48_000;
+            s.add_recording(vec![slipped(&track, at)], at, shape)
+                .unwrap();
+            if matches!(shape, Some(Shape::Loop { .. })) {
+                // the whole take that plays is the second: show the first
+                let first = s.dto().playlists[1].id.clone();
+                s.do_op(
+                    serde_json::from_value(serde_json::json!({
+                        "op": "comp", "track": track, "from": first, "start": 48_000, "end": 96_000
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+            }
+            for f in [60_001, 69_700, 70_300, 95_000] {
+                check(&s, at, f);
+            }
+            // at the seam one crosses over into the other
+            let mid = heard(&s, 70_000);
+            assert!((22_400.0..26_600.0).contains(&mid), "{shape:?}: {mid}");
+            s.undo().unwrap();
+        }
     }
 
     #[test]
@@ -1390,7 +1527,7 @@ mod tests {
                 at: 4_800,
                 takes,
                 shape: None,
-                skips: vec![],
+                places: vec![],
             })
             .unwrap(),
         )
@@ -1590,7 +1727,7 @@ mod tests {
         let lengths: Vec<u64> = done
             .takes
             .iter()
-            .map(|t| t.audio.samples.len() as u64 / t.audio.channels as u64 - t.offset)
+            .map(|t| t.parts.iter().map(|p| p.length).sum())
             .collect();
         println!(
             "take lengths in frames: {lengths:?} ({:.0} expected)",
@@ -1606,5 +1743,173 @@ mod tests {
         studio.add_takes(done.takes).unwrap();
         assert_eq!(clips(&studio).len(), 4);
         assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    }
+
+    /// A real song is played and recorded back from the output while the computer is kept busy, and every quarter of a second of
+    /// the take is looked up in the song. `VYOM_DEVICE=Realtek VYOM_SONG=<wav, 48 kHz> VYOM_RUNS=6 VYOM_BUSY=32 cargo test --release
+    /// -p vyomdhvani-app dropouts_bench -- --ignored --nocapture`. Played 46 dB down.
+    #[test]
+    #[ignore = "opens an audio device and keeps every core busy"]
+    fn dropouts_bench() {
+        let var = |n: &str, or: u64| {
+            let v = std::env::var(n).ok().and_then(|s| s.parse().ok());
+            v.unwrap_or(or)
+        };
+        let (runs, busy, secs) = (
+            var("VYOM_RUNS", 3),
+            var("VYOM_BUSY", 0),
+            var("VYOM_SECS", 10),
+        );
+        let song = prepare_file(&std::env::var("VYOM_SONG").expect("set VYOM_SONG")).unwrap();
+        let mono = |x: &[f32], ch: usize| -> Vec<f32> {
+            x.chunks_exact(ch)
+                .map(|f| f.iter().sum::<f32>() / ch as f32)
+                .collect()
+        };
+        let music = mono(&song.samples, song.channels);
+        let mut studio = Studio::new();
+        studio.import(vec![song], None).unwrap();
+        let id = studio
+            .dto()
+            .tracks
+            .iter()
+            .find(|t| t.kind == session_model::TrackKind::Audio)
+            .unwrap()
+            .id
+            .clone();
+        studio
+            .do_op(
+                serde_json::from_value(serde_json::json!({"op":"setTrack","id":id,"gainDb":-46}))
+                    .unwrap(),
+            )
+            .unwrap();
+        let mut engine = audio_engine::Engine::new(audio_engine::SinkKind::Device(
+            std::env::var("VYOM_DEVICE").ok(),
+        ));
+        engine.load_timeline(studio.live()).unwrap();
+        let quit = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let load: Vec<_> = (0..busy)
+            .map(|_| {
+                let q = quit.clone();
+                std::thread::spawn(move || {
+                    let mut v = vec![1u64; 1 << 18];
+                    while !q.load(Ordering::Relaxed) {
+                        for i in 0..v.len() {
+                            v[i] = v[(i * 7919) & 0x3ffff]
+                                .wrapping_mul(6364136223846793005)
+                                .wrapping_add(i as u64);
+                        }
+                    }
+                })
+            })
+            .collect();
+        let dir = scratch("dropouts");
+        let at = var("VYOM_AT", 20) * RATE as u64;
+        for run in 0..runs {
+            let arm = Arm {
+                track: None,
+                input: Some(LOOPBACK.into()),
+                first: 0,
+                channels: 2,
+            };
+            let mut rec =
+                Recording::start(vec![(arm, "A".into())], at, &dir, None, None, vec![]).unwrap();
+            let _ = engine.pause();
+            engine.seek(at as f64 / RATE as f64).unwrap();
+            rec.follow(
+                engine.tap().and_then(|t| Follow::start(t).ok()),
+                Delays::default(),
+            );
+            let under = engine.status().unwrap().underruns;
+            engine.play().unwrap();
+            rec.mark_start();
+            // where the take would go if the application were killed then
+            let mut live = Vec::new();
+            for k in 1..=secs * 10 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                rec.status();
+                if k % 10 == 0 {
+                    let now = rec.follow.as_ref().unwrap().readings();
+                    live.push((now.len(), rec.places(&now, None).remove(0)));
+                }
+            }
+            let readings = rec.follow.as_ref().unwrap().readings();
+            let dropped = rec.takes[0].stats.dropped_frames();
+            let stamps = rec.stamps[0].1.clone();
+            let under = engine.status().unwrap().underruns - under;
+            let _ = engine.pause();
+            let done = rec.stop().unwrap();
+            println!(
+                "run {run}: lost {dropped} frames, underruns {under}, parts {:?}, warnings {:?}",
+                done.takes.iter().map(|t| &t.parts).collect::<Vec<_>>(),
+                done.warnings
+            );
+            for (k, (n, p)) in live.iter().enumerate() {
+                let p: Vec<_> = p
+                    .iter()
+                    .map(|(t, f)| {
+                        let t = (*t - at) as f64;
+                        format!("{:.2}:{:.1}", t / 48e3, (*f as f64 - t) / 48.0)
+                    })
+                    .collect();
+                println!("   after {} s, {n} readings: {}", k + 1, p.join(" "));
+            }
+            let base = readings.first().map_or(0.0, |r| r.heard - r.timeline);
+            println!(
+                "   readings {:?}",
+                readings
+                    .iter()
+                    .map(|r| format!(
+                        "{}/{:.2}:{:+.1}",
+                        r.run,
+                        r.timeline,
+                        (r.heard - r.timeline - base) * 1e3
+                    ))
+                    .collect::<Vec<_>>()
+            );
+            let mut last = f64::NAN;
+            for (t, z) in &stamps.seen {
+                if last.is_nan() || (z - last).abs() > 0.004 {
+                    println!(
+                        "   stamp at {:.2}: zero {:+.1} ms",
+                        t - stamps.seen[0].0,
+                        (z - stamps.seen[0].1) * 1e3
+                    );
+                    last = *z;
+                }
+            }
+            let (mut shown, mut worst, mut silent) = (String::new(), 0.0f64, 0);
+            // the take as it is on the timeline
+            let mut whole: Vec<f32> = Vec::new();
+            for t in &done.takes {
+                let x = mono(&t.audio.samples, t.audio.channels);
+                for p in &t.parts {
+                    whole.resize((p.start - at) as usize, 0.0);
+                    whole.extend(&x[p.offset as usize..(p.offset + p.length) as usize]);
+                }
+            }
+            for (k, x) in whole.chunks_exact(12_000).enumerate() {
+                let from = at + k as u64 * 12_000;
+                if x.iter().all(|s| *s == 0.0) {
+                    silent += 1;
+                    shown += " silent";
+                    continue;
+                }
+                let a = from as usize - 24_000;
+                match find(x, &music[a..(a + 60_000).min(music.len())]) {
+                    Some(j) => {
+                        let late = (24_000.0 - j as f64) / 48.0;
+                        worst = worst.max(late.abs());
+                        shown += &format!(" {late:.1}");
+                    }
+                    None => shown += " ?",
+                }
+            }
+            println!("   off, ms, each 250 ms:{shown}\n   worst {worst:.1} ms, {silent} silent");
+        }
+        quit.store(true, Ordering::Relaxed);
+        load.into_iter().for_each(|l| l.join().unwrap());
+        drop(engine);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

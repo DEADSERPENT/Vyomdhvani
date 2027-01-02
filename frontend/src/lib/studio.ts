@@ -34,10 +34,13 @@ export interface StudioTrack {
   strip?: StudioStrip;
   /** Set while the track is frozen: it plays its worked-out sound and cannot be changed. */
   frozen?: string | null;
+  /** Where it is in the room. Without one it is in the stereo field, where its pan has it. */
+  place?: Place | null;
   clips: StudioClip[];
 }
 
 import type { RackInsert } from "./effects";
+import type { Listener, Place, Standing } from "./space";
 import type { Modulator } from "./modulation";
 import { patternSecs, type Recipe } from "./instruments";
 
@@ -214,6 +217,8 @@ export interface StudioDoc {
   playlists: StudioPlaylist[];
   notes: string;
   automation: StudioLane[];
+  listener?: Listener;
+  standings?: Standing[];
   /** The loop range in session frames, when one is set. */
   loopRange: [number, number] | null;
   end: number;
@@ -243,6 +248,13 @@ export type StudioOp =
   | { op: "setStrip"; id: string; strip: StudioStrip }
   /** Several lanes at once, as one pass of recording leaves them. */
   | { op: "lanes"; lanes: { track: string; param: string; points: LanePoint[] }[] }
+  /** Put a channel somewhere in the room, or with null take it out again. */
+  | { op: "setPlace"; id: string; place: Place | null }
+  | { op: "setListener"; listener: Listener }
+  | { op: "standingSave"; name?: string | null; id?: string | null; all: boolean; frame: number }
+  | { op: "standingGo"; id: string; frame: number; glide: number }
+  | { op: "standingRename"; id: string; name: string }
+  | { op: "standingRemove"; id: string }
   | { op: "removeTrack"; id: string }
   | { op: "tempo"; bpm: number; numerator: number; denominator: number }
   | { op: "addBus"; name?: string | null; fx?: BusFx | null }
@@ -350,8 +362,11 @@ export interface RecordStatus {
   /** The frame recording started at, and how long it is so far. */
   at: number;
   frames: number;
-  takes: { track: string | null; peak: number; dropped: number; error: string | null }[];
+  takes: { track: string | null; peak: number; dropped: number; silentMs: number; error: string | null }[];
 }
+
+/** The first take nothing at all has come in on for two seconds. A working input always has some noise. */
+export const silentTake = (takes: RecordStatus["takes"]) => takes.find((t) => t.silentMs > 2000);
 
 export interface Recorded {
   studio: StudioDoc;

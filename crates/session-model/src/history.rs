@@ -87,6 +87,12 @@ pub enum Command {
     SetScenes {
         scenes: Vec<Scene>,
     },
+    SetListener {
+        listener: crate::space::Listener,
+    },
+    SetStandings {
+        standings: Vec<crate::space::Standing>,
+    },
     SetPlayback {
         playback: Playback,
     },
@@ -118,12 +124,14 @@ impl Command {
             Command::SetPlaylists { .. } => "SetPlaylists",
             Command::SetGroups { .. } => "SetGroups",
             Command::SetScenes { .. } => "SetScenes",
+            Command::SetListener { .. } => "SetListener",
+            Command::SetStandings { .. } => "SetStandings",
             Command::SetPlayback { .. } => "SetPlayback",
             Command::Batch { .. } => "Batch",
         }
     }
 
-    pub const NAMES: [&'static str; 21] = [
+    pub const NAMES: [&'static str; 23] = [
         "SetMeta",
         "InsertMedia",
         "RemoveMedia",
@@ -143,6 +151,8 @@ impl Command {
         "SetPlaylists",
         "SetGroups",
         "SetScenes",
+        "SetListener",
+        "SetStandings",
         "SetPlayback",
         "Batch",
     ];
@@ -161,6 +171,8 @@ impl Command {
                 | Command::SetMarkers { .. }
                 | Command::SetGroups { .. }
                 | Command::SetScenes { .. }
+                | Command::SetListener { .. }
+                | Command::SetStandings { .. }
                 | Command::SetPlayback { .. }
         )
     }
@@ -350,6 +362,12 @@ pub fn apply(s: &mut Session, cmd: &Command) -> Result<Command, String> {
         }),
         Command::SetScenes { scenes } => Ok(Command::SetScenes {
             scenes: std::mem::replace(&mut s.scenes, scenes.clone()),
+        }),
+        Command::SetListener { listener } => Ok(Command::SetListener {
+            listener: std::mem::replace(&mut s.listener, *listener),
+        }),
+        Command::SetStandings { standings } => Ok(Command::SetStandings {
+            standings: std::mem::replace(&mut s.standings, standings.clone()),
         }),
         Command::SetPlayback { playback } => Ok(Command::SetPlayback {
             playback: std::mem::replace(&mut s.playback, playback.clone()),

@@ -20,6 +20,7 @@ fn track(id: &str, kind: TrackKind) -> Track {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

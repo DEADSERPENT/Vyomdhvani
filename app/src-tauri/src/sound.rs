@@ -365,6 +365,7 @@ impl Studio {
                     output: t.output.clone(),
                     sends: t.sends.clone(),
                     clips: vec![clip],
+                    place: t.place.clone(),
                     ..blank(tid.clone(), format!("{} bounce", t.name))
                 },
             },
@@ -386,7 +387,10 @@ impl Studio {
         let mut lanes = s.automation.len();
         for l in s.automation.iter().filter(|l| l.target.track == id) {
             let p = l.target.param.as_str();
-            if ["gain", "pan", "mute"].contains(&p) || p.starts_with("send.") {
+            if ["gain", "pan", "mute"].contains(&p)
+                || p.starts_with("send.")
+                || p.starts_with("space.")
+            {
                 commands.push(Command::InsertLane {
                     index: lanes,
                     lane: Lane {
@@ -428,6 +432,7 @@ fn blank(id: String, name: String) -> Track {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

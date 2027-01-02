@@ -259,6 +259,21 @@ export const HELP: HelpTopic[] = [
     ],
   },
   {
+    id: "room",
+    group: "Studio",
+    title: "The room in the Studio",
+    page: "studio",
+    related: ["automation", "mixing"],
+    body: [
+      "Press F7 in the Studio, or choose Room, to put channels around the listener. Switch a channel on and drag it: the plan shows the room from above, and the strip under it shows the height. 3D shows the same room to walk around. Distances are in metres, and the list shows the angle, the height and the distance the listener hears.",
+      "A channel in the room is heard from there instead of from its pan. It gets quieter with distance, by 6 dB each time the distance doubles unless Falloff says otherwise, and the air takes its highs away. Size and Spread make it wider, Directivity and Facing turn it towards or away from the listener, and Doppler bends its pitch as it passes.",
+      "To make it move, choose Orbit, or Draw and draw the way it goes. The path fills the loop range, or the whole work when no range is set. You can also play in Touch or Latch and move it by hand. Every move is automation, so the lanes under the track show it and can be edited.",
+      "The listener can walk and turn too. Stays with the head keeps a channel at its side however the listener turns. Turn the room, on the listener, takes everything else round in a circle.",
+      "Positions keeps places to listen from, and whole arrangements of the room, under a name. A click goes there at once; with a time chosen, everything glides there from the playhead on, and the move is written into the automation.",
+      "Exports to headphones hear the room as you do. On the Export page add a stereo, 5.1, 7.1 or 7.1.4 render, or turn on your own speaker array, and each channel goes to the speakers around it while the rest of the mix stays in the front pair.",
+    ],
+  },
+  {
     id: "routing",
     group: "Studio",
     title: "Routing in the Studio",

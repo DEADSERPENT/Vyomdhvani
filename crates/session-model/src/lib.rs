@@ -25,6 +25,7 @@ pub mod modulation;
 pub mod rack;
 pub mod recovery;
 pub mod scenes;
+pub mod space;
 mod strip;
 mod validate;
 
@@ -84,6 +85,12 @@ pub struct Session {
     /// The loop range in session frames, when one is set. Saved with the work; it is a transport setting, not an edit, so it has no undo step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_range: Option<(u64, u64)>,
+    /// Where the listener is and which way they look.
+    #[serde(default, skip_serializing_if = "space::Listener::is_default")]
+    pub listener: space::Listener,
+    /// Places to listen from and ways the room can stand, kept under a name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub standings: Vec<space::Standing>,
     /// The single-chain playback workspace: what a v1 session held.
     #[serde(default)]
     pub playback: Playback,
@@ -117,6 +124,8 @@ impl Session {
             markers: Vec::new(),
             playlists: Vec::new(),
             loop_range: None,
+            listener: space::Listener::default(),
+            standings: Vec::new(),
             playback: Playback::default(),
         }
     }
@@ -242,6 +251,9 @@ pub struct Track {
     /// audio; it is worked out again when the session is opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen: Option<String>,
+    /// Where the track is in the room. Without it, it is panned between left and right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<space::Place>,
 }
 
 fn two() -> u16 {

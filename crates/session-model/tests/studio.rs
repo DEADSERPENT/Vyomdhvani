@@ -30,6 +30,7 @@ fn session() -> Session {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

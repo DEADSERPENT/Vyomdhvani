@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barFrames, barTicks, beatFrames, fmtBars, fmtClock, fmtSpan, laneValue, nextClip, overviewBucket, peakRange, snapFrame, timeTicks, type StudioDoc } from "./studio";
+import { barFrames, barTicks, beatFrames, fmtBars, fmtClock, fmtSpan, laneValue, nextClip, overviewBucket, peakRange, silentTake, snapFrame, timeTicks, type StudioDoc } from "./studio";
 
 const doc = (over: Partial<StudioDoc> = {}): StudioDoc => ({
   name: "T", sampleRate: 48_000, tracks: [], groups: [], scenes: [], media: [], tempo: [{ frame: 0, bpm: 120, numerator: 4, denominator: 4 }], markers: [], playlists: [], notes: "", automation: [], loopRange: null, end: 0,
@@ -95,5 +95,13 @@ describe("automation lanes", () => {
     expect(laneValue(pts, 150)).toBeCloseTo(-5, 9);
     expect(laneValue(pts, 250)).toBe(0);
     expect(laneValue(pts, 9999)).toBe(6);
+  });
+});
+
+describe("recording", () => {
+  it("tells an input that gives nothing from one that is quiet", () => {
+    const take = (track: string, silentMs: number) => ({ track, peak: 0, dropped: 0, silentMs, error: null });
+    expect(silentTake([take("a", 40), take("b", 1900)])).toBeUndefined();
+    expect(silentTake([take("a", 40), take("b", 2100)])?.track).toBe("b");
   });
 });

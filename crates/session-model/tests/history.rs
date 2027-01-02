@@ -31,6 +31,7 @@ fn track(id: &str, kind: TrackKind) -> Track {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -544,7 +545,7 @@ fn random_command(r: &mut Rng, s: &Session, n: &mut u64) -> Command {
         notes: String::new(),
         sample_rate: 48_000,
     };
-    match r.below(21) {
+    match r.below(23) {
         0 => Command::SetMeta {
             name: format!("name{}", r.below(50)),
             notes: format!("note{}", r.below(9)),
@@ -737,6 +738,22 @@ fn random_command(r: &mut Rng, s: &Session, n: &mut u64) -> Command {
                     active: true,
                 })
                 .collect(),
+        },
+        21 => Command::SetStandings {
+            standings: (0..r.below(3))
+                .map(|k| {
+                    let all = r.below(2) == 0;
+                    session_model::space::stand(s, format!("v{k}"), format!("Spot {k}"), all, 0)
+                })
+                .collect(),
+        },
+        20 => Command::SetListener {
+            listener: session_model::space::Listener {
+                x: r.below(200) as f64 - 100.0,
+                // past the end of the range now and then
+                yaw: r.below(8000) as f64 - 4000.0,
+                ..Default::default()
+            },
         },
         16 => Command::SetPlayback {
             playback: Playback {

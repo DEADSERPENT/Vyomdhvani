@@ -90,6 +90,8 @@ enum Kind {
     },
     Hull {
         tris: Vec<Tri>,
+        /// For each imaginary speaker, the real ones around it, which share what it would play.
+        around: Vec<Vec<usize>>,
     },
 }
 
@@ -146,7 +148,8 @@ impl Panner {
         }
 
         // Height or depth: triangulate the speakers' convex hull. Imaginary speakers at the zenith and
-        // nadir close the hull when the real ones do not surround the listener; their gain is dropped.
+        // nadir close the hull when the real ones do not surround the listener; the speakers around each share its sound,
+        // as in ITU-R BS.2127, so that a source can pass overhead.
         if !speakers.iter().any(|&(_, e)| e >= 50.0) {
             dirs.push([0.0, 1.0, 0.0]);
         }
@@ -168,10 +171,22 @@ impl Panner {
                     .into(),
             );
         }
+        let around = (n..dirs.len())
+            .map(|v| {
+                let mut near: Vec<usize> = (tris.iter())
+                    .filter(|t| t.idx.contains(&v))
+                    .flat_map(|t| t.idx)
+                    .filter(|&i| i < n)
+                    .collect();
+                near.sort_unstable();
+                near.dedup();
+                near
+            })
+            .collect();
         Ok(Self {
             dirs,
             real: n,
-            kind: Kind::Hull { tris },
+            kind: Kind::Hull { tris, around },
         })
     }
 
@@ -247,7 +262,7 @@ impl Panner {
                     _ => self.one_hot_into(self.nearest(p), out),
                 }
             }
-            Kind::Hull { tris } => {
+            Kind::Hull { tris, around } => {
                 let mut best: Option<(f64, &Tri, V3)> = None;
                 for t in tris {
                     let g = [
@@ -268,8 +283,13 @@ impl Panner {
                 }
                 out[..self.real].fill(0.0);
                 for (slot, &si) in tri.idx.iter().enumerate() {
+                    let g = g[slot].max(0.0);
                     if si < self.real {
-                        out[si] = g[slot].max(0.0);
+                        out[si] += g;
+                    } else {
+                        let near = &around[si - self.real];
+                        let each = g / (near.len().max(1) as f64).sqrt();
+                        near.iter().for_each(|&i| out[i] += each);
                     }
                 }
                 let norm = out[..self.real].iter().map(|x| x * x).sum::<f64>().sqrt();
@@ -410,6 +430,17 @@ pub fn render_layout(
     speakers: &[Speaker],
     opts: &RenderOptions,
 ) -> Result<AudioBuffer, String> {
+    render_layout_with(input, None, speakers, opts)
+}
+
+/// The same, with what is already meant for each main speaker added: `feeds` has a channel for every one of them, in the order of
+/// `speakers`, and as many frames as `input`. Trims, delays and bass management are for these too.
+pub fn render_layout_with(
+    input: &AudioBuffer,
+    feeds: Option<&[f32]>,
+    speakers: &[Speaker],
+    opts: &RenderOptions,
+) -> Result<AudioBuffer, String> {
     if speakers.is_empty() {
         return Err("the layout has no speakers".into());
     }
@@ -444,6 +475,9 @@ pub fn render_layout(
             .map(|s| (s.azimuth_deg, s.elevation_deg))
             .collect::<Vec<_>>(),
     )?;
+    if feeds.is_some_and(|f| f.len() != input.frames() * mains.len()) {
+        return Err("what is meant for the speakers does not have the length of the mix".into());
+    }
     let rate = input.spec.sample_rate as f64;
     let positions = layout.positions();
     let in_ch = input.spec.channels;
@@ -484,6 +518,9 @@ pub fn render_layout(
     let mut split: Vec<Lr4> = (0..in_ch)
         .map(|_| Lr4::new(input.spec.sample_rate, opts.crossover_hz.clamp(20.0, 400.0)))
         .collect();
+    let mut split_feeds: Vec<Lr4> = (0..mains.len())
+        .map(|_| Lr4::new(input.spec.sample_rate, opts.crossover_hz.clamp(20.0, 400.0)))
+        .collect();
     let bass_w = if full_range_channels > 0 {
         1.0 / (full_range_channels as f64).sqrt()
     } else {
@@ -518,6 +555,20 @@ pub fn render_layout(
             for &(m, g) in &routes[c] {
                 let o = (t + main_delay[m]) * out_ch + mains[m].output;
                 out[o] += (hi * g * main_trim[m]) as f32;
+            }
+        }
+        if let Some(f) = feeds {
+            for (m, x) in f[t * mains.len()..(t + 1) * mains.len()].iter().enumerate() {
+                let x = if x.is_finite() { *x as f64 } else { 0.0 };
+                let hi = if manage {
+                    let (lo, hi) = split_feeds[m].tick(x);
+                    bass += lo * bass_w;
+                    hi
+                } else {
+                    x
+                };
+                let o = (t + main_delay[m]) * out_ch + mains[m].output;
+                out[o] += (hi * main_trim[m]) as f32;
             }
         }
         if !subs.is_empty() && bass != 0.0 {
@@ -569,6 +620,34 @@ pub fn limit_true_peak_in_place(buf: &mut AudioBuffer, ceiling_db: f64) {
 mod tests {
     use super::*;
     use audio_types::ChannelLayout;
+
+    #[test]
+    fn a_source_passes_overhead_without_stopping_at_one_side() {
+        let p = Panner::new(&dirs_71_4()).unwrap();
+        // straight above, all four above play alike
+        let top = p.gains(0.0, 90.0);
+        assert!(top[7..].iter().all(|g| (g - 0.5).abs() < 1e-9), "{top:?}");
+        // from the back over the head to the front: always the same power, no steps, and always on towards the front
+        let (mut last, mut ahead) = (p.gains(180.0, 0.0), -1.0);
+        for k in 1..=360 {
+            let el = k as f64 / 2.0;
+            let g = match el <= 90.0 {
+                true => p.gains(180.0, el),
+                false => p.gains(0.0, 180.0 - el),
+            };
+            assert!((power(&g) - 1.0).abs() < 1e-9);
+            let step = (g.iter().zip(&last))
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f64::max);
+            assert!(step < 0.04, "a step of {step} at {el}");
+            let y: f64 = (g.iter().zip(dirs_71_4()))
+                .map(|(g, (a, e))| g * a.to_radians().cos() * e.to_radians().cos())
+                .sum();
+            assert!(y >= ahead - 0.35, "{y} after {ahead} at {el}");
+            (last, ahead) = (g, y.max(ahead));
+        }
+        assert!((last[2] - 1.0).abs() < 1e-9);
+    }
 
     fn main_spk(name: &str, az: f64, el: f64, out: usize) -> Speaker {
         Speaker {
@@ -658,7 +737,7 @@ mod tests {
         // faces; accepting every triangle of every coplanar quad would give more.
         for (name, layout) in [("cube", cube()), ("7.1.4", dirs_71_4()), ("dome25", dome())] {
             let p = Panner::new(&layout).unwrap();
-            let Kind::Hull { tris } = &p.kind else {
+            let Kind::Hull { tris, .. } = &p.kind else {
                 panic!("{name} is not a hull")
             };
             let points = p.dirs.len();

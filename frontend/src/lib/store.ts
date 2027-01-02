@@ -8,7 +8,7 @@ import { friendlyError, isDeviceUnavailable } from "./errors";
 import { applyPreset, type EqPreset } from "./eqPresets";
 import { cloneFx } from "./fxDefaults";
 import { emptyHistory, recordEdit, redoStep, undoStep, type History, type Snapshot } from "./history";
-import { afterClip, barFrames, findClip, snapFrame, type ArmSetting, type Ear, type MonitorStatus, type RecordInput, type Recorded, type RecordMode, type RecordShape, type RecordStatus, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
+import { afterClip, barFrames, findClip, silentTake, snapFrame, type ArmSetting, type Ear, type MonitorStatus, type RecordInput, type Recorded, type RecordMode, type RecordShape, type RecordStatus, type StudioDoc, type StudioOp, type StudioRecoveryInfo } from "./studio";
 import { mergeItems, sanitiseItems, type LibraryItem } from "./library";
 import { formatDiagnostics } from "./diagnostics";
 import { defaultSessionName, type AbMatch, type BackupItem, type RecoveryInfo, type TemplateItem, SESSION_FORMAT, SESSION_VERSION, isProject, PROJECT_EXTENSION, projectFileName, type ProjectLoad, type SessionDoc, type StemImport, type StemSet } from "./session";
@@ -29,7 +29,7 @@ import type {
 
 const PAGE_IDS = ["bench", "library", "studio", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings"] as const;
 /** The workspaces the second screen can show. */
-export type SecondView = "mixer" | "fx" | "routing" | "analyse" | "spatial" | "eq" | "dsp" | "mastering" | "library" | "devices";
+export type SecondView = "mixer" | "fx" | "routing" | "room" | "analyse" | "spatial" | "eq" | "dsp" | "mastering" | "library" | "devices";
 export type PageId = (typeof PAGE_IDS)[number];
 
 export type ReduceMotion = "system" | "on" | "off";
@@ -85,7 +85,7 @@ export interface ExportJob {
 export interface ExportRender {
   id: string;
   name: string;
-  kind: "current" | "stereo" | "5.1" | "7.1";
+  kind: "current" | "stereo" | "5.1" | "7.1" | "7.1.4";
   format: ExportFormat;
   /** "src" or a rate in Hz. */
   rate: string;
@@ -96,6 +96,7 @@ export const RENDER_PRESETS: Record<string, Omit<ExportRender, "id" | "enabled">
   master: { name: "Master", kind: "current", format: "float32", rate: "src" },
   surround51: { name: "5.1 render", kind: "5.1", format: "pcm24", rate: "48000" },
   surround71: { name: "7.1 render", kind: "7.1", format: "pcm24", rate: "48000" },
+  surround714: { name: "7.1.4 room render", kind: "7.1.4", format: "pcm24", rate: "48000" },
   stereo: { name: "Stereo render", kind: "stereo", format: "pcm24", rate: "48000" },
   flac: { name: "FLAC copy", kind: "current", format: "flac24", rate: "src" },
 };
@@ -656,6 +657,11 @@ async function startRecording() {
     const next = await bridge.recordStatus().catch(() => null);
     if (!next || !store.get().recording) return;
     const round = shape?.kind === "loop" ? shape.end - shape.start : 0;
+    const dead = silentTake(next.takes), before = silentTake(store.get().recording!.takes);
+    if (dead && !before) {
+      const name = store.get().studio?.tracks.find((t) => t.id === dead.track)?.name ?? "the new track";
+      notify(`Nothing is coming in on ${name}. Check that the input is connected and not muted.`, "error");
+    }
     store.set({ recording: next, studioCursor: next.at + (round ? next.frames % round : next.frames) });
     // the range is cut out exactly afterwards, so a little more than it is recorded
     if (shape?.kind === "punch" && next.at + next.frames > shape.end + doc.sampleRate * 0.4 && !recordBusy) void actions.toggleRecord();

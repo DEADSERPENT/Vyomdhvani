@@ -8,6 +8,7 @@ import { SoundBrowser } from "../components/SoundBrowser";
 import { GroupKey } from "../components/Groups";
 import { AddBusKey, Mixer } from "../components/Mixer";
 import { MixStudio } from "../components/MixStudio";
+import { Room } from "../components/Room";
 import { Routing } from "../components/Routing";
 import { ScenesKey } from "../components/Scenes";
 import { Takes } from "../components/Takes";
@@ -17,7 +18,7 @@ import { AUTO_MODES } from "../lib/ride";
 import { actions, notify, store, useStore, remember, remembered } from "../lib/store";
 import { bridge } from "../services/audioBridge";
 import {
-  channelChoices, findClip, fmtBars, fmtClock, fmtSpan, barFrames, GRIDS, mediaName, nextClip, RECORD_MODES, type GridKind, type StudioClip, type StudioDoc, type StudioTrack,
+  channelChoices, findClip, fmtBars, fmtClock, fmtSpan, barFrames, GRIDS, mediaName, nextClip, RECORD_MODES, type GridKind, type StudioClip, type StudioDoc, type StudioTrack, silentTake,
 } from "../lib/studio";
 
 /** Where the playhead is, in bars and as a clock: the engine's position while it plays the timeline, else the placed cursor. */
@@ -286,6 +287,7 @@ function RecordKey() {
   const armed = useStore((s) => Object.keys(s.armed).length);
   const rate = useStore((s) => s.studio?.sampleRate ?? 48000);
   const lost = rec?.takes.some((t) => t.dropped > 0 || t.error) ?? false;
+  const silent = rec ? silentTake(rec.takes) : undefined;
   const mode = useStore((s) => s.recordMode), shape = useStore((s) => s.recordShape);
   const round = rec && shape?.kind === "loop" ? Math.floor(rec.frames / (shape.end - shape.start)) + 1 : 0;
   return (<>
@@ -295,10 +297,10 @@ function RecordKey() {
     <button
       type="button" className={`btn btn-sm ${rec ? "btn-signal" : "btn-danger"}`} aria-pressed={!!rec} disabled={!rec && armed === 0}
       onClick={() => void actions.toggleRecord()} aria-label={rec ? "Stop recording" : "Record"}
-      title={rec ? (lost ? "Stop recording. Some audio has been lost; see the message after stopping." : "Stop recording") : armed ? `Record on the armed tracks: ${RECORD_MODES.find((m) => m.id === mode)?.hint}` : "Arm a track (R) to record"}
+      title={rec ? (silent ? "Stop recording. An input is completely silent." : lost ? "Stop recording. Some audio has been lost; see the message after stopping." : "Stop recording") : armed ? `Record on the armed tracks: ${RECORD_MODES.find((m) => m.id === mode)?.hint}` : "Arm a track (R) to record"}
     >
       <Circle size={10} fill="currentColor" aria-hidden />
-      {rec ? <><span className="num max-[1799px]:hidden">{fmtClock(rec.frames, rate).slice(0, -4)}</span>{round ? <span className="num">Take {round}</span> : null}{lost ? " !" : ""}</> : <span className="max-[1799px]:hidden">Record</span>}
+      {rec ? <><span className="num max-[1799px]:hidden">{fmtClock(rec.frames, rate).slice(0, -4)}</span>{round ? <span className="num">Take {round}</span> : null}{lost || silent ? " !" : ""}</> : <span className="max-[1799px]:hidden">Record</span>}
     </button>
   </>);
 }
@@ -407,11 +409,11 @@ export default function Studio() {
   type Dock = "editor" | "mixer" | "takes" | "sounds" | "none";
   const [dock, setDock] = useState<Dock>(() => { const v = remembered("studio.dockMode", remembered("studio.dock", true) === false ? "none" : "mixer"); return v === "editor" || v === "takes" || v === "sounds" || v === "none" ? v : "mixer"; });
   // the workspaces of the Studio: the timeline, the full-size mixer, and the routing matrix
-  type View = "arrange" | "mix" | "routing" | "analyse";
-  const [view, setView] = useState<View>(() => { const v = remembered("studio.view", "arrange"); return v === "mix" || v === "routing" || v === "analyse" ? v : "arrange"; });
+  type View = "arrange" | "mix" | "routing" | "room" | "analyse";
+  const [view, setView] = useState<View>(() => { const v = remembered("studio.view", "arrange"); return v === "mix" || v === "routing" || v === "room" || v === "analyse" ? v : "arrange"; });
   useEffect(() => { remember("studio.view", view); }, [view]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "F3") { e.preventDefault(); setView((v) => (v === "mix" ? "arrange" : "mix")); } else if (e.key === "F4" && !e.altKey) { e.preventDefault(); setView((v) => (v === "routing" ? "arrange" : "routing")); } else if (e.key === "F6") { e.preventDefault(); setView((v) => (v === "analyse" ? "arrange" : "analyse")); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "F3") { e.preventDefault(); setView((v) => (v === "mix" ? "arrange" : "mix")); } else if (e.key === "F4" && !e.altKey) { e.preventDefault(); setView((v) => (v === "routing" ? "arrange" : "routing")); } else if (e.key === "F6") { e.preventDefault(); setView((v) => (v === "analyse" ? "arrange" : "analyse")); } else if (e.key === "F7") { e.preventDefault(); setView((v) => (v === "room" ? "arrange" : "room")); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -512,7 +514,7 @@ export default function Studio() {
     <InspectorPage ctl={view !== "arrange" ? { ...ctl, mode: "collapsible", open: false } : ctl} aside={<>{found ? <ClipInspector doc={doc} clip={found.clip} track={found.track} /> : pickedTrack ? <TrackPanel doc={doc} track={pickedTrack} /> : <Summary doc={doc} />}<Markers doc={doc} /></>}>
       <div className="flex min-h-0 min-w-0 flex-col gap-[4px]">
         <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1" role="toolbar" aria-label="Studio tools">
-          <Segmented id="studio-view" value={view} onChange={setView} options={[{ value: "arrange", label: "Arrange", hint: "The timeline (F3)" }, { value: "mix", label: "Mix", hint: "The full-size mixer (F3)" }, { value: "routing", label: "Routing", hint: "What goes where: outputs, sends and sidechains (F4)" }, { value: "analyse", label: "Analyse", hint: "Spectrum, suggestions, matching and masking (F6)" }]} />
+          <Segmented id="studio-view" value={view} onChange={setView} options={[{ value: "arrange", label: "Arrange", hint: "The timeline (F3)" }, { value: "mix", label: "Mix", hint: "The full-size mixer (F3)" }, { value: "routing", label: "Routing", hint: "What goes where: outputs, sends and sidechains (F4)" }, { value: "room", label: "Room", hint: "Put tracks around the listener and move them (F7)" }, { value: "analyse", label: "Analyse", hint: "Spectrum, suggestions, matching and masking (F6)" }]} />
           {view === "arrange" && <>
           <Segmented
             id="tool" value={tool} onChange={setTool}
@@ -554,6 +556,8 @@ export default function Studio() {
         </div>
         {view === "routing" ? (
           <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{audio.length === 0 ? <EmptyStudio /> : <Routing doc={doc} />}</Panel>
+        ) : view === "room" ? (
+          <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{audio.length === 0 ? <EmptyStudio /> : <Room doc={doc} />}</Panel>
         ) : view === "analyse" ? (
           <Panel className="min-h-0 flex-1" bodyClass="relative min-h-0 overflow-hidden p-0">{doc.end === 0 ? <EmptyStudio /> : <Analyse doc={doc} />}</Panel>
         ) : view === "mix" ? (

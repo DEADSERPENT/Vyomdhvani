@@ -30,6 +30,7 @@ fn session(id: &str, name: &str, gain: f64) -> Session {
         colour: Some("#ff5a36".into()),
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),

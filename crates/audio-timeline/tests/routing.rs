@@ -34,6 +34,7 @@ fn channel(id: String, kind: TrackKind) -> Track {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Strip::default(),

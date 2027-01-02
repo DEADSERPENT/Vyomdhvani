@@ -208,6 +208,14 @@ impl ModeDto {
         }
     }
 
+    /// The layout an export is made for. 7.1.4 is for what has a place in the room: nothing is spread to it from stereo.
+    pub fn export_layout(&self) -> Option<ChannelLayout> {
+        match self {
+            Self::Upmix { layout, .. } if layout == "7.1.4" => Some(ChannelLayout::Surround714),
+            _ => self.surround_layout(),
+        }
+    }
+
     /// Checks that cannot be expressed in the type.
     pub fn validate(&self) -> Result<(), String> {
         if let Self::Space3d {

@@ -80,6 +80,7 @@ fn fresh_session(name: &str) -> Session {
         colour: None,
         folder: None,
         frozen: None,
+        place: None,
         output: None,
         sends: vec![],
         strip: Default::default(),
@@ -177,9 +178,60 @@ pub struct Take {
     pub track: Option<String>,
     pub name: String,
     pub audio: Prepared,
+    /// What of the file is used, and where: in order, and more than one where the playback slipped while recording.
+    pub parts: Vec<Part>,
+}
+
+/// A stretch of a recorded file and its place on the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
     pub start: u64,
-    /// Frames at the start of the file that were captured before the transport started.
+    /// The first frame of the file that is used.
     pub offset: u64,
+    pub length: u64,
+}
+
+impl Take {
+    /// The clips that play it, crossing over where one part goes on from another.
+    fn clips(&self, media: &str) -> Vec<Clip> {
+        use session_model::comp::SEAM;
+        let f = &self.audio;
+        let frames = (f.samples.len() / f.channels.max(1)) as u64;
+        let avail = frames.min((f.frames as u128 * RATE as u128 / f.rate.max(1) as u128) as u64);
+        let mut out: Vec<Clip> = Vec::new();
+        for p in &self.parts {
+            let mut c = Clip {
+                id: String::new(),
+                media: media.into(),
+                start: p.start,
+                offset: p.offset,
+                length: p.length.min(avail.saturating_sub(p.offset)),
+                gain_db: 0.0,
+                fade_in: 0,
+                fade_out: 0,
+                mute: false,
+                reversed: false,
+            };
+            if c.length == 0 {
+                continue;
+            }
+            if let Some(b) = out.last_mut() {
+                // both read on past the seam, where there is audio to do it
+                let over = SEAM.min(b.length / 2).min(c.length / 2);
+                let over = over.min(c.offset).min(avail - (b.offset + b.length));
+                if b.start + b.length == c.start && over > 0 {
+                    b.length += over;
+                    b.fade_out = over * 2;
+                    c.start -= over;
+                    c.offset -= over;
+                    c.length += over;
+                    c.fade_in = over * 2;
+                }
+            }
+            out.push(c);
+        }
+        out
+    }
 }
 
 /// One edit, as the interface sends it.
@@ -187,9 +239,16 @@ pub struct Take {
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Op {
     #[serde(rename_all = "camelCase")]
-    Split { clip: String, at: u64 },
+    Split {
+        clip: String,
+        at: u64,
+    },
     #[serde(rename_all = "camelCase")]
-    Trim { clip: String, start: u64, end: u64 },
+    Trim {
+        clip: String,
+        start: u64,
+        end: u64,
+    },
     #[serde(rename_all = "camelCase")]
     Move {
         clip: String,
@@ -203,9 +262,14 @@ pub enum Op {
         track: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
-    Delete { clip: String },
+    Delete {
+        clip: String,
+    },
     #[serde(rename_all = "camelCase")]
-    Gain { clip: String, db: f64 },
+    Gain {
+        clip: String,
+        db: f64,
+    },
     #[serde(rename_all = "camelCase")]
     Fades {
         clip: String,
@@ -213,13 +277,21 @@ pub enum Op {
         fade_out: u64,
     },
     #[serde(rename_all = "camelCase")]
-    Mute { clip: String, mute: bool },
+    Mute {
+        clip: String,
+        mute: bool,
+    },
     /// Play a clip the other way round.
     #[serde(rename_all = "camelCase")]
-    Reverse { clip: String },
+    Reverse {
+        clip: String,
+    },
     /// Play a track from a finished take of its clips and its strip, or go back to working it out.
     #[serde(rename_all = "camelCase")]
-    Freeze { id: String, on: bool },
+    Freeze {
+        id: String,
+        on: bool,
+    },
     #[serde(rename_all = "camelCase")]
     Crossfade {
         first: String,
@@ -227,7 +299,9 @@ pub enum Op {
         length: u64,
     },
     #[serde(rename_all = "camelCase")]
-    AddTrack { name: Option<String> },
+    AddTrack {
+        name: Option<String>,
+    },
     #[serde(rename_all = "camelCase")]
     SetTrack {
         id: String,
@@ -243,8 +317,43 @@ pub enum Op {
         id: String,
         strip: Box<session_model::Strip>,
     },
+    /// Where a track or bus is in the room; `None` takes it out of the room, and its pan is used again.
     #[serde(rename_all = "camelCase")]
-    RemoveTrack { id: String },
+    SetPlace {
+        id: String,
+        place: Option<session_model::space::Place>,
+    },
+    /// Where the listener is and which way they look.
+    #[serde(rename_all = "camelCase")]
+    SetListener {
+        listener: session_model::space::Listener,
+    },
+    /// Keep where the listener is at a frame, or with `all` where everything is, under a name or over one that is there.
+    StandingSave {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        id: Option<String>,
+        all: bool,
+        frame: u64,
+    },
+    /// Go there at once, or from a frame on over `glide` frames.
+    StandingGo {
+        id: String,
+        frame: u64,
+        glide: u64,
+    },
+    StandingRename {
+        id: String,
+        name: String,
+    },
+    StandingRemove {
+        id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    RemoveTrack {
+        id: String,
+    },
     #[serde(rename_all = "camelCase")]
     Tempo {
         bpm: f64,
@@ -258,10 +367,15 @@ pub enum Op {
         fx: Option<BusFx>,
     },
     #[serde(rename_all = "camelCase")]
-    RemoveBus { id: String },
+    RemoveBus {
+        id: String,
+    },
     /// Where a track's signal goes: a bus, or `None` for the master.
     #[serde(rename_all = "camelCase")]
-    SetRoute { id: String, output: Option<String> },
+    SetRoute {
+        id: String,
+        output: Option<String>,
+    },
     /// Create a send to a bus, or change the one there is.
     #[serde(rename_all = "camelCase")]
     SetSend {
@@ -271,7 +385,10 @@ pub enum Op {
         pre_fader: Option<bool>,
     },
     #[serde(rename_all = "camelCase")]
-    RemoveSend { id: String, target: String },
+    RemoveSend {
+        id: String,
+        target: String,
+    },
     /// The points of one automation lane; no points removes the lane.
     #[serde(rename_all = "camelCase")]
     Lane {
@@ -281,7 +398,9 @@ pub enum Op {
     },
     /// Several lanes at once, as one pass of recording leaves them.
     #[serde(rename_all = "camelCase")]
-    Lanes { lanes: Vec<LaneEdit> },
+    Lanes {
+        lanes: Vec<LaneEdit>,
+    },
     #[serde(rename_all = "camelCase")]
     AddMarker {
         name: Option<String>,
@@ -299,9 +418,14 @@ pub enum Op {
         end: Option<u64>,
     },
     #[serde(rename_all = "camelCase")]
-    RenameMarker { id: String, name: String },
+    RenameMarker {
+        id: String,
+        name: String,
+    },
     #[serde(rename_all = "camelCase")]
-    RemoveMarker { id: String },
+    RemoveMarker {
+        id: String,
+    },
     /// Put channels together: through a new bus, under a new VCA, or linked.
     #[serde(rename_all = "camelCase")]
     GroupNew {
@@ -323,7 +447,9 @@ pub enum Op {
     },
     /// Take a VCA or a link away. The sound stays: a VCA hands its level to its members.
     #[serde(rename_all = "camelCase")]
-    GroupRemove { id: String },
+    GroupRemove {
+        id: String,
+    },
     /// Keep the mixer as it stands under a new name, or under the scene `id`.
     #[serde(rename_all = "camelCase")]
     SceneSave {
@@ -332,27 +458,51 @@ pub enum Op {
     },
     /// Bring a scene back.
     #[serde(rename_all = "camelCase")]
-    SceneRecall { id: String },
+    SceneRecall {
+        id: String,
+    },
     #[serde(rename_all = "camelCase")]
-    SceneRename { id: String, name: String },
+    SceneRename {
+        id: String,
+        name: String,
+    },
     #[serde(rename_all = "camelCase")]
-    SceneRemove { id: String },
+    SceneRemove {
+        id: String,
+    },
     /// The colour of a track, `#rrggbb`; its clips are drawn in it. `None` returns the track to its own colour.
     #[serde(rename_all = "camelCase")]
-    Colour { id: String, colour: Option<String> },
+    Colour {
+        id: String,
+        colour: Option<String>,
+    },
     /// Put a track in the folder of a bus (it only groups them in the arrangement; the audio goes where its output says), or take it out.
     #[serde(rename_all = "camelCase")]
-    Folder { id: String, folder: Option<String> },
+    Folder {
+        id: String,
+        folder: Option<String>,
+    },
     /// The notes kept with the session.
     #[serde(rename_all = "camelCase")]
-    Notes { text: String },
+    Notes {
+        text: String,
+    },
     /// A new version of a track: what it holds now is kept under the old one, and the new one starts as a copy of it.
     #[serde(rename_all = "camelCase")]
-    PlaylistNew { track: String, name: Option<String> },
+    PlaylistNew {
+        track: String,
+        name: Option<String>,
+    },
     #[serde(rename_all = "camelCase")]
-    PlaylistSwitch { track: String, id: String },
+    PlaylistSwitch {
+        track: String,
+        id: String,
+    },
     #[serde(rename_all = "camelCase")]
-    PlaylistDelete { track: String, id: String },
+    PlaylistDelete {
+        track: String,
+        id: String,
+    },
     /// Use a range of another version in the one the track plays. A take is never changed: the first part used starts a
     /// version made up of parts, the comp, and the ones after go into it.
     #[serde(rename_all = "camelCase")]
@@ -477,6 +627,7 @@ impl Studio {
                     colour: Some(colour.into()),
                     folder: None,
                     frozen: None,
+                    place: None,
                     output: None,
                     sends: vec![],
                     strip: Default::default(),
@@ -572,42 +723,31 @@ impl Studio {
             ]);
         }
         self.rev += 1;
-        /// One file of a take: its place in what was recorded, and where in the file that is.
-        struct Piece {
-            media: String,
-            from: u64,
-            offset: u64,
-            length: u64,
-        }
-        let mut by_track: Vec<(String, Vec<Piece>)> = Vec::new();
+        // what was recorded on each track, counted from the start of the recording
+        let mut by_track: Vec<(String, Vec<Clip>)> = Vec::new();
         let mut media = Vec::new();
         for t in takes {
-            let f = t.audio;
-            let frames = (f.samples.len() / f.channels.max(1)) as u64;
-            let avail = (f.frames as u128 * RATE as u128 / f.rate.max(1) as u128) as u64;
-            let length = frames.min(avail).saturating_sub(t.offset);
-            if length == 0 {
+            let mid = self.fresh_id("m");
+            let mut clips = t.clips(&mid);
+            if clips.is_empty() {
                 continue;
             }
-            let mid = self.fresh_id("m");
+            clips
+                .iter_mut()
+                .for_each(|c| c.start = c.start.saturating_sub(at));
+            let f = t.audio;
             self.live
                 .lock()
                 .media
                 .insert_frames(&mid, audio_timeline::stereo(f.channels, &f.samples));
             media.push(Command::InsertMedia {
                 index: s.media.len() + media.len(),
-                media: f.media(mid.clone()),
+                media: f.media(mid),
             });
-            let piece = Piece {
-                media: mid,
-                from: t.start.saturating_sub(at),
-                offset: t.offset,
-                length,
-            };
             let track = t.track.unwrap_or_default();
             match by_track.iter_mut().find(|(id, _)| *id == track) {
-                Some((_, v)) => v.push(piece),
-                None => by_track.push((track, vec![piece])),
+                Some((_, v)) => v.append(&mut clips),
+                None => by_track.push((track, clips)),
             }
         }
         // new clip ids, never one the session or this recording has used
@@ -617,28 +757,6 @@ impl Studio {
             last = id[2..].parse().unwrap_or(last + 1);
             id
         };
-        // the clips that play what was recorded in `a..b` (counted from the start of the recording) from `start` on
-        let cut =
-            |pieces: &[Piece], a: u64, b: u64, start: u64, new_id: &mut dyn FnMut() -> String| {
-                pieces
-                    .iter()
-                    .filter_map(|p| {
-                        let (x, y) = (a.max(p.from), b.min(p.from + p.length));
-                        (x < y).then(|| Clip {
-                            id: new_id(),
-                            media: p.media.clone(),
-                            start: start + (x - a),
-                            offset: p.offset + (x - p.from),
-                            length: y - x,
-                            gain_db: 0.0,
-                            fade_in: 0,
-                            fade_out: 0,
-                            mute: false,
-                            reversed: false,
-                        })
-                    })
-                    .collect::<Vec<Clip>>()
-            };
         let mut commands = Vec::new();
         let mut playlists = s.playlists.clone();
         let mut notes = Vec::new();
@@ -650,16 +768,15 @@ impl Studio {
                 .iter()
                 .find(|t| t.id == *track)
                 .ok_or("there is no such track")?;
-            let total = pieces.iter().map(|p| p.from + p.length).max().unwrap_or(0);
+            let total = pieces.iter().map(|p| p.start + p.length).max().unwrap_or(0);
             let base = start - at; // where the range begins in the recording
                                    // everything recorded in one time round, laid over the clips the track had
                                    // with `own`, under ids of its own, as another version
             let mut pass = |k: u64, clips: &[Clip], own: bool| {
                 let from = base + k * (end - start);
                 let to = (from + end - start).min(total);
-                let whole = cut(pieces, 0, total, 0, &mut new_id);
                 // read past the range on both sides so the seams cross over
-                let mut new = comp::section(&whole, from, to, &mut new_id);
+                let mut new = comp::section(pieces, from, to, &mut new_id);
                 for c in &mut new {
                     let early = from.saturating_sub(c.start);
                     let late = c.start.saturating_sub(from);
@@ -793,8 +910,11 @@ impl Studio {
                 track: Some(track.into()),
                 name: audio.name.clone(),
                 audio,
-                start,
-                offset: 0,
+                parts: vec![Part {
+                    start,
+                    offset: 0,
+                    length: frames,
+                }],
             };
             start += frames;
             take
@@ -811,14 +931,15 @@ impl Studio {
         let mut media_count = self.live.lock().session.media.len();
         let mut made: Vec<(String, String)> = Vec::new();
         for t in takes {
-            let (mid, cid) = (self.fresh_id("m"), self.fresh_id("c"));
-            let f = t.audio;
-            let frames = (f.samples.len() / f.channels.max(1)) as u64;
-            let avail = (f.frames as u128 * RATE as u128 / f.rate.max(1) as u128) as u64;
-            let length = frames.min(avail).saturating_sub(t.offset);
-            if length == 0 {
+            let mid = self.fresh_id("m");
+            let mut clips = t.clips(&mid);
+            if clips.is_empty() {
                 continue;
             }
+            for c in &mut clips {
+                c.id = self.fresh_id("c");
+            }
+            let f = t.audio;
             let audio = audio_timeline::stereo(f.channels, &f.samples);
             self.live.lock().media.insert_frames(&mid, audio);
             commands.push(Command::InsertMedia {
@@ -835,18 +956,6 @@ impl Studio {
                 },
             });
             media_count += 1;
-            let clip = Clip {
-                id: cid,
-                media: mid,
-                start: t.start,
-                offset: t.offset,
-                length,
-                gain_db: 0.0,
-                fade_in: 0,
-                fade_out: 0,
-                mute: false,
-                reversed: false,
-            };
             // the armed track, or the new track already made for this take's earlier file
             let wanted = t.track.clone().or_else(|| {
                 made.iter()
@@ -858,13 +967,14 @@ impl Studio {
                     .iter_mut()
                     .find(|x| x.id == id && x.kind == TrackKind::Audio && x.frozen.is_none())
             }) {
-                let index = track.clips.len();
-                track.clips.push(clip.clone());
-                commands.push(Command::InsertClip {
-                    track: track.id.clone(),
-                    index,
-                    clip,
-                });
+                for clip in clips {
+                    commands.push(Command::InsertClip {
+                        track: track.id.clone(),
+                        index: track.clips.len(),
+                        clip: clip.clone(),
+                    });
+                    track.clips.push(clip);
+                }
             } else {
                 let id = self.fresh_id("t");
                 let audio = tracks.iter().filter(|x| x.kind == TrackKind::Audio).count();
@@ -880,10 +990,11 @@ impl Studio {
                     colour: Some(PALETTE[audio % PALETTE.len()].into()),
                     folder: None,
                     frozen: None,
+                    place: None,
                     output: None,
                     sends: vec![],
                     strip: Default::default(),
-                    clips: vec![clip],
+                    clips,
                 };
                 made.push((t.name.clone(), id));
                 commands.push(Command::InsertTrack {
@@ -979,6 +1090,7 @@ impl Studio {
                         colour: Some(PALETTE[audio % PALETTE.len()].into()),
                         folder: None,
                         frozen: None,
+                        place: None,
                         output: None,
                         sends: vec![],
                         strip: Default::default(),
@@ -1053,6 +1165,83 @@ impl Studio {
                     t.strip = *strip;
                     ("Channel strip".into(), linked(s, t))
                 }
+                Op::SetPlace { id, place } => {
+                    let mut t = (s.tracks.iter().find(|t| t.id == id).cloned())
+                        .ok_or_else(|| format!("there is no track {id}"))?;
+                    if t.kind == TrackKind::Master {
+                        return Err("The master is where everything is heard, so it has no place in the room".into());
+                    }
+                    let label = match (&t.place, &place) {
+                        (None, None) => return Ok(()),
+                        (None, _) => "Place in the room",
+                        (_, None) => "Take out of the room",
+                        _ => "Move in the room",
+                    };
+                    // what moved it has nothing left to move
+                    let mut commands = match place {
+                        None => drop_lanes(s, |l| l.track == id && l.param.starts_with("space.")),
+                        Some(_) => vec![],
+                    };
+                    t.place = place;
+                    commands.push(Command::SetTrack { track: t });
+                    (label.into(), Command::Batch { commands })
+                }
+                Op::SetListener { listener } => (
+                    "Move the listener".into(),
+                    Command::SetListener { listener },
+                ),
+                Op::StandingSave {
+                    name,
+                    id,
+                    all,
+                    frame,
+                } => {
+                    use session_model::space::stand;
+                    let mut standings = s.standings.clone();
+                    let name = name.map(|n| n.trim().to_string());
+                    let label = if let Some(id) = id {
+                        let x = (standings.iter_mut().find(|x| x.id == id))
+                            .ok_or("there is no such position")?;
+                        let name = name.unwrap_or_else(|| x.name.clone());
+                        *x = stand(s, id, name, all, frame);
+                        "Update position"
+                    } else {
+                        let kind = if all { "Room" } else { "Listener" };
+                        let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| {
+                            (1..)
+                                .map(|k| format!("{kind} {k}"))
+                                .find(|n| standings.iter().all(|x| x.name != *n))
+                                .unwrap_or_default()
+                        });
+                        let id = id_after(s, "v", self.counter);
+                        standings.push(stand(s, id, name, all, frame));
+                        "Keep position"
+                    };
+                    (label.into(), Command::SetStandings { standings })
+                }
+                Op::StandingGo { id, frame, glide } => {
+                    let x = (s.standings.iter().find(|x| x.id == id))
+                        .ok_or("there is no such position")?;
+                    let commands = session_model::space::go(s, x, frame, glide);
+                    if commands.is_empty() {
+                        return Ok(());
+                    }
+                    (format!("Go to {}", x.name), Command::Batch { commands })
+                }
+                Op::StandingRename { id, name } => {
+                    let mut standings = s.standings.clone();
+                    (standings.iter_mut().find(|x| x.id == id))
+                        .ok_or("there is no such position")?
+                        .name = name.trim().to_string();
+                    let c = Command::SetStandings { standings };
+                    ("Rename position".into(), c)
+                }
+                Op::StandingRemove { id } => {
+                    let mut standings = s.standings.clone();
+                    standings.retain(|x| x.id != id);
+                    let c = Command::SetStandings { standings };
+                    ("Delete position".into(), c)
+                }
                 Op::RemoveTrack { id } => {
                     if s.tracks
                         .iter()
@@ -1108,6 +1297,7 @@ impl Studio {
                         colour: Some(PALETTE[(buses + 4) % PALETTE.len()].into()),
                         folder: None,
                         frozen: None,
+                        place: None,
                         output: None,
                         sends: vec![],
                         strip: fx.map(BusFx::strip).unwrap_or_default(),
@@ -2077,6 +2267,8 @@ impl Studio {
             playlists: s.playlists.clone(),
             notes: s.notes.clone(),
             automation: s.automation.clone(),
+            listener: s.listener,
+            standings: s.standings.clone(),
             loop_range: s.loop_range,
             end,
             can_undo: self.history.can_undo(),
@@ -2292,6 +2484,7 @@ fn group_new(
             colour: Some(PALETTE[(buses + 4) % PALETTE.len()].into()),
             folder: None,
             frozen: None,
+            place: None,
             output,
             sends: vec![],
             strip: Default::default(),
@@ -2457,51 +2650,109 @@ impl Mix {
         self.session.media.iter().any(|m| same(Path::new(&m.path)))
     }
 
+    pub fn sample_rate(&self) -> u32 {
+        self.session.sample_rate
+    }
+
+    /// Whether a track that is heard has a place in the room.
+    pub fn has_places(&self) -> bool {
+        (self.session.tracks.iter()).any(|t| t.place.is_some() && !t.mute)
+    }
+
     /// The master output from the first frame to the end of the last clip and of the repeats and reverb that follow it, at the
-    /// session's rate, in 32-bit float.
+    /// session's rate, in 32-bit float. What has a place is heard from there on headphones.
     pub fn render(
         &self,
         cancel: &std::sync::atomic::AtomicBool,
         progress: &mut dyn FnMut(f32),
     ) -> CmdResult<audio_types::AudioBuffer> {
+        let mut out = audio_types::AudioBuffer::new(audio_types::AudioSpec::new(
+            self.session.sample_rate,
+            audio_types::ChannelLayout::Stereo,
+        ));
+        out.samples = self.render_as(2, cancel, progress, |line, memory, at, block| {
+            line.render_with(&self.media, memory, at, block.as_chunks_mut().0)
+        })?;
+        Ok(out)
+    }
+
+    /// The same for the speakers of a layout: what has a place comes from there, and the rest from the front pair.
+    pub fn render_for(
+        &self,
+        layout: audio_types::ChannelLayout,
+        cancel: &std::sync::atomic::AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> CmdResult<audio_types::AudioBuffer> {
+        let dirs: Vec<_> = (layout.positions().iter())
+            .map(|p| audio_spatial::model::speaker_direction(*p, layout))
+            .map(|d| d.map(|d| (d.azimuth_deg, d.elevation_deg)))
+            .collect();
+        let mut out = audio_types::AudioBuffer::new(audio_types::AudioSpec::new(
+            self.session.sample_rate,
+            layout,
+        ));
+        out.samples = self.render_on(&dirs, [0, 1], cancel, progress)?;
+        Ok(out)
+    }
+
+    /// Interleaved channels for speakers in these directions; `front` are the two that get what has no place.
+    pub fn render_on(
+        &self,
+        speakers: &[Option<(f64, f64)>],
+        front: [usize; 2],
+        cancel: &std::sync::atomic::AtomicBool,
+        progress: &mut dyn FnMut(f32),
+    ) -> CmdResult<Vec<f32>> {
+        let array = audio_timeline::Array::new(speakers)?;
+        self.render_as(
+            array.channels,
+            cancel,
+            progress,
+            |line, memory, at, block| {
+                line.render_speakers(&self.media, memory, at, &array, front, block)
+            },
+        )
+    }
+
+    fn render_as(
+        &self,
+        channels: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+        progress: &mut dyn FnMut(f32),
+        render: impl Fn(&audio_timeline::Timeline, &mut audio_timeline::Memory, u64, &mut [f32]),
+    ) -> CmdResult<Vec<f32>> {
         let line = audio_timeline::Timeline::new(&self.session);
         let clips = line.end();
         let end = line.sound_end();
         let mut memory = audio_timeline::Memory::new();
-        let mut samples: Vec<f32> = Vec::with_capacity(end as usize * 2);
-        let mut block = vec![[0.0f32; 2]; 4096];
+        let mut samples: Vec<f32> = Vec::with_capacity(end as usize * channels);
+        let mut block = vec![0.0f32; 4096 * channels];
         let mut at = 0;
         while at < end {
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
                 return Err("cancelled".into());
             }
-            let n = ((end - at) as usize).min(block.len());
-            line.render_with(&self.media, &mut memory, at, &mut block[..n]);
-            samples.extend(block[..n].iter().flatten());
+            let n = ((end - at) as usize).min(4096);
+            render(&line, &mut memory, at, &mut block[..n * channels]);
+            samples.extend(&block[..n * channels]);
             at += n as u64;
             progress(at as f32 / end as f32);
         }
         // of what follows the last clip, keep what can be heard
         const SILENT: f32 = 1e-5; // -100 dBFS
-        let heard = samples[clips as usize * 2..]
-            .chunks_exact(2)
-            .rposition(|f| f[0].abs().max(f[1].abs()) > SILENT)
+        let heard = samples[clips as usize * channels..]
+            .chunks_exact(channels)
+            .rposition(|f| f.iter().any(|v| v.abs() > SILENT))
             .map_or(0, |k| k + 1);
-        samples.truncate((clips as usize + heard) * 2);
+        samples.truncate((clips as usize + heard) * channels);
         // and let it go gently
         let fade = heard.min(self.session.sample_rate as usize / 50);
-        let from = samples.len() - fade * 2;
-        for (k, f) in samples[from..].chunks_exact_mut(2).enumerate() {
+        let from = samples.len() - fade * channels;
+        for (k, f) in samples[from..].chunks_exact_mut(channels).enumerate() {
             let g = (fade - k) as f32 / (fade + 1) as f32;
-            f[0] *= g;
-            f[1] *= g;
+            f.iter_mut().for_each(|v| *v *= g);
         }
-        let mut out = audio_types::AudioBuffer::new(audio_types::AudioSpec::new(
-            self.session.sample_rate,
-            audio_types::ChannelLayout::Stereo,
-        ));
-        out.samples = samples;
-        Ok(out)
+        Ok(samples)
     }
 }
 
@@ -2537,6 +2788,8 @@ fn id_after(s: &Session, prefix: &str, from: u64) -> String {
                     || x.channels.iter().any(|c| c.track == id)
                     || x.groups.iter().any(|g| g.id == id)
             })
+            // and so may a kept position
+            || (s.standings.iter()).any(|x| x.id == id || x.places.contains_key(&id))
             || s.playlists
                 .iter()
                 .any(|p| p.id == id || p.clips.iter().any(|c| c.id == id));
@@ -2585,6 +2838,8 @@ pub struct StudioDto {
     pub playlists: Vec<Playlist>,
     pub notes: String,
     pub automation: Vec<Lane>,
+    pub listener: session_model::space::Listener,
+    pub standings: Vec<session_model::space::Standing>,
     /// The loop range in session frames, when one is set.
     pub loop_range: Option<(u64, u64)>,
     /// The end of the last clip, in session frames.

@@ -2,7 +2,8 @@
 //!
 //! A musician plays to what they hear, so a take is lined up with what the output played. The device clock leaves out what the
 //! driver adds after it, and that changes from run to run. So while recording, what the engine sends out is found again in what
-//! the output plays. What is left is the way from the output through the air into the input: `measure` finds it once for an output
+//! the output plays. Windows sometimes stops for a moment and the playback goes on later than before: each stretch between two such
+//! slips has a place of its own. What is left is the way from the output through the air into the input: `measure` finds it once for an output
 //! and an input, and it is remembered.
 
 use audio_engine::Tap;
@@ -25,6 +26,12 @@ const SMOOTH_SECS: f64 = 5.0;
 /// Sound is looked for this long before and after it was made.
 const EARLY_SECS: f64 = 0.02;
 const LATE_SECS: f64 = 0.3;
+/// Still looked for this late when it was not found by then: the output had stopped for a while.
+const VERY_LATE_SECS: f64 = 1.0;
+/// Steps in which the place of a slip is found.
+const STEP: usize = 240;
+/// Sound that is not found is gathered for this long before it is given up.
+const PATIENCE_SECS: f64 = 10.0;
 
 fn median(v: &mut [f64]) -> Option<f64> {
     v.sort_by(f64::total_cmp);
@@ -36,7 +43,7 @@ fn median(v: &mut [f64]) -> Option<f64> {
 pub struct Stamps {
     rate: f64,
     /// For each packet, its time and the time frame 0 would have had going by it.
-    seen: Vec<(f64, f64)>,
+    pub(crate) seen: Vec<(f64, f64)>,
 }
 
 impl Stamps {
@@ -75,10 +82,10 @@ impl Stamps {
     }
 }
 
-/// How many frames into `long` the sound of `short` begins. None when it is not there, or when it fits in more than one place.
-fn find(short: &[f32], long: &[f32]) -> Option<usize> {
+/// How alike `short` and `long` are with `short` begun at each frame of `long`, from 0 to 1. Empty when there is nothing to compare.
+fn alike(short: &[f32], long: &[f32]) -> Vec<f64> {
     if short.len() < 64 || long.len() <= short.len() {
-        return None;
+        return Vec::new();
     }
     // the differences: low notes look alike over many milliseconds and would blur the place
     let edge = |v: &[f32], n: usize| {
@@ -96,7 +103,7 @@ fn find(short: &[f32], long: &[f32]) -> Option<usize> {
         sums[i + 1] = sums[i] + yr[i] * yr[i];
     }
     if ex <= 1e-12 || sums[long.len()] <= 1e-12 {
-        return None;
+        return Vec::new();
     }
     let (mut xi, mut yi) = (vec![0.0f64; n], vec![0.0f64; n]);
     audio_dsp::spectrum::fft(&mut xr, &mut xi);
@@ -109,12 +116,40 @@ fn find(short: &[f32], long: &[f32]) -> Option<usize> {
         yi[i] = -im;
     }
     audio_dsp::spectrum::fft(&mut yr, &mut yi);
-    let alike: Vec<f64> = (0..=long.len() - short.len())
+    (0..=long.len() - short.len())
         .map(|k| {
             let ey = sums[k + short.len()] - sums[k];
             yr[k].abs() / n as f64 / (ex * ey.max(ex * 1e-9)).sqrt()
         })
-        .collect();
+        .collect()
+}
+
+/// A chance match is about 0.02; the musician hearing themselves lowers a true one, down to 0.2 when they are much louder.
+const TRUE: f64 = 0.12;
+
+/// Every place where `short` fits about as well as in the best one: music that repeats has several.
+fn places_it_fits(short: &[f32], long: &[f32]) -> Vec<usize> {
+    let mut alike = alike(short, long);
+    let best = alike.iter().copied().fold(0.0, f64::max);
+    let mut out = Vec::new();
+    while best > TRUE && out.len() < 6 {
+        let top = alike.iter().copied().enumerate();
+        let Some((at, v)) = top.max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            break;
+        };
+        if v < best * 0.5 {
+            break;
+        }
+        out.push(at);
+        let end = (at + 97).min(alike.len());
+        alike[at.saturating_sub(96)..end].fill(0.0);
+    }
+    out
+}
+
+/// How many frames into `long` the sound of `short` begins. None when it is not there, or when it fits in more than one place.
+pub(crate) fn find(short: &[f32], long: &[f32]) -> Option<usize> {
+    let alike = alike(short, long);
     let (at, best) = alike
         .iter()
         .copied()
@@ -125,8 +160,7 @@ fn find(short: &[f32], long: &[f32]) -> Option<usize> {
         .enumerate()
         .filter(|(k, _)| k.abs_diff(at) > 96)
         .fold(0.0f64, |m, (_, &v)| m.max(v));
-    // a chance match is about 0.02; the musician hearing themselves lowers a true one, down to 0.2 when they are much louder
-    (best > 0.12 && elsewhere < best * 0.75).then_some(at)
+    (best > TRUE && elsewhere < best * 0.75).then_some(at)
 }
 
 /// A moment of the timeline, in seconds, and when it was heard.
@@ -134,18 +168,26 @@ fn find(short: &[f32], long: &[f32]) -> Option<usize> {
 pub struct Reading {
     pub timeline: f64,
     pub heard: f64,
+    /// Counts the slips of the playback before it. The first reading of a run is where the run begins.
+    pub run: u32,
 }
 
 struct Packet {
+    /// Frames the device lost before it.
+    lost: usize,
     frames: usize,
     qpc: u64,
 }
 
-/// What the output is playing, as one unbroken run of mono frames.
+/// What the output is playing, as one run of mono frames with silence where some were lost. The old end is let go.
 struct Played {
     rate: u32,
     audio: Vec<f32>,
+    /// The frame that `audio` begins with.
+    first: usize,
     stamps: Stamps,
+    /// Packets in a row that came much later than their place says.
+    behind: u32,
 }
 
 impl Played {
@@ -153,36 +195,338 @@ impl Played {
         Self {
             rate,
             audio: Vec::new(),
+            first: 0,
             stamps: Stamps::new(rate),
+            behind: 0,
         }
+    }
+
+    fn end(&self) -> usize {
+        self.first + self.audio.len()
     }
 
     fn add(&mut self, p: &Packet, samples: &[f32]) {
+        self.audio.resize(self.audio.len() + p.lost, 0.0);
         let t = p.qpc as f64 / HNS;
-        let expected = self.stamps.time_of(self.audio.len() as f64);
-        // a break, or minutes of sound no longer needed: begin again
-        if expected.is_some_and(|e| (e - t).abs() > 0.003)
-            || self.audio.len() > self.rate as usize * 20
-        {
-            *self = Self::new(self.rate);
+        // one packet can be stamped late when the computer stalls; a row of them means sound was lost that nobody counted
+        let late = self
+            .stamps
+            .time_of(self.end() as f64)
+            .map_or(0.0, |e| t - e);
+        self.behind = if late > 0.003 { self.behind + 1 } else { 0 };
+        if self.behind >= 20 {
+            let lost = (late * self.rate as f64) as usize;
+            let lost = lost.min(self.rate as usize * 60);
+            self.audio.resize(self.audio.len() + lost, 0.0);
+            self.stamps = Stamps::new(self.rate);
+            self.behind = 0;
         }
-        self.stamps.add(self.audio.len() as u64, p.qpc);
+        self.stamps.add(self.end() as u64, p.qpc);
         self.audio.extend_from_slice(samples);
+        let keep = self.rate as usize * 20;
+        if self.audio.len() > keep * 2 {
+            let old = self.audio.len() - keep;
+            self.audio.drain(..old);
+            self.first += old;
+        }
     }
 
     fn ends(&self) -> f64 {
-        self.stamps
-            .time_of(self.audio.len() as f64)
-            .unwrap_or(f64::MIN)
+        self.stamps.time_of(self.end() as f64).unwrap_or(f64::MIN)
     }
 
-    /// When the sound of `x`, made at `made`, was played.
-    fn heard(&self, x: &[f32], made: f64) -> Option<f64> {
-        let into = |t: f64| Some(self.stamps.secs_into(t)? * self.rate as f64);
-        let from = into(made - EARLY_SECS)?.max(0.0) as usize;
-        let to = (into(made + LATE_SECS)?.max(0.0) as usize + x.len()).min(self.audio.len());
-        let at = find(x, self.audio.get(from..to)?)?;
-        self.stamps.time_of((from + at) as f64)
+    fn at(&self, frame: i64) -> f32 {
+        usize::try_from(frame)
+            .ok()
+            .and_then(|f| self.audio.get(f.checked_sub(self.first)?))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// What was played when the sound of `x`, made at `made`, can have been, and the frame that it begins with.
+    fn around(&self, x: &[f32], made: f64, late: f64) -> Option<(usize, &[f32])> {
+        let into = |t: f64| {
+            let f = self.stamps.secs_into(t)? * self.rate as f64;
+            Some((f.max(0.0) as usize).saturating_sub(self.first))
+        };
+        let from = into(made - EARLY_SECS)?;
+        let to = (into(made + late)? + x.len()).min(self.audio.len());
+        Some((self.first + from, self.audio.get(from..to)?))
+    }
+
+    /// The frame with which the sound of `x`, made at `made`, was played.
+    fn find(&self, x: &[f32], made: f64, late: f64) -> Option<usize> {
+        let (from, heard) = self.around(x, made, late)?;
+        Some(from + find(x, heard)?)
+    }
+}
+
+/// What the engine sent out and has not been found yet, by its position in the source, and when it was made.
+#[derive(Default)]
+struct Sent {
+    from: u64,
+    audio: Vec<f32>,
+    made: Vec<(u64, u64)>,
+}
+
+impl Sent {
+    fn end(&self) -> u64 {
+        self.from + self.audio.len() as u64
+    }
+
+    /// False when it does not go on from what is there and everything begins again.
+    fn add(&mut self, position: u64, made: u64, x: &[f32], most_missing: u64) -> bool {
+        let missing = position.checked_sub(self.end());
+        let goes_on = !self.audio.is_empty() && missing.is_some_and(|m| m <= most_missing);
+        if goes_on {
+            self.audio.resize((position - self.from) as usize, 0.0);
+        } else {
+            *self = Self {
+                from: position,
+                ..Self::default()
+            };
+        }
+        self.made.push((position, made));
+        self.audio.extend_from_slice(x);
+        goes_on
+    }
+
+    fn made_at(&self, position: u64) -> f64 {
+        let i = self.made.partition_point(|m| m.0 <= position);
+        self.made
+            .get(i.saturating_sub(1))
+            .map_or(0.0, |m| m.1 as f64 / HNS)
+    }
+
+    fn part(&self, from: u64, len: usize) -> &[f32] {
+        let a = (from.saturating_sub(self.from) as usize).min(self.audio.len());
+        &self.audio[a..(a + len).min(self.audio.len())]
+    }
+
+    fn forget_before(&mut self, position: u64) {
+        let n = (position.saturating_sub(self.from) as usize).min(self.audio.len());
+        self.audio.drain(..n);
+        self.from += n as u64;
+        let old = self.made.partition_point(|m| m.0 <= self.from);
+        self.made.drain(..old.saturating_sub(1));
+    }
+}
+
+/// What a slip costs: as much as 60 ms that do not fit at all.
+const SLIP: f64 = 12.0;
+/// How alike two sounds are is judged over this many steps on either side.
+const AROUND: usize = 4;
+
+/// The cheapest way through: for each step, what each shift is off by; `order` is the order in which the shifts can follow each other.
+/// Gives what it costs, and each shift it takes with the step that it begins at.
+fn through(off: &[Vec<f64>], order: &[usize], start: Option<usize>) -> (f64, Vec<(usize, usize)>) {
+    let mut cost = vec![0.0; order.len()];
+    if let Some(s) = start {
+        (0..order.len()).for_each(|c| cost[c] = if c == s { 0.0 } else { SLIP });
+    }
+    let mut came: Vec<Vec<usize>> = Vec::with_capacity(off.len());
+    for off in off {
+        let mut from: Vec<usize> = (0..order.len()).collect();
+        // the cheapest of those before it
+        let (mut best, mut before) = (0, f64::MAX);
+        for &c in order {
+            let stay = cost[c];
+            if before + SLIP < stay {
+                from[c] = best;
+            }
+            cost[c] = stay.min(before + SLIP) + off[c];
+            if stay < before {
+                (best, before) = (c, stay);
+            }
+        }
+        came.push(from);
+    }
+    let mut at = (0..cost.len())
+        .min_by(|&a, &b| cost[a].total_cmp(&cost[b]))
+        .unwrap_or(0);
+    let all = cost[at];
+    let mut path = vec![(0, at)];
+    for k in (1..came.len()).rev() {
+        if came[k][at] != at {
+            path[0].0 = k;
+            at = came[k][at];
+            path.insert(0, (0, at));
+        }
+    }
+    (all, path)
+}
+
+/// Follows the sound from the engine to the output. A shift is how many frames later a position is played than its own number, and
+/// it changes only when the playback slips.
+struct Tracker {
+    rate: f64,
+    latency: f64,
+    sent: Sent,
+    played: Played,
+    /// The next position to look up.
+    next: u64,
+    shift: Option<i64>,
+    /// Something since the last place that was found was not found.
+    unsure: bool,
+    run: u32,
+    begun: bool,
+}
+
+impl Tracker {
+    fn new(rate: u32, latency_frames: usize) -> Self {
+        Self {
+            rate: rate as f64,
+            latency: latency_frames as f64,
+            sent: Sent::default(),
+            played: Played::new(rate),
+            next: 0,
+            shift: None,
+            unsure: false,
+            run: 0,
+            begun: false,
+        }
+    }
+
+    fn sent(&mut self, position: u64, made: u64, x: &[f32]) {
+        if !self.sent.add(position, made, x, self.rate as u64) {
+            self.next = position;
+            self.unsure = false;
+        }
+    }
+
+    fn read(&self, position: u64, shift: i64) -> Option<Reading> {
+        Some(Reading {
+            timeline: (position as f64 - self.latency) / self.rate,
+            heard: self
+                .played
+                .stamps
+                .time_of((position as i64 + shift) as f64)?,
+            run: self.run,
+        })
+    }
+
+    /// Look up everything that can be by now. With `last` nothing more will come.
+    fn look(&mut self, last: bool, out: &mut Vec<Reading>) {
+        let window = self.rate as usize;
+        loop {
+            let len = (self.sent.end().saturating_sub(self.next) as usize).min(window);
+            if len < window && !(last && len >= window / 5) {
+                break;
+            }
+            let (from, made) = (self.next, self.sent.made_at(self.next));
+            let all = made + VERY_LATE_SECS + len as f64 / self.rate;
+            if !last && self.played.ends() < all {
+                break;
+            }
+            let x = self.sent.part(from, len);
+            let found = self
+                .played
+                .find(x, made, LATE_SECS)
+                .or_else(|| self.played.find(x, made, VERY_LATE_SECS))
+                .map(|f| f as i64 - from as i64);
+            self.next = from + len as u64;
+            match found {
+                // the same as before: nothing that was missed in between was a slip
+                Some(s) if self.shift == Some(s) => {
+                    self.unsure = false;
+                    out.extend(self.read(from, s));
+                    self.sent.forget_before(from);
+                }
+                Some(s) => {
+                    let since = self.trace(Some(s), out);
+                    self.unsure = false;
+                    self.sent.forget_before(since.max(from));
+                }
+                None => {
+                    self.unsure = true;
+                    let waited = (self.next - self.sent.from) as f64 / self.rate;
+                    if last && self.next + window as u64 / 5 > self.sent.end()
+                        || waited > PATIENCE_SECS
+                    {
+                        let since = self.trace(None, out);
+                        self.sent.forget_before(since.max(from));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Find where the playback slipped in what was sent and not let go of yet. Returns the position the last shift holds from.
+    fn trace(&mut self, latest: Option<i64>, out: &mut Vec<Reading>) -> u64 {
+        let mut shifts: Vec<i64> = self.shift.into_iter().chain(latest).collect();
+        let (short, from) = (self.rate as usize / 5, self.sent.from);
+        let total = (self.next - from) as usize;
+        for k in (0..total.saturating_sub(short)).step_by(short / 2) {
+            let p = from + k as u64;
+            let (x, made) = (self.sent.part(p, short), self.sent.made_at(p));
+            if let Some((at, heard)) = self.played.around(x, made, VERY_LATE_SECS) {
+                let fits = places_it_fits(x, heard).into_iter();
+                shifts.extend(fits.map(|f| (at + f) as i64 - p as i64));
+            }
+        }
+        shifts.sort_unstable();
+        shifts.dedup_by(|a, b| *a - *b <= 2 && Some(*b) != self.shift && Some(*a) != self.shift);
+        shifts.dedup();
+        if shifts.is_empty() {
+            return from;
+        }
+        let x = self.sent.part(from, total);
+        let mut edges = vec![0.0f32; x.len()];
+        for i in 1..x.len() {
+            edges[i] = x[i] - x[i - 1];
+        }
+        let x = edges.as_slice();
+        // the differences, as `find` compares: low notes look alike over many milliseconds
+        let y = |i: usize, s: i64| {
+            let f = (from + i as u64) as i64 + s;
+            (self.played.at(f) - self.played.at(f - 1)) as f64
+        };
+        // How unlike what was sent each shift is, step by step, whatever the level: a sound card may even it out as it plays. What is
+        // quiet says little.
+        let steps = total.div_ceil(STEP);
+        let quiet = 1e-30
+            + 0.01 * STEP as f64 * x.iter().map(|&v| (v as f64).powi(2)).sum::<f64>()
+                / x.len().max(1) as f64;
+        let mut off = vec![vec![0.0; shifts.len()]; steps];
+        for (c, &s) in shifts.iter().enumerate() {
+            let sums: Vec<[f64; 3]> = x
+                .chunks(STEP)
+                .enumerate()
+                .map(|(k, block)| {
+                    block.iter().enumerate().fold([0.0; 3], |a, (i, &v)| {
+                        let (v, w) = (v as f64, y(k * STEP + i, s));
+                        [a[0] + v * w, a[1] + v * v, a[2] + w * w]
+                    })
+                })
+                .collect();
+            for (k, off) in off.iter_mut().enumerate() {
+                let near = &sums[k.saturating_sub(AROUND)..(k + AROUND + 1).min(steps)];
+                let t = near
+                    .iter()
+                    .fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+                let fits = t[0].abs() / (t[1] * t[2] + 1e-30).sqrt();
+                off[c] = (1.0 - fits) * (sums[k][1] / quiet).min(1.0);
+            }
+        }
+        // A stalled playback goes on later. Music that repeats fits in other places nearly as well, and would be taken for a slip and
+        // back if the way could go to and fro. It goes earlier only when that clearly fits better.
+        let up: Vec<usize> = (0..shifts.len()).collect();
+        let down: Vec<usize> = up.iter().rev().copied().collect();
+        let start = self.shift.and_then(|k| shifts.iter().position(|s| *s == k));
+        let (later, path) = through(&off, &up, start);
+        let (earlier, other) = through(&off, &down, start);
+        let path = if earlier + SLIP < later { other } else { path };
+        let since = from + (path[path.len() - 1].0 * STEP) as u64;
+        for (k, c) in path {
+            let s = shifts[c];
+            if self.begun && self.shift != Some(s) {
+                self.run += 1;
+            }
+            self.begun = true;
+            self.shift = Some(s);
+            out.extend(self.read(from + (k * STEP) as u64, s));
+        }
+        since
     }
 }
 
@@ -205,10 +549,10 @@ impl Follow {
                 let (mut packets, packets_rx) = RingBuffer::<Packet>::new(8192);
                 tx.send((rate, samples_rx, packets_rx))
                     .map_err(|e| e.to_string())?;
-                Ok(
-                    Box::new(move |p: CapturePacket<'_>| keep(&mut samples, &mut packets, ch, &p))
-                        as CaptureSink,
-                )
+                let mut lost = 0;
+                Ok(Box::new(move |p: CapturePacket<'_>| {
+                    keep(&mut samples, &mut packets, &mut lost, ch, &p)
+                }) as CaptureSink)
             }),
         )
         .map_err(|e| e.to_string())?;
@@ -257,17 +601,21 @@ impl Drop for Follow {
     }
 }
 
-/// Runs on the capture thread: no locking, no allocation. A packet there is no room for is lost, which shows as a break.
+/// Runs on the capture thread: no locking, no allocation. A packet there is no room for counts as lost.
 fn keep(
     samples: &mut Producer<f32>,
     packets: &mut Producer<Packet>,
+    lost: &mut usize,
     ch: usize,
     p: &CapturePacket<'_>,
 ) {
+    *lost += p.lost_frames as usize;
     if packets.slots() == 0 {
+        *lost += p.frames;
         return;
     }
     let Ok(room) = samples.write_chunk_uninit(p.frames) else {
+        *lost += p.frames;
         return;
     };
     let g = 1.0 / ch as f32;
@@ -276,6 +624,7 @@ fn keep(
         None => room.fill_from_iter(std::iter::repeat_n(0.0, p.frames)),
     };
     let _ = packets.push(Packet {
+        lost: std::mem::take(lost),
         frames: p.frames,
         qpc: p.qpc_100ns,
     });
@@ -288,61 +637,20 @@ fn follow(
     stop: &AtomicBool,
     found: &Mutex<Vec<Reading>>,
 ) {
-    let rate = tap.rate as f64;
-    let window = tap.rate as usize;
-    let mut played = Played::new(tap.rate);
-    let mut readings: Vec<Reading> = Vec::new();
-    // the stretch of output being gathered: where it is from, when it was made, and the sound
-    let mut gathered: (u64, u64, Vec<f32>) = (0, 0, Vec::new());
-    let mut waiting: std::collections::VecDeque<(u64, u64, Vec<f32>)> = Default::default();
+    let mut tracker = Tracker::new(tap.rate, tap.latency_frames);
     let mut mono = Vec::new();
+    let mut readings = Vec::new();
     loop {
         let last = stop.load(Ordering::Acquire);
         while let Ok(p) = packets.pop() {
             mono.resize(p.frames, 0.0);
             let _ = samples.pop_partial_slice(&mut mono);
-            played.add(&p, &mono);
+            tracker.played.add(&p, &mono);
         }
-        tap.read(|b, x| {
-            if !b.joined || gathered.2.is_empty() {
-                gathered = (
-                    b.position,
-                    b.qpc_100ns,
-                    Vec::with_capacity(window + x.len()),
-                );
-            }
-            gathered.2.extend_from_slice(x);
-            if gathered.2.len() >= window {
-                let full = std::mem::take(&mut gathered);
-                // often at first, then now and then
-                let due = readings
-                    .last()
-                    .is_none_or(|r| readings.len() < 5 || full.1 as f64 / HNS - r.heard > 4.0);
-                if due {
-                    waiting.push_back(full);
-                }
-            }
-        });
-        while let Some((position, made, x)) = waiting.front() {
-            let made = *made as f64 / HNS;
-            if !last && played.ends() < made + LATE_SECS + x.len() as f64 / rate {
-                break;
-            }
-            if let Some(heard) = played.heard(x, made) {
-                let r = Reading {
-                    timeline: (*position as f64 - tap.latency_frames as f64) / rate,
-                    heard,
-                };
-                readings.push(r);
-                if let Ok(mut f) = found.lock() {
-                    f.push(r);
-                }
-            }
-            waiting.pop_front();
-        }
-        // a silent output delivers nothing: do not wait for it for ever
-        while waiting.len() > 5 {
-            waiting.pop_front();
+        tap.read(|b, x| tracker.sent(b.position, b.qpc_100ns, x));
+        tracker.look(last, &mut readings);
+        if let Ok(mut f) = found.lock() {
+            f.append(&mut readings);
         }
         if last {
             return;
@@ -351,32 +659,66 @@ fn follow(
     }
 }
 
-/// Seconds into a take at which `at` seconds of the timeline were heard, counting `delay` from the output into the input.
-pub fn into_take(readings: &[Reading], take: &Stamps, at: f64, delay: f64) -> Option<f64> {
-    let mut v: Vec<f64> = readings
-        .iter()
-        .filter_map(|r| Some(take.secs_into(r.heard)? - (r.timeline - at) + delay))
-        .collect();
-    median(&mut v)
+/// A stretch of a take, in seconds: from this moment of the timeline on, the take is used from this far into it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub timeline: f64,
+    pub into: f64,
 }
 
-/// When `at` seconds of the timeline were heard.
+fn runs(readings: &[Reading]) -> impl Iterator<Item = &[Reading]> {
+    readings.chunk_by(|a, b| a.run == b.run)
+}
+
+/// Where each stretch of a take belongs that was started to be heard at `at` seconds of the timeline, counting `delay` from the
+/// output into the input. There is more than one when the playback slipped. None when nothing was heard.
+pub fn places(readings: &[Reading], take: &Stamps, at: f64, delay: f64) -> Vec<Place> {
+    let mut out: Vec<Place> = Vec::new();
+    for run in runs(readings) {
+        let mut v: Vec<f64> = run
+            .iter()
+            .filter_map(|r| Some(take.secs_into(r.heard)? - (r.timeline - at) + delay))
+            .collect();
+        let Some(into) = median(&mut v) else { continue };
+        let timeline = if out.is_empty() {
+            at
+        } else {
+            run[0].timeline.max(at)
+        };
+        let p = Place {
+            timeline,
+            into: into + timeline - at,
+        };
+        match out.last_mut() {
+            // it slipped before the start
+            Some(l) if timeline <= l.timeline => *l = p,
+            Some(l) if ((p.into - p.timeline) - (l.into - l.timeline)).abs() < 0.001 => {}
+            _ => out.push(p),
+        }
+    }
+    out
+}
+
+/// When `at` seconds of the timeline were heard, by the first stretch of playback.
 pub fn heard_at(readings: &[Reading], at: f64) -> Option<f64> {
     median(
-        &mut readings
+        &mut runs(readings)
+            .next()?
             .iter()
             .map(|r| r.heard - (r.timeline - at))
             .collect::<Vec<_>>(),
     )
 }
 
-/// The largest slip of the playback between two readings, in seconds, when it is enough to be heard.
-pub fn slipped(readings: &[Reading]) -> Option<f64> {
+/// Where the playback slipped enough to be heard, and by how much, in seconds.
+pub fn slips(readings: &[Reading]) -> Vec<(f64, f64)> {
+    let late = |r: &Reading| r.heard - r.timeline;
     readings
         .windows(2)
-        .map(|w| ((w[1].heard - w[1].timeline) - (w[0].heard - w[0].timeline)).abs())
-        .filter(|s| *s > 0.005)
-        .max_by(f64::total_cmp)
+        .filter(|w| w[0].run != w[1].run)
+        .map(|w| (w[1].timeline, late(&w[1]) - late(&w[0])))
+        .filter(|s| s.1.abs() > 0.005)
+        .collect()
 }
 
 /// What has been measured, kept between runs. Seconds.
@@ -639,40 +981,120 @@ mod tests {
             .map(|k| Reading {
                 timeline: 31.0 + k as f64,
                 heard: 101.5 + k as f64,
+                run: 0,
             })
             .collect();
-        let got = into_take(&readings, &take, 30.0, 0.026).unwrap();
-        assert!((got - 0.526).abs() < 0.0008, "{got}");
+        let got = places(&readings, &take, 30.0, 0.026);
+        assert_eq!(got.len(), 1);
+        assert!((got[0].into - 0.526).abs() < 0.0008, "{got:?}");
         assert!((heard_at(&readings, 30.0).unwrap() - 100.5).abs() < 1e-6);
-        assert!(slipped(&readings).is_none());
+        assert!(slips(&readings).is_empty());
+        // the playback stopped for 80 ms at second 36: what was played before and after it each keeps its place
         let mut late = readings.clone();
-        late[6..].iter_mut().for_each(|r| r.heard += 0.02);
-        assert!((slipped(&late).unwrap() - 0.02).abs() < 1e-6);
-        assert!(into_take(&[], &take, 30.0, 0.0).is_none());
+        late[5..].iter_mut().for_each(|r| {
+            r.heard += 0.08;
+            r.run = 1;
+        });
+        let got = places(&late, &take, 30.0, 0.026);
+        assert!((got[0].into - 0.526).abs() < 0.0008, "{got:?}");
+        assert_eq!((got[0].timeline, got[1].timeline), (30.0, 36.0));
+        assert!((got[1].into - 6.606).abs() < 0.0008, "{got:?}");
+        let s = slips(&late);
+        assert!(
+            s.len() == 1 && s[0].0 == 36.0 && (s[0].1 - 0.08).abs() < 1e-6,
+            "{s:?}"
+        );
+        assert!((heard_at(&late, 30.0).unwrap() - 100.5).abs() < 1e-6);
+        assert!(places(&[], &take, 30.0, 0.0).is_empty());
+    }
+
+    /// The engine sends `music`, and the output plays it 50 ms later and, from each of `slips` on, later by that many frames more.
+    /// `lost` frames of what was played are missing where the slip is, as the device counts them.
+    fn tracked(music: &[f32], slips: &[(usize, usize)], counted: bool) -> Vec<Reading> {
+        let mut heard = vec![0.0f32; 2_400];
+        let mut from = 0;
+        let mut gaps = Vec::new();
+        for &(at, by) in slips {
+            heard.extend(&music[from..at]);
+            gaps.push((heard.len(), by));
+            heard.resize(heard.len() + by, 0.0);
+            from = at;
+        }
+        heard.extend(&music[from..]);
+        let hum = noise(heard.len(), 77);
+        for (v, h) in heard.iter_mut().zip(&hum) {
+            *v = *v * 0.3 + h * 0.01;
+        }
+        let (mut t, mut out) = (Tracker::new(48_000, 100), Vec::new());
+        let (mut k, mut lost) = (0, 0);
+        while k < heard.len() {
+            let n = 480.min(heard.len() - k);
+            if k < music.len() {
+                let m = &music[k..(k + 480).min(music.len())];
+                t.sent(
+                    9_600 + k as u64,
+                    ((20.0 + k as f64 / 48_000.0) * HNS) as u64,
+                    m,
+                );
+            }
+            let gone = counted && gaps.iter().any(|g| k >= g.0 && k + n <= g.0 + g.1);
+            if gone {
+                lost += n;
+            } else {
+                let qpc = ((20.0 + k as f64 / 48_000.0) * HNS) as u64;
+                let p = Packet {
+                    lost: std::mem::take(&mut lost),
+                    frames: n,
+                    qpc,
+                };
+                t.played.add(&p, &heard[k..k + n]);
+            }
+            k += n;
+            if k % 4_800 == 0 {
+                t.look(false, &mut out);
+            }
+        }
+        t.look(true, &mut out);
+        out
     }
 
     #[test]
-    fn what_was_played_is_found_after_a_break() {
-        let x = noise(48_000, 5);
-        let mut p = Played::new(48_000);
-        let push = |p: &mut Played, from: f64, v: &[f32]| {
-            for (k, c) in v.chunks(480).enumerate() {
-                let qpc = ((from + k as f64 * 0.01) * HNS) as u64;
-                p.add(
-                    &Packet {
-                        frames: c.len(),
-                        qpc,
-                    },
-                    c,
-                );
+    fn every_slip_of_the_playback_is_found_where_it_is() {
+        // louder and quieter, with a second of silence in it
+        let mut music = noise(48_000 * 14, 5);
+        for (i, v) in music.iter_mut().enumerate() {
+            *v *= 0.2 + 0.8 * (i as f32 / 9_000.0).sin().abs();
+        }
+        music[100_000..140_000].fill(0.0);
+        let even = tracked(&music, &[], false);
+        assert!(
+            even.len() >= 12 && even.iter().all(|r| r.run == 0),
+            "{even:?}"
+        );
+        for counted in [false, true] {
+            // one on its own, two in one second, one in the last second
+            let at = [
+                (215_000, 3_840),
+                (400_000, 4_320),
+                (420_000, 8_160),
+                (650_000, 4_800),
+            ];
+            let got = tracked(&music, &at, counted);
+            let found = slips(&got);
+            assert_eq!(found.len(), at.len(), "{found:?}");
+            for ((t, by), (a, frames)) in found.iter().zip(at) {
+                let want = (9_600 + a - 100) as f64 / 48_000.0;
+                assert!((t - want).abs() < 0.011, "at {t}, not {want}");
+                assert!((by - frames as f64 / 48_000.0).abs() < 1e-4, "{by}");
             }
-        };
-        push(&mut p, 50.0, &noise(48_000, 6));
-        let mut y = vec![0.0; 80_000];
-        y[3_000..51_000].copy_from_slice(&x);
-        push(&mut p, 51.02, &y); // 20 ms were lost
-        let heard = p.heard(&x, 51.05).unwrap();
-        assert!((heard - (51.02 + 3_000.0 / 48_000.0)).abs() < 1e-4);
+        }
+        // before anything was found
+        let early = tracked(&music, &[(20_000, 4_000)], true);
+        let found = slips(&early);
+        assert!(
+            found.len() == 1 && (found[0].0 - 29_500.0 / 48_000.0).abs() < 0.011,
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -716,5 +1138,55 @@ mod tests {
         )
         .unwrap();
         println!("{m:?}");
+    }
+
+    /// A beat that comes round every 250 ms, through a sound card that evens the level out, on a computer that stops four times.
+    #[test]
+    fn music_that_repeats_is_followed_through_every_slip_and_never_back() {
+        let (beat, own) = (noise(12_000, 5), noise(300_000, 6));
+        let x: Vec<f32> = (0..300_000)
+            .map(|i| 0.01 * (beat[i % 12_000] + 0.6 * own[i]))
+            .collect();
+        let slips = [
+            (24_000, 3_840),
+            (40_000, 3_840),
+            (66_000, 4_320),
+            (190_000, 4_300),
+        ];
+        let mut heard = vec![0.0f32; 6_000];
+        let mut next = 0;
+        for (at, by) in slips {
+            heard.extend(&x[next..at]);
+            heard.extend(vec![0.0; by]);
+            next = at;
+        }
+        heard.extend(&x[next..]);
+        for (i, v) in heard.iter_mut().enumerate() {
+            *v *= 20.0 + 15.0 * (i as f32 * 4e-5).sin();
+        }
+        let hns = |f: usize| ((100.0 + f as f64 / 48_000.0) * HNS) as u64;
+        let (mut t, mut out) = (Tracker::new(48_000, 0), Vec::new());
+        for (k, played) in heard.chunks_exact(480).enumerate() {
+            let at = k * 480;
+            let packet = Packet {
+                lost: 0,
+                frames: 480,
+                qpc: hns(at),
+            };
+            t.played.add(&packet, played);
+            if let Some(made) = x.get(at..at + 480) {
+                t.sent(at as u64, hns(at), made);
+            }
+            t.look(false, &mut out);
+        }
+        let late = |r: &Reading| ((r.heard - 100.0 - r.timeline) * 48_000.0).round() as i64;
+        let runs: Vec<&Reading> = out.chunk_by(|a, b| a.run == b.run).map(|r| &r[0]).collect();
+        assert_eq!(runs.len(), 5, "{out:?}");
+        let mut by = 6_000;
+        for (r, (at, more)) in runs[1..].iter().zip(slips) {
+            by += more as i64;
+            assert!((late(r) - by).abs() <= 2, "{out:?}");
+            assert!((r.timeline - at as f64 / 48_000.0).abs() < 0.03, "{out:?}");
+        }
     }
 }

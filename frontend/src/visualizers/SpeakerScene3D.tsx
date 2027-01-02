@@ -84,7 +84,7 @@ function CameraRig({ view, nonce, scale }: { view: View; nonce: number; scale: n
 }
 
 /** Draws the scene on the second screen's own frames; the 3D library only knows the main window's. */
-function Frames({ win }: { win: Window }) {
+export function Frames({ win }: { win: Window }) {
   const advance = useThree((s) => s.advance);
   useEffect(() => {
     const t0 = performance.now();

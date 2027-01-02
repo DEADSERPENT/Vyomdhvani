@@ -300,8 +300,10 @@ version = "0.1.0"
 dependencies = [
  "audio-decode",
  "audio-dsp",
+ "audio-hrtf",
  "audio-instruments",
  "audio-resample",
+ "audio-spatial",
  "audio-types",
  "session-model",
 ]
