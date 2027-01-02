@@ -33,6 +33,14 @@ async function on<T>(event: string, cb: (payload: T) => void): Promise<Unlisten>
 
 const AUDIO_EXTENSIONS = ["wav", "aiff", "aif", "aifc", "caf", "flac", "mp3", "mp2", "mp1", "m4a", "mp4", "aac", "alac", "ogg", "oga", "opus", "webm", "mka", "mkv"];
 
+/** Bring the main window up, minimised or behind: what it asks must be seen. */
+export const raiseMain = async () => { if (isTauri) await invoke("raise_main").catch(() => {}); };
+/** File dialogs belong to the main window. Asked for from the second screen, it comes up first. */
+const dialogs = async () => {
+  if (!document.hasFocus()) await raiseMain();
+  return import("@tauri-apps/plugin-dialog");
+};
+
 export const bridge = {
   // ---- devices
   listDevices: () => call<Device[]>("list_devices"),
@@ -191,60 +199,60 @@ export const bridge = {
   // ---- files
   async pickAudioFile(): Promise<string | null> {
     if (!isTauri) return "C:\\Demo\\Pink Study.wav";
-    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { open } = await dialogs();
     const r = await open({ multiple: false, directory: false, filters: [{ name: "Audio and projects", extensions: [...AUDIO_EXTENSIONS, ...PROJECT_OPENS] }, { name: "Vyomdhvani project", extensions: PROJECT_OPENS }, { name: "All files", extensions: ["*"] }] });
     return typeof r === "string" ? r : null;
   },
   async pickSofaFile(): Promise<string | null> {
     if (!isTauri) return "C:\\Demo\\demo_head.sofa";
-    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { open } = await dialogs();
     const r = await open({ multiple: false, directory: false, filters: [{ name: "SOFA HRTF", extensions: ["sofa"] }] });
     return typeof r === "string" ? r : null;
   },
   async pickAudioFiles(): Promise<string[]> {
     if (!isTauri) return ["C:\\Demo\\Second Take.wav", "C:\\Demo\\Third Take.flac"];
-    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { open } = await dialogs();
     const r = await open({ multiple: true, directory: false, filters: [{ name: "Audio", extensions: AUDIO_EXTENSIONS }, { name: "All files", extensions: ["*"] }] });
     return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
   },
   async pickFolder(): Promise<string | null> {
     if (!isTauri) return "C:\\Exports";
-    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { open } = await dialogs();
     const r = await open({ directory: true, multiple: false });
     return typeof r === "string" ? r : null;
   },
   async pickLayoutOpen(): Promise<string | null> {
     if (!isTauri) return "C:\\Demo\\studio.layout.json";
-    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { open } = await dialogs();
     const r = await open({ multiple: false, directory: false, filters: [{ name: "Speaker layout", extensions: ["json"] }] });
     return typeof r === "string" ? r : null;
   },
   async pickLayoutSave(defaultName: string): Promise<string | null> {
     if (!isTauri) return `C:\\Demo\\${defaultName}`;
-    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { save } = await dialogs();
     return save({ defaultPath: defaultName, filters: [{ name: "Speaker layout", extensions: ["json"] }] });
   },
   /** A stems.json manifest, or the mono stem files themselves in channel order. */
   async pickStems(): Promise<string[]> {
     if (!isTauri) return ["C:\\Exports\\Pink Study_stems\\stems.json"];
-    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { open } = await dialogs();
     const r = await open({ multiple: true, directory: false, filters: [{ name: "Stems (manifest or WAV files)", extensions: ["json", "wav"] }] });
     return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
   },
   async pickProjectOpen(): Promise<string | null> {
     if (!isTauri) return "C:\\Demo\\Project.vyom";
-    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { open } = await dialogs();
     const r = await open({ multiple: false, directory: false, filters: [{ name: "Vyomdhvani project", extensions: PROJECT_OPENS }] });
     return typeof r === "string" ? r : null;
   },
   async pickProjectSave(defaultName: string): Promise<string | null> {
     if (!isTauri) return `C:\\Demo\\${defaultName}`;
-    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { save } = await dialogs();
     return save({ defaultPath: defaultName, filters: [{ name: "Vyomdhvani project", extensions: [PROJECT_EXTENSION] }] });
   },
   async pickSavePath(defaultName: string): Promise<string | null> {
     if (!isTauri) return `C:\\Exports\\${defaultName}`;
-    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { save } = await dialogs();
     const ext = defaultName.split(".").pop() ?? "wav";
     return save({ defaultPath: defaultName, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
   },
@@ -252,14 +260,20 @@ export const bridge = {
   async onFileDrop(cb: (paths: string[]) => void, onHover?: (over: boolean) => void): Promise<Unlisten> {
     if (!isTauri) return () => {};
     const { getCurrentWebview } = await import("@tauri-apps/api/webview");
-    return getCurrentWebview().onDragDropEvent((e) => {
+    const take = (paths: string[]) => { onHover?.(false); cb(paths.filter((p) => isProject(p) || AUDIO_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? ""))); };
+    const own = await getCurrentWebview().onDragDropEvent((e) => {
       const t = e.payload.type;
       if (t === "enter" || t === "over") onHover?.(true);
       else if (t === "leave") onHover?.(false);
-      else if (t === "drop") {
-        onHover?.(false);
-        cb(e.payload.paths.filter((p) => isProject(p) || AUDIO_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? "")));
-      }
+      else if (t === "drop") take(e.payload.paths);
     });
+    // the second screen has no code of its own, so what is dropped there is heard here
+    const target = { kind: "WebviewWindow" as const, label: "second" };
+    const other = await Promise.all([
+      listen("tauri://drag-enter", () => onHover?.(true), { target }),
+      listen("tauri://drag-leave", () => onHover?.(false), { target }),
+      listen<{ paths: string[] }>("tauri://drag-drop", (e) => take(e.payload.paths), { target }),
+    ]);
+    return () => { own(); other.forEach((off) => off()); };
   },
 };

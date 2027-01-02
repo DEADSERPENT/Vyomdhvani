@@ -1,6 +1,8 @@
+import { useFxPanel } from "../lib/secondScreen";
 import { KeyRound, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Knob } from "../controls";
+import { winOf } from "../hooks/useWin";
 import { effectOf } from "../lib/effects";
 import { actions, useStore } from "../lib/store";
 import { busesFor, cleanStrip, defaultStrip, switchSection, type StudioDoc, type StudioTrack } from "../lib/studio";
@@ -187,8 +189,8 @@ const ROWS = ["Track", "Output", "Inserts", "Sends", "Pan", "Mute · Solo", "Lev
 /** The mixer as a workspace of its own: the meter bridge over full channel strips, tracks first, then buses, with the master always in sight. */
 export function MixStudio({ doc }: { doc: StudioDoc }) {
   const { register, clear } = useMeters();
-  const [open, setOpen] = useState<string | null>(null);
-  const close = useCallback(() => setOpen(null), []);
+  const [open, setOpen] = useFxPanel();
+  const close = useCallback(() => setOpen(null), [setOpen]);
   const box = useRef<HTMLDivElement>(null);
   const level = useRef<HTMLDivElement>(null);
   const strips = useRef<HTMLDivElement>(null);
@@ -197,7 +199,7 @@ export function MixStudio({ doc }: { doc: StudioDoc }) {
     const el = box.current;
     if (!el) return;
     const read = () => setSize({ h: el.clientHeight, w: el.clientWidth, level: level.current?.clientHeight ?? 300 });
-    const ro = new ResizeObserver(read);
+    const ro = new (winOf(el).ResizeObserver)(read);
     ro.observe(el);
     if (level.current) ro.observe(level.current);
     read();

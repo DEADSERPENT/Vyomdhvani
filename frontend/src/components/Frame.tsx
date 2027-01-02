@@ -1,5 +1,6 @@
 // The frame of the redesigned interface (Design book: Vyomdhvani-UI-redesign, component-specs section 2):
 // a view bar with the eight main views, and under it a control bar with the file, the transport, the LCD, the position bar, the output and the engine health.
+import { useWin } from "../hooks/useWin";
 import { Activity, AudioLines, BookOpen, Copy, FolderOpen, Gauge, Headphones, Library as LibraryIcon, Minus, MonitorUp, Orbit, Pause, Play, Redo2, Repeat, Rows3, Save, Settings2, SkipBack, SkipForward, Square, SlidersVertical, Undo2, Upload, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -147,14 +148,13 @@ function Scrub() {
 }
 
 /** The LCD. Most views: the position and the length. The Studio: bar, beat and tick from the same transport position as the playhead, then time, tempo and metre. */
-function Lcd() {
+function Lcd({ onStudio }: { onStudio: boolean }) {
   const pos = useStore((s) => s.status?.positionSecs ?? 0);
   const dur = useStore((s) => s.status?.durationSecs ?? s.track?.durationSecs ?? null);
-  const page = useStore((s) => s.page);
   const doc = useStore((s) => s.studio);
   const live = useStore((s) => s.track?.path === "Timeline");
   const cursor = useStore((s) => s.studioCursor);
-  if (page === "studio" && doc) {
+  if (onStudio && doc) {
     const frame = live ? Math.round(pos * doc.sampleRate) : cursor;
     const t = doc.tempo[0] ?? { bpm: 120, numerator: 4, denominator: 4 };
     return (
@@ -176,8 +176,8 @@ function Lcd() {
   );
 }
 
-/** The control bar: on every view, under the view bar. */
-export function ControlBar() {
+/** The control bar: on every view, under the view bar, and on the second screen, where `studio` says that a studio view is shown. */
+export function ControlBar({ studio = false }: { studio?: boolean }) {
   const track = useStore((s) => s.track);
   const studioName = useStore((s) => (s.track?.path === "Timeline" ? s.studio?.name ?? null : null));
   const status = useStore((s) => s.status);
@@ -187,7 +187,7 @@ export function ControlBar() {
   const sys = useStore((s) => s.systemVolume);
   const loopFlag = useStore((s) => s.loop);
   const studioDoc = useStore((s) => s.studio);
-  const onStudio = useStore((s) => s.page === "studio");
+  const onStudio = useStore((s) => s.page === "studio") || studio;
   const studioSel = useStore((s) => s.studioSel);
   // in the Studio the Loop key sets a range on the work (the selected clip, or all of it); elsewhere it repeats the track
   const rangeMode = onStudio && !!studioDoc && studioDoc.end > 0;
@@ -200,8 +200,8 @@ export function ControlBar() {
   };
   const hasNext = useStore((s) => s.queueIndex + 1 < s.queue.length);
   const playing = status?.state === "playing";
-  // on the Studio, a work with audio in it can be played before the engine holds it: Play hands it over
-  const studioPlayable = onStudio && !!studioDoc && studioDoc.end > 0;
+  // a work with audio in it can be played before the engine holds it: Play hands it over
+  const studioPlayable = (onStudio || !track) && !!studioDoc && studioDoc.end > 0;
   const loaded = track !== null || studioPlayable;
   const buffered = status?.bufferedMs ?? 0;
   const underruns = status?.underruns ?? 0;
@@ -212,7 +212,7 @@ export function ControlBar() {
     ? `${track.codec} · ${fmtRate(track.sampleRate)} · ${channelNames(track.layout ?? "stereo").length === track.channels ? track.layout : `${track.channels} ch`}${track.bits ? ` · ${track.bits}-bit` : ""}`
     : studioPlayable ? `Studio · ${studioDoc!.tracks.filter((t) => t.kind === "audio").length} tracks · ${fmtRate(studioDoc!.sampleRate)}` : "Open or drop a file";
   return (
-    <header className="cbar" data-tauri-drag-region>
+    <header className="cbar" data-tauri-drag-region={useWin() === window ? true : undefined}>
       <div className="file">
         <div className={`n ${name ? "" : "none"}`} title={track?.path}>
           <span className="truncate">{name ?? "No track loaded"}</span>
@@ -222,14 +222,14 @@ export function ControlBar() {
       </div>
       <div className="tkeys" role="group" aria-label="Transport">
         <button type="button" className="tbtn" aria-label="Previous track" title="Previous track, or back to the start" disabled={!loaded} onClick={() => void actions.queuePrev()}><SkipBack size={16} /></button>
-        <button type="button" className={`tbtn play ${loaded ? "" : "off"}`} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space or K)" : "Play (Space or K)"} disabled={!loaded} onClick={() => void actions.togglePlay()}>
+        <button type="button" className={`tbtn play ${loaded ? "" : "off"}`} aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause (Space or K)" : "Play (Space or K)"} disabled={!loaded} onClick={() => void actions.togglePlay(studio)}>
           {playing ? <Pause size={17} strokeWidth={2.2} /> : <Play size={17} strokeWidth={2.2} className="translate-x-[1px]" />}
         </button>
         <button type="button" className="tbtn" aria-label="Stop" title="Stop and return to the start" disabled={!loaded} onClick={() => void actions.stop()}><Square size={15} /></button>
         <button type="button" className="tbtn" aria-label="Next track" title="Next track in the queue" disabled={!hasNext} onClick={() => void actions.queueNext()}><SkipForward size={16} /></button>
         <button type="button" className={`tbtn ${loop ? "on" : ""}`} aria-pressed={loop} aria-label="Loop" title={loop ? (rangeMode ? "Loop is on: the range repeats" : "Loop is on: it starts again at the end") : rangeMode ? "Loop the selected clip, or the whole work" : "Loop: start again at the end"} onClick={toggleLoop}><Repeat size={15} /></button>
       </div>
-      <Lcd />
+      <Lcd onStudio={onStudio} />
       <div className="scrub" title="Seek. J back 5 s, L forward 5 s, K or Space play and pause."><Scrub /></div>
       <div className="outdev" title={`${p.device} · WASAPI shared mode`}>
         <Volume2 size={17} aria-hidden />

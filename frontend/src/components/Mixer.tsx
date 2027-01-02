@@ -1,6 +1,7 @@
+import { useFxPanel } from "../lib/secondScreen";
 import { Send, Waypoints, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useWin } from "../hooks/useWin";
+import { useWin, winOf } from "../hooks/useWin";
 import { createPortal } from "react-dom";
 import { Fader, Knob } from "../controls";
 import { steer, useAuto, useHasLane, useSendLevels } from "../lib/ride";
@@ -221,13 +222,13 @@ export function MasterFader({ t, height }: { t: StudioTrack; height: number }) {
 export function Mixer({ doc, selectedTrack, compact = false }: { doc: StudioDoc; selectedTrack: string | null; compact?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(520);
-  const [open, setOpen] = useState<string | null>(null);
-  const close = useCallback(() => setOpen(null), []);
+  const [open, setOpen] = useFxPanel();
+  const close = useCallback(() => setOpen(null), [setOpen]);
   const { register } = useMeters();
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setH(el.clientHeight));
+    const ro = new (winOf(el).ResizeObserver)(() => setH(el.clientHeight));
     ro.observe(el);
     setH(el.clientHeight);
     return () => ro.disconnect();

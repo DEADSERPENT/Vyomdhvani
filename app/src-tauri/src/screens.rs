@@ -124,6 +124,17 @@ pub fn close_second(app: AppHandle) {
     close_second_window(&app);
 }
 
+/// Bring the main window up: a question or a file dialog asked for from the second screen opens there.
+#[tauri::command]
+pub fn raise_main(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        if w.is_minimized().unwrap_or(false) {
+            let _ = w.unminimize();
+        }
+        let _ = w.set_focus();
+    }
+}
+
 /// Fill a display the main window is not on. With one display it opens as an ordinary window over the main one.
 fn place_second(app: &AppHandle, w: &WebviewWindow) {
     if let Ok(mut f) = FITTED.lock() {

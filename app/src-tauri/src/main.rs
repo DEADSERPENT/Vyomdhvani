@@ -353,6 +353,7 @@ fn main() {
             show_main,
             leave_app,
             screens::close_second,
+            screens::raise_main,
             boot_state,
             commands::list_devices,
             commands::probe_device,

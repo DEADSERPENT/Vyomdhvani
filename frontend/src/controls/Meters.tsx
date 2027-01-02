@@ -217,8 +217,9 @@ export function VuMeter({
   const win = useWin();
   useEffect(() => {
     let raf = 0;
-    const loop = (t: number) => {
-      const s = st.current;
+    const loop = () => {
+      // not the time the frame is given: on the second screen that one counts from when its window opened
+      const s = st.current, t = performance.now();
       const dt = Math.min(0.1, (t - s.last) / 1000);
       s.last = t;
       const peaks = store.get().status?.rmsDb ?? [];

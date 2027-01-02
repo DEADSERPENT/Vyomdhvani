@@ -23,9 +23,10 @@ export function useCanvas(draw: Draw, deps: unknown[], continuous = false) {
     let raf = 0;
     let w = 0;
     let h = 0;
-    const paint = (t = performance.now()) => {
+    // always this clock: the time a frame is given counts from when its own window opened, which is later for the second screen
+    const paint = () => {
       ctx.clearRect(0, 0, w, h);
-      drawRef.current(ctx, w, h, t);
+      drawRef.current(ctx, w, h, performance.now());
     };
     const resize = () => {
       const r = cv.getBoundingClientRect();
@@ -37,11 +38,11 @@ export function useCanvas(draw: Draw, deps: unknown[], continuous = false) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (!continuous) paint();
     };
-    const loop = (t: number) => {
-      paint(t);
+    const loop = () => {
+      paint();
       raf = win.requestAnimationFrame(loop);
     };
-    const ro = new ResizeObserver(resize);
+    const ro = new win.ResizeObserver(resize);
     ro.observe(cv);
     resize();
     if (continuous) raf = win.requestAnimationFrame(loop);

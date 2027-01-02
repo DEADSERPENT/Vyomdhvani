@@ -4,9 +4,9 @@ import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react"
 import { SecondScreen } from "./components/SecondScreen";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "./services/audioBridge";
+import { isTauri, raiseMain } from "./services/audioBridge";
 import { ControlBar, PAGES, ViewBar } from "./components/Frame";
-import { actions, useStore } from "./lib/store";
+import { actions, store, useStore } from "./lib/store";
 import Bench from "./pages/Bench";
 import Devices from "./pages/Devices";
 import Dsp from "./pages/Dsp";
@@ -222,6 +222,9 @@ export default function App() {
   const [about, setAbout] = useState(false);
   const asking = useStore((s) => !!(s.leaving || s.recovery || s.studioRecovery));
 
+  // a question is asked in the main window: bring it up when the work is going on in the second one
+  useEffect(() => { if (asking && store.get().second) void raiseMain(); }, [asking]);
+
   // The interface has rendered: let the shell swap the splash for this window.
   useEffect(() => {
     if (isTauri) void invoke("show_main").catch(() => {});
@@ -252,7 +255,7 @@ export default function App() {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === " " || e.key.toLowerCase() === "k") { e.preventDefault(); void actions.togglePlay(); }
+      if (e.key === " " || e.key.toLowerCase() === "k") { e.preventDefault(); void actions.togglePlay(history === "studio"); }
       else if (e.key === "ArrowRight" || e.key.toLowerCase() === "l") actions.nudge(5);
       else if (e.key === "ArrowLeft" || e.key.toLowerCase() === "j") actions.nudge(-5);
       else if (e.key === "Escape") setAbout(false);

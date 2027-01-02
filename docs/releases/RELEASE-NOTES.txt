@@ -31,7 +31,8 @@ Devices and monitoring
   - Outputs that are connected or removed are followed.
 
 Working
-  - A second screen for the mixer, routing, analysis or any processing page.
+  - A second screen with its own transport for the mixer, the effects of a channel, routing, analysis or any processing page.
+  - A channel strip that can be moved over the mixer or sent to the second screen.
   - Projects in one .vyom file, with backups, templates, autosave and recovery.
   - A searchable Guide, and every shortcut in Settings.
 

@@ -44,11 +44,12 @@ export function declutterLabels(root: HTMLElement): void {
 /** Run the pass at ~15 Hz while the scene is mounted (the camera, and so the projection, can move any time). */
 export function startDeclutter(root: HTMLElement): () => void {
   let frame = 0;
+  const win = root.ownerDocument?.defaultView ?? window;
   const id = window.setInterval(() => {
-    frame = (root.ownerDocument?.defaultView ?? window).requestAnimationFrame(() => declutterLabels(root));
+    frame = win.requestAnimationFrame(() => declutterLabels(root));
   }, 66);
   return () => {
     window.clearInterval(id);
-    window.cancelAnimationFrame(frame);
+    win.cancelAnimationFrame(frame);
   };
 }

@@ -1,3 +1,4 @@
+import { winOf } from "../hooks/useWin";
 import { InspectorPage, InspectorToggle, useInspector } from "../components/Inspector";
 import { ArrowDown, ArrowUp, FilePlus2, FolderPlus, ListPlus, Play, Search, Star, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -200,7 +201,7 @@ function Row({ i, n, current, selected, onSelect }: { i: LibraryItem; n: number;
     const el = ref.current;
     if (!el) return;
     if (typeof IntersectionObserver === "undefined") { ensureMeasured(i.path); return; }
-    const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { ensureMeasured(i.path); io.disconnect(); } });
+    const io = new (winOf(el).IntersectionObserver)((e) => { if (e.some((x) => x.isIntersecting)) { ensureMeasured(i.path); io.disconnect(); } });
     io.observe(el);
     return () => io.disconnect();
   }, [i.path]);

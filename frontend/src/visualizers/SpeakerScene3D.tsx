@@ -8,6 +8,8 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { useDpr } from "../hooks/useDpr";
+import { useWin, winOf } from "../hooks/useWin";
 import { channelNames } from "../lib/format";
 import { customSpeakerInfo, speakerInfo } from "../lib/sceneGeometry";
 import { actions } from "../lib/store";
@@ -81,6 +83,19 @@ function CameraRig({ view, nonce, scale }: { view: View; nonce: number; scale: n
   return null;
 }
 
+/** Draws the scene on the second screen's own frames; the 3D library only knows the main window's. */
+function Frames({ win }: { win: Window }) {
+  const advance = useThree((s) => s.advance);
+  useEffect(() => {
+    const t0 = performance.now();
+    let raf = 0;
+    const loop = () => { advance((performance.now() - t0) / 1000, false); raf = win.requestAnimationFrame(loop); };
+    raf = win.requestAnimationFrame(loop);
+    return () => win.cancelAnimationFrame(raf);
+  }, [advance, win]);
+  return null;
+}
+
 export default function SpeakerScene3D({ view, nonce, waves, labels, spin, zoom }: SceneOptions) {
   const mode = useStore((s) => s.mode);
   const virtual = mode.kind === "virtualSurround";
@@ -98,13 +113,16 @@ export default function SpeakerScene3D({ view, nonce, waves, labels, spin, zoom 
   const headphones = mode.kind === "virtualSurround" || mode.kind === "binauralOrbit" || objectsHp || (mode.kind === "space3d" && mode.target === "headphones");
   const rotating = mode.kind === "space3d" && mode.motion === "rotate";
 
+  const win = useWin();
+  const away = win !== window;
+  const dpr = Math.min(2, Math.max(1, useDpr()));
   const overlay = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   useEffect(() => {
     const el = wrap.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => setCompact(e.contentRect.height < 560 || e.contentRect.width < 720));
+    const ro = new (winOf(el).ResizeObserver)(([e]) => setCompact(e.contentRect.height < 560 || e.contentRect.width < 720));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -126,13 +144,14 @@ export default function SpeakerScene3D({ view, nonce, waves, labels, spin, zoom 
     <div ref={wrap} className="relative h-full w-full">
       <div className="absolute inset-y-0 left-0" style={{ right: split ? 232 : 0 }}>
       <Canvas
-        dpr={[1, 2]} gl={{ antialias: true, alpha: false }}
+        dpr={dpr} frameloop={away ? "never" : "always"} resize={{ polyfill: win.ResizeObserver }} className="scene-canvas" gl={{ antialias: true, alpha: false }}
         camera={{ position: VIEWS.perspective, fov: 40, near: 0.1, far: 80 }}
         style={{ width: "100%", height: "100%" }}
         onPointerMissed={() => { setSelected(null); if (custom) actions.layoutSelect(null); }}
         role="group"
         aria-label="Listening field: speaker layout, per-channel levels and source trajectory"
       >
+        {away && <Frames win={win} />}
         <OverlayContext.Provider value={overlay}>
         <Stage layout={layout} names={names} virtual={virtual} infos={customInfos} />
         <Listener headphones={headphones} />
@@ -164,7 +183,7 @@ export default function SpeakerScene3D({ view, nonce, waves, labels, spin, zoom 
         <CameraRig view={view} nonce={nonce + recentre} scale={frameScale * zoom} />
         </OverlayContext.Provider>
       </Canvas>
-      <div ref={overlay} data-compact={compact} className="scene-overlay pointer-events-none absolute inset-0 overflow-hidden" />
+      <div ref={overlay} data-compact={compact} className="scene-overlay pointer-events-none absolute inset-0 isolate overflow-hidden" />
       </div>
       {split && <SplitPanes speakers={flat} selected={custom ? (custom.speakers.find((x) => x.id === customSelected)?.name ?? null) : selected} onSelect={(n) => { if (custom) actions.layoutSelect(n ? custom.speakers.find((x) => x.name === n)?.id ?? null : null); else setSelected(n); }} />}
     </div>

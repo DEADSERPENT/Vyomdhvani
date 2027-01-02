@@ -1,6 +1,6 @@
 // The second screen: a window of its own for another display, showing one workspace while the main window goes on with its own.
 // It is drawn by the same running interface as the main window, not by a copy of it, so both always show the same work.
-import { AudioLines, Gauge, Headphones, Library as LibraryIcon, Orbit, Redo2, Route, SlidersHorizontal, SlidersVertical, Undo2, Waves, type LucideIcon } from "lucide-react";
+import { AudioLines, Blocks, Gauge, Headphones, Library as LibraryIcon, Orbit, Redo2, Route, SlidersHorizontal, SlidersVertical, Undo2, Waves, type LucideIcon } from "lucide-react";
 import { LayoutGroup } from "motion/react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +10,8 @@ import { ride } from "../lib/ride";
 import { closeSecond, secondWindow } from "../lib/secondScreen";
 import { actions, useStore, type SecondView } from "../lib/store";
 import { Analyse } from "./Analyse";
+import { ChannelFx } from "./ChannelFx";
+import { ControlBar } from "./Frame";
 import { MixStudio } from "./MixStudio";
 import { Routing } from "./Routing";
 
@@ -22,6 +24,7 @@ const Devices = lazy(() => import("../pages/Devices"));
 
 const VIEWS: { id: SecondView; label: string; icon: LucideIcon }[] = [
   { id: "mixer", label: "Mixer", icon: SlidersVertical },
+  { id: "fx", label: "Channel FX", icon: Blocks },
   { id: "routing", label: "Routing", icon: Route },
   { id: "analyse", label: "Analysis", icon: Waves },
   { id: "spatial", label: "Spatial", icon: Orbit },
@@ -31,7 +34,7 @@ const VIEWS: { id: SecondView; label: string; icon: LucideIcon }[] = [
   { id: "library", label: "Library", icon: LibraryIcon },
   { id: "devices", label: "Devices", icon: Headphones },
 ];
-const OF_STUDIO: SecondView[] = ["mixer", "routing", "analyse"];
+const OF_STUDIO: SecondView[] = ["mixer", "fx", "routing", "analyse"];
 /** Whose history undo steps through on this view. */
 const historyOf = (v: SecondView) => (OF_STUDIO.includes(v) ? "studio" : v === "spatial" ? "spatial" : "eq");
 
@@ -51,7 +54,7 @@ function StudioView({ view }: { view: SecondView }) {
   }
   return (
     <div className="h-full p-[8px]"><div className="panel relative h-full overflow-hidden">
-      {view === "mixer" ? <MixStudio doc={doc} /> : view === "routing" ? <Routing doc={doc} /> : <Analyse doc={doc} />}
+      {view === "mixer" ? <MixStudio doc={doc} /> : view === "fx" ? <ChannelFx doc={doc} /> : view === "routing" ? <Routing doc={doc} /> : <Analyse doc={doc} />}
     </div></div>
   );
 }
@@ -59,6 +62,7 @@ function StudioView({ view }: { view: SecondView }) {
 function Content({ view }: { view: SecondView }) {
   const workspace = useStore((s) => s.workspace);
   const notice = useStore((s) => s.notice);
+  const drag = useStore((s) => s.dragOver);
   const onStudio = OF_STUDIO.includes(view);
   const undo = useStore((s) => (onStudio ? !!s.studio?.canUndo : s.undoDepth > 0 || (view === "spatial" && s.layoutPast.length > 0)));
   const redo = useStore((s) => (onStudio ? !!s.studio?.canRedo : s.redoDepth > 0 || (view === "spatial" && s.layoutFuture.length > 0)));
@@ -76,6 +80,7 @@ function Content({ view }: { view: SecondView }) {
         <button type="button" className="vibtn" disabled={!undo} onClick={() => actions.undoAny(historyOf(view))} aria-label="Undo" title="Undo (Ctrl+Z)"><Undo2 size={15} strokeWidth={1.7} aria-hidden /></button>
         <button type="button" className="vibtn" disabled={!redo} onClick={() => actions.redoAny(historyOf(view))} aria-label="Redo" title="Redo (Ctrl+Y)"><Redo2 size={15} strokeWidth={1.7} aria-hidden /></button>
       </nav>
+      <ControlBar studio={onStudio} />
       <main className="relative min-h-0 flex-1 overflow-hidden">
         <div key={`${view}-${workspace}`} className="absolute inset-0">
           <Suspense fallback={<div className="label grid h-full place-items-center">Loading…</div>}>
@@ -89,6 +94,7 @@ function Content({ view }: { view: SecondView }) {
           </Suspense>
         </div>
       </main>
+      {drag && <div className="pointer-events-none fixed inset-4 z-[290] grid place-items-center border border-dashed border-signal bg-ink/80"><span className="display-i text-[56px] text-signal">Release to load</span></div>}
     </div>
   );
 }

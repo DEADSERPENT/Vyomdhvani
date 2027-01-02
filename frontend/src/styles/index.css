@@ -894,3 +894,19 @@ button.sb-tag:hover { color: var(--color-bone); border-color: var(--color-mute);
 .tbl.table-fixed .numeric-field { display: flex; width: 100%; max-width: none; }
 /* the top bar keeps every key and the window's own buttons in sight down to the smallest window */
 @media (max-width: 1400px) { .vbar .vver { display: none; } .vbar .vtab { padding: 0 8px; } .vbar .vsep2 { margin: 0 4px; } }
+/* the 3D picture fills its box in either window: the library sizes it only in the main one */
+.scene-canvas canvas { width: 100% !important; height: 100% !important; }
+/* the channel strip: moved by its title over a mixer, or a view of its own on the second screen */
+.cs-title[data-move="true"] { cursor: grab; touch-action: none; user-select: none; }
+.cs-title[data-move="true"]:active { cursor: grabbing; }
+.cs-grip { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -4px -4px -4px -6px; border: 0; border-radius: 4px; background: transparent; color: var(--color-mute); cursor: inherit; }
+.cs-grip:hover { color: var(--c-bone); }
+.cs-embedded { position: relative; left: auto; bottom: auto; z-index: auto; transform: none; width: auto; min-width: 0; max-width: none; max-height: none; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+.fxv { display: grid; grid-template-columns: 180px minmax(0, 1fr); height: 100%; }
+.fxv-list { display: flex; flex-direction: column; gap: 2px; padding: 6px; overflow-y: auto; border-right: 1px solid var(--c-edge); }
+.fxv-ch { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--color-bone-dim); font: 500 12.5px/1 var(--font-sans); text-align: left; cursor: pointer; }
+.fxv-ch span { flex: 1; min-width: 0; line-height: 1.4; }
+.fxv-ch i { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.fxv-ch b { font: 600 10px/1 var(--font-sans); color: var(--color-amber); }
+.fxv-ch:hover { color: var(--c-bone); background: #24211c; }
+.fxv-ch[data-on="true"] { color: var(--c-bone); background: #2e2b25; border-color: var(--color-signal); }

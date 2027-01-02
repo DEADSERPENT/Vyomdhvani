@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useWin } from "../hooks/useWin";
+import { useWin, winOf } from "../hooks/useWin";
 
 interface Tick {
   v: number;
@@ -29,7 +29,7 @@ export function TransferPlot({
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setW(Math.max(120, Math.round(el.getBoundingClientRect().width))));
+    const ro = new (winOf(el).ResizeObserver)(() => setW(Math.max(120, Math.round(el.getBoundingClientRect().width))));
     ro.observe(el);
     setW(Math.max(120, Math.round(el.getBoundingClientRect().width)));
     return () => ro.disconnect();

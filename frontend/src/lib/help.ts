@@ -522,7 +522,9 @@ export const HELP: HelpTopic[] = [
     title: "Working on two screens",
     related: ["shortcuts", "mixing"],
     body: [
-      "Second screen in the view bar opens another window for another display. It can show the mixer, routing, analysis, Spatial, EQ, DSP, Mastering, the library or Devices while the main window shows something else.",
+      "Second screen in the view bar opens another window for another display. It can show the mixer, the effects of a channel, routing, analysis, Spatial, EQ, DSP, Mastering, the library or Devices while the main window shows something else.",
+      "The control bar is on both, so you can play, stop, seek and loop from either one. The sound goes to the output chosen in Devices.",
+      "Channel FX shows the whole strip of one channel. Press Second screen in the title of a channel strip to send it there; while Channel FX is open, the FX keys of every mixer open their channel there. Over a mixer, drag the strip by its title to move it, and double-click the title to put it back.",
       "Both windows show the same work. A change in one appears in the other at once, and the shortcuts work in both.",
       "With a second display connected, the window opens there. Drag it wherever you like. Press the button again, or close the window, to return to one screen.",
     ],

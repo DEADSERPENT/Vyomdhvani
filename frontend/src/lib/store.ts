@@ -29,7 +29,7 @@ import type {
 
 const PAGE_IDS = ["bench", "library", "studio", "spatial", "eq", "dsp", "mastering", "devices", "export", "guide", "settings"] as const;
 /** The workspaces the second screen can show. */
-export type SecondView = "mixer" | "routing" | "analyse" | "spatial" | "eq" | "dsp" | "mastering" | "library" | "devices";
+export type SecondView = "mixer" | "fx" | "routing" | "analyse" | "spatial" | "eq" | "dsp" | "mastering" | "library" | "devices";
 export type PageId = (typeof PAGE_IDS)[number];
 
 export type ReduceMotion = "system" | "on" | "off";
@@ -112,6 +112,8 @@ export interface State {
   page: PageId;
   /** What the second screen shows; null while it is closed. */
   second: SecondView | null;
+  /** The channel whose effects the second screen shows. */
+  fxTrack: string | null;
   /** Topic shown on the Guide page. */
   guideTopic: string;
   /** Tracks in play order; `queueIndex` is the one loaded (-1 when none). */
@@ -294,6 +296,7 @@ let state: State = {
   ...freshWork(),
   page: "bench",
   second: null,
+  fxTrack: null,
   guideTopic: "overview",
   systemVolume: null,
   hrtf: null,
@@ -701,7 +704,7 @@ async function startFresh(studio: StudioDoc | null) {
   inProject(null);
   for (const k of VIEW_KEYS) try { sessionStorage.removeItem(`vyomdhvani.${k}`); } catch { /* nothing was kept */ }
   const work = freshWork();
-  store.set({ ...work, studio, undoDepth: 0, redoDepth: 0, workspace: store.get().workspace + 1, ...(store.get().exportJob.state === "running" ? {} : { exportJob: IDLE_EXPORT }) });
+  store.set({ ...work, studio, fxTrack: null, undoDepth: 0, redoDepth: 0, workspace: store.get().workspace + 1, ...(store.get().exportJob.state === "running" ? {} : { exportJob: IDLE_EXPORT }) });
   persist(store.get());
   autosaved = autosaveKey();
   await serial(async () => {
@@ -773,6 +776,7 @@ export const actions = {
     else actions.redo();
   },
   setSecond: (second: SecondView | null) => store.set({ second }),
+  showFx: (fxTrack: string | null) => store.set({ fxTrack }),
   setPage: (page: PageId) => { opening = false; store.set({ page }); },
   // ---- playback queue: every opened track stays, in order, until it is removed
   queueTouch(path: string) {
@@ -1696,10 +1700,11 @@ export const actions = {
     store.set({ loop: !store.get().loop });
   },
 
-  async togglePlay() {
-    // on the Studio page, play means the timeline: hand it to the engine first when something else is loaded
+  /** `fromStudio`: asked for from a studio view of the second screen, whatever page the main window shows. */
+  async togglePlay(fromStudio = false) {
+    // in the Studio, or with nothing else to play, play means the timeline: hand it to the engine first when something else is loaded
     const s0 = store.get();
-    if (s0.page === "studio" && s0.studio && s0.studio.end > 0 && s0.track?.path !== "Timeline") {
+    if ((fromStudio || s0.page === "studio" || !s0.track) && s0.studio && s0.studio.end > 0 && s0.track?.path !== "Timeline") {
       if (!(await actions.studioPrepare())) return;
       if (s0.studioCursor > 0) await guarded(null, () => bridge.seek(s0.studioCursor / s0.studio!.sampleRate));
       await guarded(null, () => bridge.play());

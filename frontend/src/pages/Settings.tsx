@@ -12,7 +12,7 @@ import { closeSecond, openSecond } from "../lib/secondScreen";
 import { outputKey, roomOf } from "../lib/speakers";
 import { actions, useStore, type ReduceMotion, type SecondView } from "../lib/store";
 
-const SECOND: [SecondView, string][] = [["mixer", "Mixer"], ["routing", "Routing"], ["analyse", "Analysis"], ["spatial", "Spatial"], ["eq", "EQ"], ["dsp", "DSP"], ["mastering", "Mastering"], ["library", "Library"], ["devices", "Devices"]];
+const SECOND: [SecondView, string][] = [["mixer", "Mixer"], ["fx", "Channel FX"], ["routing", "Routing"], ["analyse", "Analysis"], ["spatial", "Spatial"], ["eq", "EQ"], ["dsp", "DSP"], ["mastering", "Mastering"], ["library", "Library"], ["devices", "Devices"]];
 
 /** A button that must be pressed twice, so a destructive action is never one slip away. */
 function ConfirmButton({ label, confirmLabel, onConfirm, disabled }: { label: string; confirmLabel: string; onConfirm: () => void; disabled?: boolean }) {

@@ -1,6 +1,8 @@
-import { X } from "lucide-react";
+import { GripVertical, MonitorUp, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFloating } from "../hooks/useFloating";
 import { useWin } from "../hooks/useWin";
+import { fxOnSecond } from "../lib/secondScreen";
 import { createPortal } from "react-dom";
 import { BypassSwitch, Knob } from "../controls";
 import { actions, useStore } from "../lib/store";
@@ -38,9 +40,11 @@ function Section({ title, on, onToggle, meter, tool, children }: { title: string
 }
 
 /** The channel strip of a track, bus or the master, in the order the signal takes: input, gate, EQ, compressor, effects, delay, reverb, limiter, balance. */
-export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; register: Register; onClose: () => void }) {
+/** Over a mixer it is a panel that can be moved; `embedded` it fills a view of its own. */
+export function ChannelStrip({ t, register, onClose, embedded = false }: { t: StudioTrack; register: Register; onClose?: () => void; embedded?: boolean }) {
   const win = useWin();
   const ref = useRef<HTMLDivElement>(null);
+  const float = useFloating(ref, "strip");
   const saved = t.strip ?? defaultStrip();
   // follows the hand at once; the session gets the strip when the hand rests, so a drag is one edit in the history
   const [local, setLocal] = useState<StudioStrip | null>(null);
@@ -69,6 +73,7 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
   useEffect(() => () => { if (timer.current) void flush.current(); }, []);
 
   useEffect(() => {
+    if (!onClose) return;
     ref.current?.focus();
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) onClose(); };
     win.addEventListener("keydown", key);
@@ -92,14 +97,16 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
   const size = 38;
   const wet = t.kind === "bus";
 
-  return createPortal(
-    <div ref={ref} className="cs-panel" role="dialog" aria-label={`Channel strip of ${t.name}`} tabIndex={-1} style={{ ["--track" as string]: t.colour ?? "#ff5a36" }}>
-      <div className="cs-title">
+  const panel = (
+    <div ref={ref} className={embedded ? "cs-panel cs-embedded" : "cs-panel"} role={embedded ? "region" : "dialog"} aria-label={`Channel strip of ${t.name}`} tabIndex={-1} style={{ ["--track" as string]: t.colour ?? "#ff5a36" }}>
+      <div className="cs-title" data-move={!embedded} {...(embedded ? {} : float.title)}>
+        {!embedded && <button type="button" data-grip className="cs-grip" aria-label="Move the channel strip" title="Drag the title to move. Arrow keys move it too; double-click puts it back" onKeyDown={float.onGripKey}><GripVertical size={13} aria-hidden /></button>}
         <span className="cs-dot" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{t.name} · Channel strip</span>
         <StripPresets strip={s} onChange={(edit) => change(edit, true)} />
         <button type="button" className="btn btn-sm" onClick={() => change(defaultStrip, true)}>Reset strip</button>
-        <button type="button" className="tl-x !opacity-100" aria-label="Close the channel strip" title="Close (Esc)" onClick={onClose}><X size={13} /></button>
+        {!embedded && <button type="button" className="btn btn-sm" title="Show these effects on the second screen" onClick={() => { const id = t.id; void flush.current().then(() => fxOnSecond(id)); onClose?.(); }}><MonitorUp size={12} aria-hidden /> Second screen</button>}
+        {!embedded && <button type="button" className="tl-x !opacity-100" aria-label="Close the channel strip" title="Close (Esc)" onClick={onClose}><X size={13} /></button>}
       </div>
       <div className="cs-rows">
         <div className="cs-row">
@@ -172,9 +179,9 @@ export function ChannelStrip({ t, register, onClose }: { t: StudioTrack; registe
           </Section>
         </div>
       </div>
-    </div>,
-    win.document.body,
+    </div>
   );
+  return embedded ? panel : createPortal(panel, win.document.body);
 }
 
 /** Whether a strip does anything at all: its key on the mixer lights up. */
